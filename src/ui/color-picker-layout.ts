@@ -2,6 +2,7 @@ import type { Point, Rect } from '../core/geometry.ts';
 import type { Paint } from '../core/paint.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
+import { appContentBounds } from '../app-layout.ts';
 
 export type ColorPickerPart = 'solid' | 'linear' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel';
 export type ColorPickerLayout = {
@@ -52,13 +53,14 @@ const MINIMUM_HEIGHTS = Object.fromEntries(MODES.map((mode) => [mode, measureLay
 
 /** Place the popup beside its owner, keeping every control above the bottom toolbar. */
 export function layoutColorPicker(viewportWidth: number, viewportHeight: number, anchor: Rect, mode: Paint['type'] = 'solid'): ColorPickerLayout {
-  const margin = viewportWidth <= 420 ? 8 : 16;
+  const viewport = appContentBounds(viewportWidth, viewportHeight);
+  const margin = Math.min(viewport.width / 2, viewport.width <= 420 ? 8 : 16);
   const natural = NATURAL_SIZES[mode];
-  const width = Math.min(natural.width, Math.max(0, viewportWidth - margin * 2));
+  const width = Math.min(natural.width, Math.max(0, viewport.width - margin * 2));
   const availableHeight = Math.max(0, viewportHeight - margin * 2 - 54);
   const height = Math.min(natural.height, availableHeight);
-  const x = anchor.x - width - 12 >= margin ? anchor.x - width - 12
-    : Math.max(margin, Math.min(anchor.x + anchor.width - width, viewportWidth - margin - width));
+  const x = anchor.x - width - 12 >= viewport.x + margin ? anchor.x - width - 12
+    : Math.max(viewport.x + margin, Math.min(anchor.x + anchor.width - width, viewport.x + viewport.width - margin - width));
   const y = Math.max(margin, Math.min(anchor.y, margin + availableHeight - height));
   const panel = { x, y, width, height };
   const scale = Math.min(1, height / MINIMUM_HEIGHTS[mode]);

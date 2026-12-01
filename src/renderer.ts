@@ -30,7 +30,6 @@ export type Renderer = {
 export async function createRenderer(
   canvas: HTMLCanvasElement,
   onError: (error: Error) => void,
-  svgSources: readonly string[] = [],
 ): Promise<Renderer> {
   if (!navigator.gpu) throw new Error('WebGPU is unavailable in this browser.');
   const adapter = await navigator.gpu.requestAdapter();
@@ -86,7 +85,7 @@ export async function createRenderer(
     layout: pipeline.getBindGroupLayout(0),
     entries: [{ binding: 0, resource: { buffer: viewportBuffer } }],
   });
-  const rasterRenderer = await createRasterRenderer(device, format, viewportBuffer, svgSources);
+  const rasterRenderer = await createRasterRenderer(device, format, viewportBuffer);
 
   let capacity = 0;
   let instanceData = new Float32Array(0);

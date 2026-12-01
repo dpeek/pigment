@@ -4,6 +4,75 @@ Vite, TypeScript, and WebGPU. A full-window canvas renders a small scene:
 a blue background gradient, two bordered rounded rectangles, and a gradient outline.
 It now has a small editor for drawing, selecting, and transforming rectangles.
 
+Use the **Editor / Icons** icon buttons in the left dock to switch screens; hover
+to see their labels or use Up/Down while focused to switch. **Icons** shows the
+shared icon catalog in a responsive grid, with semantic names below each icon.
+It uses the same WebGPU renderer, browser-rasterized vector icons, and text as the editor.
+All icons are stored as editable path data. Each card shows one icon and its
+lower-kebab-case ID, such as `corner-radius` or `align-center-x`. Components and
+layouts reference these same IDs, checked by the `IconId` type and resolved through
+the shared `iconCatalog` in `src/icons/index.ts`.
+The navigation icons use Lucide's [pencil-ruler](https://lucide.dev/icons/pencil-ruler)
+and [shapes](https://lucide.dev/icons/shapes), catalogued as `editor` and `icons`.
+Scroll with the wheel, arrow keys, Page Up/Down, or Home/End in shorter windows.
+Click a catalog card to edit its path anchors and Bézier handles on a fixed fitted
+artboard. The visible grid uses one icon unit per cell; snapping is on by default.
+Hold **Alt/Option** to bypass snapping, or toggle the magnet button in the bottom
+toolbar. Select, pen, delete, undo, redo, reset, and snapping use the same shared toolbar component as
+the rectangle editor, including shortcut tooltips and keyboard navigation.
+Selecting an anchor reveals its curve handles. **Shift-click** toggles anchors in
+the selection; drag empty space to marquee-select, holding Shift to add. Dragging
+selected anchors moves them together with their attached handles, preserving their
+spacing. Arrow keys nudge the selection
+(Shift for 10 units, Alt or Snap off for 0.1 units). There is no pan or zoom in the icon editor.
+
+Choose **Pen** or press **P** to draw a new path in the current icon. Click to place
+corners; click-drag to place curve anchors with mirrored handles. A blue preview
+connects the last anchor to the pointer. Click the first anchor to close, or press
+**Enter** (or choose **Select / V**) to finish an open path. **Escape** discards the
+unfinished path. New paths need at least two distinct anchors, start with a round
+2-unit stroke and no fill, and become one undo step when finished. Switching icons
+or screens cancels unfinished paths. Completed paths return to Select with their
+anchors selected. Grid snapping and Alt/Option bypass also apply while drawing.
+
+The **Path** panel beneath the preview controls the paths owning the selected
+anchors or handles. Fill and Stroke can be toggled independently. Stroke width
+supports decimals from 0.1 to 1,000 units: type a value or scrub its icon. Switching
+a paint off remembers its fill rule or stroke settings. Mixed selections show
+mixed values, and an edit applies to every selected path. Icons remain monochrome;
+their consumers supply the tint. Filling an open path uses an implicit straight
+edge between its endpoints; closing with the pen makes that edge editable.
+
+When selected anchors have two curve handles, three mode buttons appear in the
+toolbar. **Free** moves handles independently; **Aligned** keeps them opposite
+with independent lengths; **Mirrored** keeps them opposite with equal lengths.
+Modes apply to the selected anchors, or to the anchor owning a selected handle.
+They govern both dragging and nudging and are undoable even if the outline does
+not change. Changing mode keeps the outgoing handle in place by default, or the
+selected handle when editing one directly. Existing catalog points start free.
+
+**Double-click a segment** to insert an anchor exactly on its line or curve without
+changing the outline, even when snapping is enabled. New curve anchors start aligned.
+If subdivision shortens only one side of a mirrored neighbor, that neighbor becomes
+aligned so its geometry stays unchanged. **Delete**, **Backspace**, or
+the trash button removes selected anchors in one undo step. Remaining neighbors
+reconnect, retaining their attached curve handles; deletion can change the outline.
+Closed contours stay closed with two or more anchors. One remaining anchor becomes
+a move-only contour; deleting every anchor removes the contour. Selecting only a
+curve handle does not enable anchor deletion.
+
+Each drag is one undo step. **⌘/Ctrl+Z** undoes, **Shift+⌘/Ctrl+Z** redoes, and **Reset**
+restores the built-in icon as an undoable change. **Escape** cancels a drag, clears
+point selection, or returns to the catalog. Edits immediately update every control
+that uses the icon's semantic ID. Each icon keeps its own history across screen
+changes. Icon edits are session-only: reloading restores the built-in catalog.
+
+Switching back to the rectangle editor restores its document, selection, camera,
+and undo history. Active transforms and appearance edits commit on leaving;
+unfinished pen paths are discarded.
+The `#icons` URL opens the catalog, and `#icons/rectangle` opens that icon's editor.
+Browser Back/Forward switches screens. Reloading also resets the example document.
+
 Requires Node.js 22.12+ and a browser with WebGPU support.
 
 ```sh
@@ -54,7 +123,16 @@ the active horizontal and vertical alignments. Snapping considers targets within
 Hold **Alt/Option** to bypass snapping; pressing or releasing it updates the preview
 immediately, even without pointer movement. A selection click never snaps the shape.
 Guides disappear when the drag finishes or is canceled. A snapped move is still one
-undo step; resizing, rotation, keyboard nudges, and numeric edits retain their existing behavior.
+undo step; rotation, keyboard nudges, and numeric edits retain their existing behavior.
+
+Corner and edge resizing use the same nearby targets, guides, and **Alt/Option**
+bypass. Free corners snap their dragged point to target edges or centers. Edge
+resizers snap along their permitted resize axis, preserving the entire opposite edge
+and the other dimension, including on rotated shapes. **Shift** keeps a corner resize
+proportional; its snaps follow that diagonal. Snapping never overrides minimum sizes
+or reports a guide that the constrained geometry did not reach. Alt/Option and Shift
+update the preview immediately when pressed or released. Clicking a handle or moving
+along an edge without resizing does not pull the shape into a snap.
 
 With two or more shapes selected, the top-right **Arrange** panel aligns their left,
 horizontal center, right, top, vertical center, or bottom against the selection's
@@ -215,9 +293,9 @@ The editor owns a cloned scene, while the active tool, selection, pointer gestur
 stay outside scene nodes. SVG draws the editor handles above the WebGPU canvas;
 the actual shapes, toolbar, layers, properties, and arrangement panels render in WebGPU. The toolbar is a separate
 screen-space UI drawing list, using the same rectangle pipeline for its panel and
-button states. Its monochrome SVG icons live in `src/icons/`, decode through the
-browser's image loader, and rasterize with Canvas2D at the canvas's backing
-resolution. Duplicate and Delete appear in the toolbar only while at least one shape is
+button states. Its monochrome icons live in `src/icons/` and rasterize with Canvas2D
+at the canvas's backing resolution from plain vector data. Duplicate and Delete
+appear in the toolbar only while at least one shape is
 selected. Hover and keyboard-focus tooltips display the action names and their
 keyboard shortcuts, using Command on macOS and Control elsewhere. Reset has no
 keyboard shortcut. Shortcuts render in a small rounded keycap from the reusable
@@ -225,11 +303,30 @@ keyboard shortcut. Shortcuts render in a small rounded keycap from the reusable
 
 `src/raster-renderer.ts` shares a textured-quad pipeline and a bounded texture
 cache between icons and complete text runs. Text uses Canvas2D's shaping and
-measurement; SVG images use `drawImage`. The shader reads alpha coverage and
+measurement; icon geometry goes directly through `Path2D` and Canvas2D fill/stroke
+operations. The shader reads alpha coverage and
 applies the current UI color, so hover and selection changes reuse the texture.
 Cache keys include the source, raster size, and backing scale (plus font settings
-for text), with text entries invalidated when fonts load. SVGs decode before the
-first frame, and temporary object URLs are released after decoding.
+for text), with text entries invalidated when fonts load. Icons require no SVG
+assets, image decoding, or temporary object URLs.
+
+`src/core/path.ts` defines a small, renderer-independent vector format: `move`,
+`line`, `cubic`, and `close` commands, grouped into shapes with optional fill rules
+and centered strokes. A graphic has a local viewBox; its source retains the Bézier
+control points. `src/path-raster.ts` is the browser adapter, with no SVG serialization,
+image decoding, tessellation, or GPU resources in the path data. Geometry and stroke
+edits change a canonical content key and regenerate coverage; placement and tint do
+not. The icon's viewBox maps into its requested size and clips at the viewport.
+The icon `.ts` files preserve the originals' separate strokes and contours, with
+circular arcs approximated by cubic segments of at most 90 degrees. Small authoring
+helpers in `src/icons/path-helpers.ts` expand circles and rounded rectangles into
+the same editable commands; there is no SVG parsing in the live path pipeline.
+Pure point editing, handle constraints, segment insertion, hit testing, and deletion
+live in `src/core/path-edit.ts`, `path-handles.ts`, `path-segments.ts`, `path-hit.ts`,
+and `path-delete.ts`. `path-pen.ts` builds new contours, and `path-appearance.ts`
+edits their paint settings. Handle modes belong to the endpoint of a path command and
+travel with its geometry. History includes modes in its edit key; raster coverage
+keys exclude them, so a constraint-only change reuses the same texture.
 
 The layers panel lists frontmost shapes first. Click a row to select its shape, or
 Shift-click to toggle it in the selection;
@@ -368,6 +465,7 @@ use explicit pixel widths; they do not test rasterizer derivatives or exact pixe
 - `src/scene.ts` — `Scene` and `RectNode` types.
 - `src/example-scene.ts` — Editable example content.
 - `src/editor/geometry.ts` — Pure picking and gesture transforms.
+- `src/editor/resize-snapping.ts` — Constraint-aware corner and edge resize snapping.
 - `src/editor/selection.ts` — Combined selection bounds and transformed marquee intersections.
 - `src/editor/arrangement.ts` — Pure alignment and equal-gap distribution.
 - `src/editor/arrangement-panel.ts` — Contextual GPU arrangement controls and tooltips.

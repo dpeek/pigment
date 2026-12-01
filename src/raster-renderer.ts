@@ -1,7 +1,11 @@
 import shader from './raster.wgsl?raw';
-import type { SvgIcon, TextLabel, UiLayer } from './ui';
+import type { UiIcon, TextLabel, UiLayer } from './ui';
+import { isValidVectorGraphic, vectorGraphicKey } from './core/path';
+import { paintVectorGraphic } from './path-raster';
 
 const CACHE_LIMIT = 128;
+// Enlarged editable icons can be megabytes each; entry count alone is not a memory bound.
+const CACHE_BYTE_LIMIT = 32 * 1024 * 1024;
 const FLOATS_PER_QUAD = 8;
 const BYTES_PER_QUAD = FLOATS_PER_QUAD * Float32Array.BYTES_PER_ELEMENT;
 const PADDING = 2;
@@ -15,10 +19,11 @@ type RasterizedImage = {
   top: number;
   width: number;
   height: number;
+  bytes: number;
 };
 
 type RasterItem = { key: string } & (
-  { kind: 'text'; value: TextLabel } | { kind: 'icon'; value: SvgIcon }
+  { kind: 'text'; value: TextLabel } | { kind: 'icon'; value: UiIcon }
 );
 
 export type RasterRenderer = {
@@ -29,33 +34,10 @@ export type RasterRenderer = {
   destroy(): void;
 };
 
-async function decodeSvg(svg: string): Promise<HTMLImageElement> {
-  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  const image = new Image();
-  try {
-    image.src = url;
-    await image.decode();
-    return image;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-/** Browser-rasterized text and SVG coverage share a texture cache and tinted quad pipeline. */
+/** Browser-rasterized text and editable paths share a tinted coverage cache. */
 export async function createRasterRenderer(
   device: GPUDevice, format: GPUTextureFormat, viewportBuffer: GPUBuffer,
-  svgSources: readonly string[],
 ): Promise<RasterRenderer> {
-  const sources = [...new Set(svgSources)];
-  // Wait for every decode to settle so even a failed initialization retires every Blob URL.
-  const decoded = await Promise.allSettled(sources.map(decodeSvg));
-  const failure = decoded.find((result) => result.status === 'rejected');
-  if (failure?.status === 'rejected') throw new Error('Unable to decode a UI SVG.', { cause: failure.reason });
-  const images = new Map<string, HTMLImageElement>();
-  decoded.forEach((result, index) => {
-    if (result.status === 'fulfilled') images.set(sources[index], result.value);
-  });
-
   const canvas = new OffscreenCanvas(1, 1);
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Canvas2D is unavailable for rasterizing text and icons.');
@@ -64,7 +46,7 @@ export async function createRasterRenderer(
     operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha',
   };
   const pipeline = await device.createRenderPipelineAsync({
-    label: 'Cached text and SVG icons',
+    label: 'Cached text and vector icons',
     layout: 'auto',
     vertex: {
       module, entryPoint: 'vertexMain',
@@ -93,6 +75,7 @@ export async function createRasterRenderer(
   });
 
   const cache = new Map<string, RasterizedImage>();
+  let cachedBytes = 0;
   let transient: RasterizedImage[] = [];
   let frame: RasterizedImage[] = [];
   let ranges: { start: number; count: number }[] = [];
@@ -110,6 +93,7 @@ export async function createRasterRenderer(
     for (const [key, raster] of cache) {
       if (textOnly && raster.kind !== 'text') continue;
       raster.texture.destroy();
+      cachedBytes -= raster.bytes;
       cache.delete(key);
     }
   }
@@ -149,19 +133,16 @@ export async function createRasterRenderer(
       context!.fillText(label.text, 0, 0);
     } else {
       const icon = item.value;
-      const image = images.get(icon.svg);
-      if (!image) throw new Error('SVG icon was not registered when the renderer was created.');
       const pixelWidth = icon.width * scaleX;
       const pixelHeight = icon.height * scaleY;
       left = top = -PADDING;
       resizeCanvas(Math.ceil(pixelWidth) + PADDING * 2, Math.ceil(pixelHeight) + PADDING * 2);
-      // The SVG remains vector data until this browser draw at the backing resolution.
-      // Its currentColor can be black: only alpha coverage is sampled by our shader.
-      context!.drawImage(image, PADDING, PADDING, pixelWidth, pixelHeight);
+      paintVectorGraphic(context!, icon.source.graphic,
+        { x: PADDING, y: PADDING, width: pixelWidth, height: pixelHeight });
     }
 
     const texture = device.createTexture({
-      label: item.kind === 'text' ? `Text: ${item.value.text}` : 'SVG icon coverage',
+      label: item.kind === 'text' ? `Text: ${item.value.text}` : 'Vector icon coverage',
       size: [canvas.width, canvas.height],
       format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
@@ -181,6 +162,7 @@ export async function createRasterRenderer(
         kind: item.kind, texture, bindGroup, advance,
         left: left / scaleX, top: top / scaleY,
         width: canvas.width / scaleX, height: canvas.height / scaleY,
+        bytes: canvas.width * canvas.height * 4,
       };
     } catch (error) {
       texture.destroy();
@@ -204,10 +186,15 @@ export async function createRasterRenderer(
       for (const layer of layers) {
         const start = items.length;
         for (const icon of layer.icons) {
-          if (!icon.svg || !(icon.width > 0 && icon.height > 0)
+          if (!(icon.width > 0 && icon.height > 0)
             || ![icon.x, icon.y, icon.width, icon.height].every(Number.isFinite)) continue;
+          const source = icon.source;
+          if (!isValidVectorGraphic(source.graphic)) continue;
           items.push({ kind: 'icon', value: icon,
-            key: JSON.stringify(['icon', icon.svg, icon.width, icon.height, scaleX, scaleY]) });
+            // Tint/placement are instance data. Geometry, stroke style, and backing
+            // resolution determine coverage; editing any of them invalidates it.
+            key: JSON.stringify(['icon', vectorGraphicKey(source.graphic),
+              icon.width, icon.height, scaleX, scaleY]) });
         }
         for (const label of layer.labels) {
           if (!label.text || !Number.isFinite(label.x) || !Number.isFinite(label.y)) continue;
@@ -232,15 +219,19 @@ export async function createRasterRenderer(
         let raster = frameCache.get(key) ?? cache.get(key);
         if (!raster) {
           raster = rasterize(item, scaleX, scaleY);
-          if (cache.size >= CACHE_LIMIT) {
+          if (raster.bytes <= CACHE_BYTE_LIMIT) {
             for (const [oldKey, oldRaster] of cache) {
+              if (cache.size < CACHE_LIMIT && cachedBytes + raster.bytes <= CACHE_BYTE_LIMIT) break;
               if (protectedKeys.has(oldKey)) continue;
               oldRaster.texture.destroy();
+              cachedBytes -= oldRaster.bytes;
               cache.delete(oldKey);
-              break;
             }
           }
-          if (cache.size < CACHE_LIMIT) cache.set(key, raster);
+          if (cache.size < CACHE_LIMIT && cachedBytes + raster.bytes <= CACHE_BYTE_LIMIT) {
+            cache.set(key, raster);
+            cachedBytes += raster.bytes;
+          }
           else transient.push(raster);
         } else if (cache.has(key)) {
           // Insertion order tracks least-recently-used assets.
@@ -281,7 +272,6 @@ export async function createRasterRenderer(
       transient = [];
       frame = [];
       ranges = [];
-      images.clear();
       instances?.destroy();
       canvas.width = canvas.height = 1;
     },

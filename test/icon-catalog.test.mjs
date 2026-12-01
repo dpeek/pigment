@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { isValidVectorGraphic, vectorGraphicKey } from '../src/core/path.ts';
+
+register(new URL('./raster-test-loader.mjs', import.meta.url));
+const { iconCatalog, iconIds, isIconId, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
+
+test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
+  assert.equal(iconIds.length, 25);
+  assert.equal(new Set(iconIds).size, iconIds.length);
+  assert.deepEqual(iconIds, Object.keys(iconCatalog));
+  const keys = new Set();
+  for (const id of iconIds) {
+    const source = iconCatalog[id];
+    assert.match(id, /^[a-z]+(?:-[a-z]+)*$/);
+    assert.equal(source.kind, 'path', `${id} still uses an SVG source`);
+    assert.equal(isValidVectorGraphic(source.graphic), true, `${id} has invalid geometry`);
+    keys.add(vectorGraphicKey(source.graphic));
+  }
+  assert.equal(keys.size, iconIds.length, 'distinct icons have distinct coverage keys');
+});
+
+test('session edits replace shared icon geometry while preserving the built-in reset source', () => {
+  const original = originalIconGraphic('rectangle');
+  const source = iconCatalog.rectangle;
+  const edited = structuredClone(original);
+  edited.shapes[0].path[0].to.x += 1;
+  try {
+    updateIconGraphic('rectangle', edited);
+    assert.notEqual(iconCatalog.rectangle, source);
+    assert.equal(iconCatalog.rectangle.graphic, edited);
+    assert.equal(originalIconGraphic('rectangle'), original);
+    assert.notEqual(vectorGraphicKey(edited), vectorGraphicKey(original));
+    assert.equal(isIconId('corner-radius'), true);
+    assert.equal(isIconId('cornerRadius'), false);
+    assert.equal(isIconId('toString'), false);
+    assert.throws(() => updateIconGraphic('missing', edited), RangeError);
+    assert.throws(() => updateIconGraphic('rectangle', { ...edited, viewBox: { ...edited.viewBox, width: 0 } }), RangeError);
+    assert.equal(iconCatalog.rectangle.graphic, edited, 'invalid updates preserve current geometry');
+  } finally {
+    updateIconGraphic('rectangle', original);
+  }
+});
+
+test('catalog icons preserve their viewBox and independently painted round strokes', () => {
+  const shapeCounts = {
+    select: 1, rectangle: 1, duplicate: 2, delete: 5, undo: 2, redo: 2, reset: 2,
+    rotation: 2, 'corner-radius': 4, 'stroke-width': 3,
+    'align-left': 3, 'align-center-x': 3, 'align-right': 3,
+    'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,
+    'distribute-x': 4, 'distribute-y': 4,
+    editor: 6, icons: 3, snap: 3,
+    'handles-free': 5, 'handles-aligned': 5, 'handles-mirrored': 5,
+    pen: 4,
+  };
+  for (const id of iconIds) {
+    const graphic = iconCatalog[id].graphic;
+    assert.deepEqual(graphic.viewBox, { x: 0, y: 0, width: 24, height: 24 });
+    assert.equal(graphic.shapes.length, shapeCounts[id],
+      `${id} changed its paint grouping`);
+    for (const shape of graphic.shapes) {
+      assert.equal(shape.fill, undefined);
+      assert.deepEqual(shape.stroke, { width: 2, cap: 'round', join: 'round' });
+    }
+  }
+});

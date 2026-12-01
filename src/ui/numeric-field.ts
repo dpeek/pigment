@@ -1,5 +1,7 @@
 import type { Point, Rect } from '../core/geometry';
-import type { SvgIcon, TextLabel, UiOverlay } from '../ui';
+import type { UiIcon, TextLabel, UiOverlay } from '../ui';
+import { iconCatalog } from '../icons/index.ts';
+import type { IconId } from '../icons';
 import { containsFieldPoint, fieldFitsClip, scrubNumericValue } from './numeric-field-layout';
 import type { NumericFieldLayout } from './numeric-field-layout';
 
@@ -11,12 +13,14 @@ const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 export type NumericFieldOptions = {
   id: string;
   label: string;
-  /** Optional raw SVG drawn instead of the compact label in the scrub handle. */
-  icon?: string;
+  /** Catalog ID for the icon drawn instead of the compact scrub-handle label. */
+  icon?: IconId;
   accessibleLabel: string;
   suffix?: string;
   minimum: number;
   maximum: number;
+  /** Defaults to whole numbers; specialized fields can retain useful precision. */
+  format?(value: number): string;
   parse(text: string): number | null;
   begin(): boolean;
   preview(value: number): void;
@@ -26,7 +30,7 @@ export type NumericFieldOptions = {
 type Press = { pointerId: number; kind: 'edit' | 'scrub'; startX: number; original: number; moved: boolean };
 
 /** GPU field chrome with a real browser input for the duration of text editing. */
-export function createNumericField(surface: SVGSVGElement, options: NumericFieldOptions) {
+export function createNumericField(surface: HTMLElement | SVGSVGElement, options: NumericFieldOptions) {
   const events = new AbortController();
   const input = document.createElement('input');
   input.type = 'text';
@@ -56,9 +60,10 @@ export function createNumericField(surface: SVGSVGElement, options: NumericField
   let invalid = false;
   let pressed: Press | undefined;
   let nativePosition = '';
+  let displayValue: string | undefined;
 
   function format(number: number): string {
-    return String(Math.round(number));
+    return options.format?.(number) ?? String(Math.round(number));
   }
 
   function positionInput(): void {
@@ -116,7 +121,7 @@ export function createNumericField(surface: SVGSVGElement, options: NumericField
     dirty = false;
     composing = false;
     setInvalid(false);
-    input.value = format(value);
+    input.value = displayValue === undefined ? format(value) : '';
     input.dataset.editing = 'true';
     positionInput();
     if (!options.begin()) {
@@ -189,13 +194,14 @@ export function createNumericField(surface: SVGSVGElement, options: NumericField
 
   return {
     get pointerId() { return pressed?.pointerId; },
-    update(nextValue: number, nextLayout: NumericFieldLayout, nextClip: Rect, nextDisabled: boolean, nextIdentity?: string): void {
+    update(nextValue: number, nextLayout: NumericFieldLayout, nextClip: Rect, nextDisabled: boolean, nextIdentity?: string, nextDisplayValue?: string): void {
       const nextVisible = nextIdentity !== undefined && fieldFitsClip(nextLayout.row, nextClip) && nextLayout.value.width > 8;
       if (identity !== nextIdentity || !nextVisible || nextDisabled) {
         finishEditing(false);
         releasePress(true);
       }
       value = nextValue;
+      displayValue = nextDisplayValue;
       layout = nextLayout;
       clip = nextClip;
       identity = nextIdentity;
@@ -203,11 +209,17 @@ export function createNumericField(surface: SVGSVGElement, options: NumericField
       visible = nextVisible;
       input.hidden = !visible;
       input.disabled = disabled;
-      if (!editing) input.value = format(value);
+      input.placeholder = displayValue ?? '';
+      if (!editing) input.value = displayValue === undefined ? format(value) : '';
       positionInput();
     },
     hit(point: Point): boolean { return visible && containsFieldPoint(layout.row, point); },
     clearHover(): void { hover = undefined; },
+    finish(commit: boolean): void {
+      finishEditing(commit);
+      releasePress(commit);
+      hover = undefined;
+    },
     handlePointer(event: PointerEvent): boolean {
       if (pressed && pressed.pointerId !== event.pointerId) return true;
       const point = pointFromEvent(event);
@@ -249,18 +261,18 @@ export function createNumericField(surface: SVGSVGElement, options: NumericField
       positionInput();
       const labels: TextLabel[] = [];
       const valueLabels: TextLabel[] = [];
-      const icons: SvgIcon[] = [];
+      const icons: UiIcon[] = [];
       const labelColor = { ...WHITE, a: disabled ? 0.3 : hover === 'label' ? 1 : 0.65 };
       if (options.icon) {
         const size = Math.max(0, Math.min(16, layout.label.width - 4, layout.label.height - 4));
-        icons.push({ svg: options.icon, x: layout.label.x + (layout.label.width - size) / 2,
+        icons.push({ source: iconCatalog[options.icon], x: layout.label.x + (layout.label.width - size) / 2,
           y: layout.label.y + (layout.label.height - size) / 2, width: size, height: size, color: labelColor });
       } else labels.push({
         text: options.label, font: FONT, x: layout.label.x + layout.label.width / 2,
         y: layout.row.y + layout.row.height / 2 + 4.5, align: 'center', color: labelColor,
       });
       if (!editing) valueLabels.push({
-        text: format(value) + (options.suffix ?? ''), font: FONT, x: layout.value.x + 4,
+        text: displayValue ?? format(value) + (options.suffix ?? ''), font: FONT, x: layout.value.x + 4,
         y: layout.row.y + layout.row.height / 2 + 4.5, color: { ...WHITE, a: disabled ? 0.4 : 1 },
       });
       return {

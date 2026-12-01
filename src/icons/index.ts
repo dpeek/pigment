@@ -1,26 +1,64 @@
-import select from './select.svg?raw';
-import rectangle from './rectangle.svg?raw';
-import undo from './undo.svg?raw';
-import redo from './redo.svg?raw';
-import reset from './reset.svg?raw';
-import duplicate from './duplicate.svg?raw';
-import deleteIcon from './delete.svg?raw';
-import rotation from './angle.svg?raw';
-import cornerRadius from './radius.svg?raw';
-import strokeWidth from './stroke-width.svg?raw';
-import alignLeft from './arrange-align-left.svg?raw';
-import alignCenterX from './arrange-align-center-x.svg?raw';
-import alignRight from './arrange-align-right.svg?raw';
-import alignTop from './arrange-align-top.svg?raw';
-import alignCenterY from './arrange-align-center-y.svg?raw';
-import alignBottom from './arrange-align-bottom.svg?raw';
-import distributeX from './arrange-distribute-x.svg?raw';
-import distributeY from './arrange-distribute-y.svg?raw';
+import { undoGraphic } from './undo';
+import { selectGraphic } from './select';
+import { rectangleGraphic } from './rectangle';
+import { duplicateGraphic } from './duplicate';
+import { deleteGraphic } from './delete';
+import { redoGraphic } from './redo';
+import { resetGraphic } from './reset';
+import { rotationGraphic } from './angle';
+import { cornerRadiusGraphic } from './radius';
+import { strokeWidthGraphic } from './stroke-width';
+import { alignLeftGraphic } from './arrange-align-left';
+import { alignCenterXGraphic } from './arrange-align-center-x';
+import { alignRightGraphic } from './arrange-align-right';
+import { alignTopGraphic } from './arrange-align-top';
+import { alignCenterYGraphic } from './arrange-align-center-y';
+import { alignBottomGraphic } from './arrange-align-bottom';
+import { distributeXGraphic } from './arrange-distribute-x';
+import { distributeYGraphic } from './arrange-distribute-y';
+import { editorGraphic } from './editor';
+import { iconsGraphic } from './icons';
+import { snapGraphic } from './snap';
+import { handlesFreeGraphic, handlesAlignedGraphic, handlesMirroredGraphic } from './handle-modes';
+import { penGraphic } from './pen';
+import { isValidVectorGraphic } from '../core/path';
+import type { VectorGraphic } from '../core/path';
+import type { IconSource } from './types';
+export type { IconSource } from './types';
 
-export const toolbarIcons = { select, rectangle, duplicate, delete: deleteIcon, undo, redo, reset } as const;
-export const propertyIcons = { rotation, cornerRadius, strokeWidth } as const;
-export const arrangementIcons = {
-  'align-left': alignLeft, 'align-center-x': alignCenterX, 'align-right': alignRight,
-  'align-top': alignTop, 'align-center-y': alignCenterY, 'align-bottom': alignBottom,
-  'distribute-x': distributeX, 'distribute-y': distributeY,
-} as const;
+const path = (graphic: VectorGraphic): IconSource => ({ kind: 'path', graphic });
+
+/** Lower-kebab-case semantic IDs are shared by the catalog, components, and layouts. */
+const sources = {
+  select: path(selectGraphic), rectangle: path(rectangleGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
+  undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
+  rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
+  'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
+  'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),
+  'distribute-x': path(distributeXGraphic), 'distribute-y': path(distributeYGraphic),
+  editor: path(editorGraphic), icons: path(iconsGraphic),
+  snap: path(snapGraphic),
+  'handles-free': path(handlesFreeGraphic), 'handles-aligned': path(handlesAlignedGraphic),
+  'handles-mirrored': path(handlesMirroredGraphic),
+  pen: path(penGraphic),
+};
+
+export const iconCatalog: Readonly<typeof sources> = sources;
+export type IconId = keyof typeof sources;
+export const iconIds = Object.keys(iconCatalog) as readonly IconId[];
+const originals = Object.fromEntries(iconIds.map((id) => [id, sources[id].graphic])) as Record<IconId, VectorGraphic>;
+
+export function isIconId(value: string): value is IconId {
+  return Object.hasOwn(sources, value);
+}
+
+/** Replace shared geometry; every component resolves the latest source by semantic ID. */
+export function updateIconGraphic(id: IconId, graphic: VectorGraphic): void {
+  if (!isIconId(id) || !isValidVectorGraphic(graphic)) throw new RangeError('Invalid icon geometry.');
+  sources[id] = path(graphic);
+}
+
+/** Built-in geometry remains available for an undoable reset of session edits. */
+export function originalIconGraphic(id: IconId): VectorGraphic {
+  return originals[id];
+}

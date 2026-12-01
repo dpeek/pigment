@@ -1,6 +1,7 @@
 import type { Color } from './core/color';
 import type { Rect } from './core/geometry';
 import type { RectNode } from './scene';
+import type { IconSource } from './icons/types';
 
 /** A single text run, positioned by its alphabetic baseline in CSS pixels. */
 export type TextLabel = {
@@ -12,9 +13,9 @@ export type TextLabel = {
   align?: 'left' | 'center';
 };
 
-/** A monochrome SVG image, tinted from its rasterized alpha coverage. */
-export type SvgIcon = {
-  svg: string;
+/** A monochrome vector source, tinted from its rasterized alpha coverage. */
+export type UiIcon = {
+  source: IconSource;
   x: number;
   y: number;
   width: number;
@@ -26,7 +27,7 @@ export type SvgIcon = {
 export type UiLayer = {
   rectangles: readonly RectNode[];
   labels: readonly TextLabel[];
-  icons: readonly SvgIcon[];
+  icons: readonly UiIcon[];
   clip?: Rect;
 };
 

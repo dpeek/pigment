@@ -8,6 +8,8 @@
   </head>
   <body>
     <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
+    <nav id="screen-navigation" role="tablist" aria-label="Screens" aria-orientation="vertical"></nav>
+    <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
     <svg id="editor-surface" aria-label="Scene editor" role="group" tabindex="0">
       <rect width="100%" height="100%" fill="transparent" />
     </svg>
@@ -27,6 +29,9 @@
     <aside id="editor-properties" class="visually-hidden" aria-label="Selection properties" hidden>
       <h2>Properties</h2>
     </aside>
+    </section>
+    <section id="icon-catalog-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
+    <section id="icon-editor-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <p id="error" role="alert" hidden></p>
     <script type="module" src="/src/main.ts"></script>
   </body>

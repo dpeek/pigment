@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { colorPickerPosition, layoutColorPicker, pickColorPickerPart } from '../src/ui/color-picker-layout.ts';
+import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
 
 test('both paint modes fit beside their owner or inside compact viewports above the toolbar', () => {
   for (const mode of ['solid', 'linear-gradient']) {
   for (const [width, height] of [[320, 568], [556, 805], [1280, 720], [320, 240]]) {
-    const margin = width <= 420 ? 8 : 16;
+    const margin = width - APP_DOCK_WIDTH <= 420 ? 8 : 16;
     const anchor = { x: width - margin - 220, y: height - 40, width: 220, height: 32 };
     const layout = layoutColorPicker(width, height, anchor, mode);
     const panel = layout.panel;
-    assert.ok(panel.x >= margin && panel.x + panel.width <= width - margin);
+    assert.ok(panel.x >= APP_DOCK_WIDTH + margin && panel.x + panel.width <= width - margin);
     assert.ok(panel.y >= margin && panel.y + panel.height <= height - margin - 54);
     for (const part of ['solid', 'linear', ...(mode === 'linear-gradient' ? ['start', 'end'] : []), 'sv', 'hue', 'alpha', 'done']) {
       const bounds = layout[part];

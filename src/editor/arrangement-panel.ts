@@ -1,7 +1,7 @@
 import type { Point } from '../core/geometry';
 import type { RectNode } from '../scene';
 import type { TextLabel, UiLayer, UiOverlay } from '../ui';
-import { arrangementIcons } from '../icons';
+import { iconCatalog } from '../icons';
 import { renderPanel, PANEL_COLOR, UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
 import { fieldFitsClip } from '../ui/numeric-field-layout';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
@@ -184,7 +184,7 @@ export function createArrangementPanel(surface: SVGSVGElement, actions: Pick<Edi
           stroke: focused === button.action && active ? { width: 2, paint: { type: 'solid', color: UI_TEXT_COLOR } } : undefined,
         });
         const size = Math.max(0, Math.min(20, button.width - 4, button.height - 4));
-        return { svg: arrangementIcons[button.action], x: button.x + (button.width - size) / 2,
+        return { source: iconCatalog[button.icon], x: button.x + (button.width - size) / 2,
           y: button.y + (button.height - size) / 2, width: size, height: size, color: active ? UI_TEXT_COLOR : DISABLED };
       });
       const labels: TextLabel[] = [{ text: 'Distribute', font: FONT, x: current.heading.x + 4, y: current.heading.y + 15, color: UI_MUTED_COLOR }];

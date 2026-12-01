@@ -2,7 +2,6 @@ import type { Color } from '../core/color';
 import type { Point, Rect } from '../core/geometry';
 import type { Paint } from '../core/paint';
 import type { RectNode } from '../scene';
-import { propertyIcons } from '../icons';
 import { uiLayers } from '../ui';
 import type { TextLabel, UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
@@ -112,7 +111,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
   const numericSpecs = [
     { id: 'fill-opacity', label: '%', accessible: 'Fill opacity', target: 'fill' as const, maximum: 100 },
     { id: 'stroke-opacity', label: '%', accessible: 'Stroke opacity', target: 'stroke' as const, maximum: 100 },
-    { id: 'stroke-width', label: '', icon: propertyIcons.strokeWidth, accessible: 'Stroke width', target: 'stroke' as const, maximum: 1_000_000 },
+    { id: 'stroke-width', label: '', icon: 'stroke-width' as const, accessible: 'Stroke width', target: 'stroke' as const, maximum: 1_000_000 },
   ];
   const fields = numericSpecs.map((spec) => createNumericField(surface, {
     id: `editor-${spec.id}`, label: spec.label, icon: spec.icon, accessibleLabel: spec.accessible,

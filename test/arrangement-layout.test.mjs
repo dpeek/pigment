@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ARRANGEMENT_ACTIONS, layoutArrangementPanel, layoutArrangementTooltip, pickArrangementButton } from '../src/editor/arrangement-layout.ts';
 import { fieldFitsClip } from '../src/ui/numeric-field-layout.ts';
 import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
+import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
 
 test('arrangement controls share measured rows with separate hit areas across viewport widths', () => {
   for (const width of [180, 320, 420, 556, 1280]) {
@@ -49,7 +50,7 @@ test('arrangement tooltips keep action labels and disabled hints within the view
     for (const button of layoutArrangementPanel(width, 720).buttons) {
       for (const hint of [false, true]) {
         const tooltip = layoutArrangementTooltip(width, 720, button, 200, hint);
-        assert.ok(tooltip.x >= 8);
+        assert.ok(tooltip.x >= APP_DOCK_WIDTH + 8);
         assert.ok(tooltip.x + tooltip.width <= width - 8);
         assert.ok(tooltip.y >= 8);
         assert.ok(tooltip.y + tooltip.height <= 712);

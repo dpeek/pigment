@@ -1,6 +1,7 @@
 import type { Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { layoutToolbar } from './toolbar-layout.ts';
+import { appContentBounds } from '../app-layout.ts';
 
 /** Shared fixed heading, padded body, and bottom inset for the two top panels. */
 function panelContent(contentHeight: number, headerHeight = 32, inset = 8) {
@@ -25,11 +26,12 @@ export function layoutTopPanelBody(panel: Rect): Rect {
 export function layoutTopPanel(
   viewportWidth: number, viewportHeight: number, side: 'left' | 'right', desiredHeight: number,
 ): Rect {
-  const margin = viewportWidth <= 420 ? 8 : 16;
-  const width = Math.min(220, Math.max(0, (viewportWidth - margin * 3) / 2));
+  const content = appContentBounds(viewportWidth, viewportHeight);
+  const margin = Math.min(content.width / 3, content.width <= 420 ? 8 : 16);
+  const width = Math.min(220, Math.max(0, (content.width - margin * 3) / 2));
   const toolbar = layoutToolbar(viewportWidth, viewportHeight).panel;
   return {
-    x: side === 'left' ? margin : Math.max(margin, viewportWidth - margin - width),
+    x: content.x + (side === 'left' ? margin : Math.max(margin, content.width - margin - width)),
     y: margin, width,
     height: Math.min(desiredHeight, Math.max(0, toolbar.y - margin * 2)),
   };

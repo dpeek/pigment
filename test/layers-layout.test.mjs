@@ -3,14 +3,15 @@ import test from 'node:test';
 import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange } from '../src/editor/layers-layout.ts';
 import { layoutTopPanel, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
 import { clampScrollOffset, layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal } from '../src/ui/scroll-container.ts';
+import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
 
 test('layers panel stays top left with its heading outside the scroll viewport across sizes', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720], [1920, 1080]]) {
     for (const count of [0, 3, 100]) {
       const { panel, scroll } = layoutLayers(width, height, count, 0);
-      const margin = width <= 420 ? 8 : 16;
+      const margin = width - APP_DOCK_WIDTH <= 420 ? 8 : 16;
       assert.ok(panel.width <= 220);
-      assert.equal(panel.x, margin);
+      assert.equal(panel.x, APP_DOCK_WIDTH + margin);
       assert.equal(panel.y, margin);
       assert.ok(panel.x + panel.width <= width);
       assert.ok(panel.y + panel.height <= height - margin);

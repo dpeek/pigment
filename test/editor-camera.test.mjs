@@ -68,6 +68,7 @@ function fixture(t, scene = initialScene) {
   const view = {
     surface, overlay: { rectangles: [], labels: [], icons: [] },
     blockPointer: false, blockWheel: false, hasUiPointer: false,
+    setUiOccluders() {},
     hitUi: () => false,
     handleUiPointer() { return this.blockPointer; },
     handleUiWheel() { return this.blockWheel; },
@@ -1564,3 +1565,251 @@ for (const interruption of ['lostpointercapture', 'pointercancel', 'blur', 'Esca
     assert.equal(view.state.canUndo, false);
   });
 }
+
+test('edge resize snapping preserves its opposite edge and grab offset, committing the release sample once', (t) => {
+  const { editor, view, pointer, windowPointer, key } = fixture(t, snappingScene);
+  view.actions.select('moving');
+  const originalCorners = getRectCorners(editor.scene.children[0]);
+  pointer('pointerdown', 204, 140); // Four pixels outside the east edge.
+  assert.equal(view.state.gesture, 'resize');
+  pointer('pointermove', 300, 140); // Corrected edge is 296, snapping to target left 300.
+  assert.equal(editor.scene.children[0].width, 200);
+  assert.equal(editor.scene.children[0].height, 80);
+  assert.deepEqual(getRectCorners(editor.scene.children[0]).nw, originalCorners.nw);
+  assert.deepEqual(getRectCorners(editor.scene.children[0]).sw, originalCorners.sw);
+  assert.deepEqual(activeGuides(view).map(({ axis, position }) => ({ axis, position })), [{ axis: 'x', position: 300 }]);
+  windowPointer('pointerup', 363, 180); // Corrected edge 359 snaps to target center 360.
+  assert.equal(editor.scene.children[0].width, 260);
+  assert.equal(editor.scene.children[0].height, 80);
+  assert.equal(editor.scene.children[0].cornerRadius, snappingScene.children[0].cornerRadius);
+  assert.deepEqual(editor.scene.children[1], snappingScene.children[1]);
+  assert.deepEqual(activeGuides(view), []);
+  const committed = structuredClone(editor.scene);
+  pointer('lostpointercapture', 0, 0);
+  assert.deepEqual(editor.scene, committed);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, snappingScene);
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  assert.deepEqual(editor.scene, committed);
+});
+
+test('corner resizing snaps both axes and Escape restores the original geometry', (t) => {
+  const { editor, view, pointer, key } = fixture(t, snappingScene);
+  view.actions.select('moving');
+  pointer('pointerdown', 200, 180);
+  pointer('pointermove', 297, 258);
+  const resized = editor.scene.children[0];
+  assert.equal(resized.width, 200);
+  assert.equal(resized.height, 160);
+  assert.deepEqual(getRectCorners(resized).nw, { x: 100, y: 100 });
+  assert.deepEqual(activeGuides(view).map(({ axis, position }) => ({ axis, position })), [
+    { axis: 'x', position: 300 }, { axis: 'y', position: 260 },
+  ]);
+  key('keydown', 'Escape');
+  assert.deepEqual(editor.scene, snappingScene);
+  assert.deepEqual(activeGuides(view), []);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('resize minimum clamps geometry without claiming a nearby unreachable alignment', (t) => {
+  const scene = { ...snappingScene, children: [snappingScene.children[0], { ...snappingScene.children[1], x: 196, y: 230, width: 40, height: 30 }] };
+  const { editor, view, pointer } = fixture(t, scene);
+  view.actions.select('moving');
+  pointer('pointerdown', 100, 100);
+  pointer('pointermove', 197, 177);
+  const node = editor.scene.children[0];
+  assert.equal(node.width, 8);
+  assert.equal(node.height, 8);
+  assert.deepEqual(getRectCorners(node).se, { x: 200, y: 180 });
+  assert.deepEqual(activeGuides(view), [], 'the guide at x=196 would require a subminimum width');
+});
+
+test('Alt and Shift recompute resize snapping immediately without moving the pointer', (t) => {
+  const { editor, view, pointer, key } = fixture(t, snappingScene);
+  view.actions.select('moving');
+  pointer('pointerdown', 200, 180);
+  pointer('pointermove', 297, 247);
+  assert.equal(editor.scene.children[0].width, 200);
+  assert.equal(editor.scene.children[0].height, 147);
+  assert.deepEqual(activeGuides(view).map((guide) => guide.axis), ['x']);
+  key('keydown', 'Alt', { altKey: true });
+  assert.equal(editor.scene.children[0].width, 197);
+  assert.equal(editor.scene.children[0].height, 147);
+  assert.deepEqual(activeGuides(view), []);
+  key('keyup', 'Alt');
+  assert.equal(editor.scene.children[0].width, 200);
+  key('keydown', 'Shift', { shiftKey: true });
+  const locked = editor.scene.children[0];
+  assert.ok(Math.abs(locked.width / locked.height - 1.25) < 1e-9);
+  assert.deepEqual(getRectCorners(locked).nw, { x: 100, y: 100 });
+  assert.deepEqual(activeGuides(view), [], 'aspect-constrained handle is more than 6px from either alignment');
+  key('keyup', 'Shift');
+  assert.equal(editor.scene.children[0].width, 200);
+  assert.equal(editor.scene.children[0].height, 147);
+  assert.deepEqual(activeGuides(view).map((guide) => guide.axis), ['x']);
+  pointer('pointerup', 297, 247, { altKey: true });
+  assert.equal(editor.scene.children[0].width, 197);
+  assert.equal(editor.scene.children[0].height, 147);
+  assert.deepEqual(activeGuides(view), []);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, snappingScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('a rotated edge snaps along its permitted local axis while the opposite edge stays fixed', (t) => {
+  const scene = {
+    ...snappingScene,
+    children: [
+      { ...snappingScene.children[0], x: 0, y: 0, transform: { a: 0, b: 1, c: -1, d: 0, tx: 300, ty: 100 } },
+      { ...snappingScene.children[1], x: 400, y: 300, width: 80, height: 60 },
+    ],
+  };
+  const { editor, view, pointer } = fixture(t, scene);
+  view.actions.select('moving');
+  const before = getRectCorners(editor.scene.children[0]);
+  pointer('pointerdown', 260, 200);
+  pointer('pointermove', 275, 296);
+  const resized = editor.scene.children[0];
+  assert.equal(resized.width, 200);
+  assert.equal(resized.height, 80);
+  assert.deepEqual(resized.transform, scene.children[0].transform);
+  const after = getRectCorners(resized);
+  assert.deepEqual(after.nw, before.nw);
+  assert.deepEqual(after.sw, before.sw);
+  assert.deepEqual(activeGuides(view).map(({ axis, position }) => ({ axis, position })), [{ axis: 'y', position: 300 }]);
+});
+
+test('clicking a resize handle or dragging tangentially does not attract a nearby snap', (t) => {
+  const scene = { ...snappingScene, children: [snappingScene.children[0], { ...snappingScene.children[1], x: 204, y: 260 }] };
+  const { editor, view, pointer } = fixture(t, scene);
+  view.actions.select('moving');
+  pointer('pointerdown', 204, 140);
+  pointer('pointerup', 204, 140);
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(view.state.canUndo, false);
+  pointer('pointerdown', 204, 140);
+  pointer('pointermove', 204, 220);
+  assert.deepEqual(editor.scene, scene);
+  assert.deepEqual(activeGuides(view), []);
+  pointer('pointerup', 204, 220);
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(view.state.canUndo, false);
+});
+
+for (const interruption of ['lostpointercapture', 'pointercancel', 'Escape']) {
+  test(`resize snapping clears its guides on ${interruption} with the correct history`, (t) => {
+    const { editor, view, surface, pointer, key } = fixture(t, snappingScene);
+    view.actions.select('moving');
+    pointer('pointerdown', 200, 140);
+    pointer('pointermove', 296, 140);
+    assert.equal(editor.scene.children[0].width, 200);
+    assert.equal(activeGuides(view).length, 1);
+    const preview = structuredClone(editor.scene);
+    if (interruption === 'Escape') key('keydown', 'Escape');
+    else {
+      if (interruption === 'lostpointercapture') surface.captures.delete(1);
+      pointer(interruption, 0, 0);
+    }
+    assert.equal(view.state.gesture, null);
+    assert.deepEqual(activeGuides(view), []);
+    assert.deepEqual(editor.scene, interruption === 'Escape' ? snappingScene : preview);
+    pointer('pointermove', 900, 700, { buttons: 0 });
+    assert.deepEqual(activeGuides(view), []);
+    if (interruption !== 'Escape') key('keydown', 'z', { ctrlKey: true });
+    assert.deepEqual(editor.scene, snappingScene);
+    assert.equal(view.state.canUndo, false);
+  });
+}
+
+
+test('an inactive editor ignores keyboard, pointer, wheel, and semantic actions without losing its state', (t) => {
+  const { editor, view, pointer, key, wheel, drag, zoom2 } = fixture(t);
+  view.actions.select('shape');
+  drag([200, 160], [230, 185]);
+  zoom2();
+  const before = structuredClone(editor.scene);
+  const camera = { ...editor.camera };
+  editor.setActive(false);
+  assert.equal(view.state.active, false);
+  for (const [value, modifiers] of [
+    ['Delete', {}], ['r', {}], ['ArrowLeft', {}], ['Escape', {}], [' ', {}],
+    ['z', { ctrlKey: true }], ['d', { ctrlKey: true }],
+  ]) assert.equal(key('keydown', value, modifiers).defaultPrevented, false);
+  assert.equal(wheel(200, 160, { deltaY: 120 }).defaultPrevented, false);
+  pointer('pointerdown', 400, 300);
+  pointer('pointermove', 500, 400);
+  pointer('pointerup', 500, 400);
+  view.actions.deleteSelection();
+  view.actions.select('missing');
+  view.actions.reset();
+  assert.equal(view.actions.beginPropertyEdit('width'), false);
+  assert.equal(view.actions.beginAppearanceEdit(), null);
+  assert.deepEqual(editor.scene, before);
+  assert.deepEqual(editor.camera, camera);
+  assert.deepEqual(view.selectedIds, ['shape']);
+  assert.equal(view.state.tool, 'select');
+  editor.setActive(true);
+  assert.equal(view.state.active, true);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, initialScene);
+  assert.deepEqual(editor.camera, camera);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('deactivating during a transform commits one preview and clears capture and guides', (t) => {
+  const { editor, view, surface, pointer, windowPointer, key } = fixture(t, snappingScene);
+  view.actions.select('moving');
+  pointer('pointerdown', 200, 140);
+  pointer('pointermove', 296, 140);
+  assert.equal(editor.scene.children[0].width, 200);
+  assert.equal(activeGuides(view).length, 1);
+  const preview = structuredClone(editor.scene);
+  editor.setActive(false);
+  editor.setActive(false);
+  assert.equal(surface.hasPointerCapture(1), false);
+  assert.equal(view.state.gesture, null);
+  assert.deepEqual(activeGuides(view), []);
+  windowPointer('pointerup', 600, 600);
+  assert.deepEqual(editor.scene, preview);
+  editor.setActive(true);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, snappingScene);
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  assert.deepEqual(editor.scene, preview);
+});
+
+test('deactivating retains the current pan and clears held navigation modifiers', (t) => {
+  const { editor, view, surface, pointer, key } = fixture(t);
+  view.actions.select('shape');
+  key('keydown', ' ');
+  pointer('pointerdown', 200, 160);
+  pointer('pointermove', 240, 190);
+  const camera = { ...editor.camera };
+  editor.setActive(false);
+  assert.deepEqual(editor.camera, camera);
+  assert.equal(surface.hasPointerCapture(1), false);
+  assert.equal(view.state.canUndo, false);
+  editor.setActive(true);
+  pointer('pointerdown', 240, 190);
+  assert.equal(view.state.gesture, 'move', 'Space held on the previous screen cannot start a pan');
+  pointer('pointerup', 240, 190);
+  assert.deepEqual(editor.scene, initialScene);
+});
+
+test('deactivating commits a property edit once and rejects late previews', (t) => {
+  const { editor, view, key } = fixture(t);
+  view.actions.select('shape');
+  assert.equal(view.actions.beginPropertyEdit('width'), true);
+  view.actions.previewPropertyEdit(270);
+  editor.setActive(false);
+  assert.equal(view.state.propertyEditId, undefined);
+  assert.equal(editor.scene.children[0].width, 270);
+  view.actions.previewPropertyEdit(400);
+  editor.setActive(true);
+  assert.equal(editor.scene.children[0].width, 270);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, initialScene);
+  assert.equal(view.state.canUndo, false);
+});

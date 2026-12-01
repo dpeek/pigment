@@ -1,4 +1,5 @@
 import type { Point, Rect } from '../core/geometry';
+import { appContentBounds } from '../app-layout';
 import { worldToScreen } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { SnapGuide } from '../core/snapping';
@@ -33,6 +34,7 @@ export type EditorActions = {
 };
 
 export type EditorViewState = {
+  active?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   hasSelection: boolean;
@@ -48,6 +50,7 @@ export type EditorView = {
   surface: SVGSVGElement;
   readonly overlay: UiOverlay;
   readonly hasUiPointer: boolean;
+  setUiOccluders(bounds: readonly Rect[]): void;
   hitUi(point: Point): boolean;
   handleUiPointer(event: PointerEvent): boolean;
   handleUiWheel(event: WheelEvent): boolean;
@@ -83,8 +86,9 @@ export function createEditorView(actions: EditorActions): EditorView {
   let propertyNode: RectNode | undefined;
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
+  let active = true;
   function updateProperties(): void {
-    properties.update(propertyNode, propertyDisabled, propertyEditId);
+    properties.update(propertyNode, propertyDisabled, propertyEditId, active);
   }
   const definitions = svg('defs', {});
   const mask = svg('mask', {
@@ -147,7 +151,7 @@ export function createEditorView(actions: EditorActions): EditorView {
   surface.append(snapGuides);
 
   function updateSnapGuides(state: EditorViewState, camera: Camera): void {
-    const guides = state.gesture === 'move' ? state.snapGuides ?? [] : [];
+    const guides = state.gesture === 'move' || state.gesture === 'resize' ? state.snapGuides ?? [] : [];
     const visibleAxes = new Set<'x' | 'y'>();
     for (const guide of guides) {
       if (visibleAxes.has(guide.axis) || ![guide.position, guide.start, guide.end].every(Number.isFinite)) continue;
@@ -177,11 +181,12 @@ export function createEditorView(actions: EditorActions): EditorView {
   }
 
   let clipSize = '';
+  let uiOccluders: readonly Rect[] = [];
   function updateClip(overlay: UiOverlay): void {
     const width = surface.clientWidth;
     const height = surface.clientHeight;
-    const occluders = uiLayers(overlay).flatMap((layer) => layer.rectangles)
-      .filter((rect) => ['ui-toolbar', 'ui-toolbar-tooltip', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel', 'ui-arrangement-tooltip'].includes(rect.id));
+    const occluders = [...uiOccluders, ...uiLayers(overlay).flatMap((layer) => layer.rectangles)
+      .filter((rect) => ['ui-toolbar', 'ui-toolbar-tooltip', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel', 'ui-arrangement-tooltip'].includes(rect.id))];
     const size = `${width},${height};${occluders.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`;
     if (size === clipSize) return;
     clipSize = size;
@@ -190,6 +195,11 @@ export function createEditorView(actions: EditorActions): EditorView {
       element.setAttribute('width', String(width));
       element.setAttribute('height', String(height));
     }
+    const content = appContentBounds(width, height);
+    maskViewport.setAttribute('x', String(content.x));
+    maskViewport.setAttribute('y', String(content.y));
+    maskViewport.setAttribute('width', String(content.width));
+    maskViewport.setAttribute('height', String(content.height));
     maskOccluders.replaceChildren(...occluders.map((rect) => svg('rect', {
       x: String(rect.x), y: String(rect.y),
       width: String(rect.width), height: String(rect.height),
@@ -197,8 +207,11 @@ export function createEditorView(actions: EditorActions): EditorView {
   }
   return {
     surface,
+    // Shared GPU chrome must also hide SVG selection graphics above the canvas.
+    setUiOccluders(bounds) { uiOccluders = bounds; },
     get hasUiPointer() { return pointerOwner !== undefined; },
     get overlay() {
+      if (!active) return { rectangles: [], labels: [], icons: [] };
       updateProperties();
       const overlay: UiOverlay = {
         rectangles: [], labels: [], icons: [],
@@ -244,9 +257,14 @@ export function createEditorView(actions: EditorActions): EditorView {
     },
     clearUiHover() { for (const control of controls) control.clearHover(); },
     update(scene, selectedIds, state, camera) {
-      toolbar.update(state);
-      arrangement.update(state);
-      layers.update(scene, selectedIds, state);
+      active = state.active !== false;
+      if (!active) pointerOwner = undefined;
+      const controlState = active ? state : {
+        ...state, gesture: 'pan' as const, hasSelection: false, selectionCount: 0,
+      };
+      toolbar.update(controlState);
+      arrangement.update(controlState);
+      layers.update(scene, selectedIds, controlState);
       const selectionIds = new Set(selectedIds);
       const nodes = scene.children.filter((candidate) => selectionIds.has(candidate.id));
       const liveIds = new Set(nodes.map((candidate) => candidate.id));
@@ -262,7 +280,7 @@ export function createEditorView(actions: EditorActions): EditorView {
       updateSnapGuides(state, camera);
 
       propertyNode = node;
-      propertyDisabled = state.gesture !== null || state.tool !== 'select';
+      propertyDisabled = !active || state.gesture !== null || state.tool !== 'select';
       propertyEditId = state.propertyEditId;
       updateProperties();
       selection.setAttribute('visibility', nodes.length ? 'visible' : 'hidden');

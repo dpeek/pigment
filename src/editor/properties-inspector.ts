@@ -2,7 +2,6 @@ import type { Point, Rect } from '../core/geometry';
 import type { RectNode } from '../scene';
 import { uiLayers } from '../ui';
 import type { UiLayer, UiOverlay } from '../ui';
-import { propertyIcons } from '../icons';
 import { createNumericField } from '../ui/numeric-field';
 import { containsFieldPoint } from '../ui/numeric-field-layout';
 import { renderPanel } from '../ui/panel';
@@ -23,6 +22,7 @@ export function createPropertiesInspector(
   let node: RectNode | undefined;
   let bounds: Rect = { x: 0, y: 0, width: 0, height: 0 };
   let disabled = true;
+  let visible = true;
   let editId: number | undefined;
   let offset = 0;
   let scrollPress: { pointerId: number; grab?: number } | undefined;
@@ -31,7 +31,7 @@ export function createPropertiesInspector(
   const fields = new Map(RECT_PROPERTIES.map((property) => [property, createNumericField(surface, {
     id: `editor-property-${property}`,
     label: FIELD_LABELS[property],
-    icon: property === 'rotation' || property === 'cornerRadius' ? propertyIcons[property] : undefined,
+    icon: property === 'rotation' ? 'rotation' : property === 'cornerRadius' ? 'corner-radius' : undefined,
     accessibleLabel: property === 'cornerRadius' ? 'Corner radius' : property === 'rotation' ? 'Rotation in degrees' : LABELS[property],
     suffix: property === 'rotation' ? '°' : undefined,
     minimum: propertyMinimum(property), maximum: MAX_PROPERTY_VALUE,
@@ -50,10 +50,12 @@ export function createPropertiesInspector(
     const current = getLayout();
     bounds = current.panel;
     offset = current.scroll.offset;
+    const displayedNode = visible ? node : undefined;
     for (const layout of current.fields) {
-      fields.get(layout.property)!.update(node ? getRectProperty(node, layout.property) : 0, layout, current.clip, disabled, node?.id);
+      fields.get(layout.property)!.update(displayedNode ? getRectProperty(displayedNode, layout.property) : 0,
+        layout, current.clip, disabled, displayedNode?.id);
     }
-    paints.update(node, current.appearance, current.clip, current.panel, disabled, editId);
+    paints.update(displayedNode, current.appearance, current.clip, current.panel, disabled, editId);
     return current;
   }
 
@@ -74,15 +76,17 @@ export function createPropertiesInspector(
   }, { signal: events.signal });
 
   return {
-    update(nextNode: RectNode | undefined, nextDisabled: boolean, nextEditId?: number): void {
+    update(nextNode: RectNode | undefined, nextDisabled: boolean, nextEditId?: number, nextVisible = true): void {
       if (node?.id !== nextNode?.id) { offset = 0; releaseScroll(); }
+      if (!nextVisible) releaseScroll();
       node = nextNode;
+      visible = nextVisible;
       disabled = nextDisabled;
       editId = nextEditId;
-      semanticPanel.hidden = !node;
+      semanticPanel.hidden = !visible || !node;
       refresh();
     },
-    hit(point: Point): boolean { return node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point)); },
+    hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point)); },
     clearHover(): void { for (const field of fields.values()) field.clearHover(); paints.clearHover(); },
     handlePointer(event: PointerEvent): boolean {
       const point = pointFromEvent(event);
@@ -146,7 +150,7 @@ export function createPropertiesInspector(
       return true;
     },
     get overlay(): UiOverlay {
-      if (!node) return { rectangles: [], labels: [], icons: [] };
+      if (!visible || !node) return { rectangles: [], labels: [], icons: [] };
       const current = getLayout();
       const panel = renderPanel('ui-properties-panel', current.panel, 'Properties');
       const scrollbar: UiLayer = { rectangles: current.scroll.thumb ? [{ type: 'rect', id: 'ui-properties-scrollbar', ...current.scroll.thumb,
