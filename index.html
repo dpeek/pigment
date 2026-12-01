@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="A WebGPU rendering playground." />
+    <title>Renderer playground</title>
+  </head>
+  <body>
+    <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
+    <svg id="editor-surface" aria-label="Scene editor" role="group" tabindex="0">
+      <rect width="100%" height="100%" fill="transparent" />
+    </svg>
+    <div id="editor-toolbar" class="visually-hidden" role="group" aria-label="Editor toolbar">
+      <button id="editor-select-tool" type="button" aria-pressed="true">Select</button>
+      <button id="editor-rectangle-tool" type="button" aria-pressed="false">Rectangle</button>
+      <button id="editor-duplicate" type="button" hidden disabled>Duplicate</button>
+      <button id="editor-delete" type="button" hidden disabled>Delete</button>
+      <button id="editor-undo" type="button" disabled>Undo</button>
+      <button id="editor-redo" type="button" disabled>Redo</button>
+      <button id="editor-reset" type="button">Reset</button>
+    </div>
+    <aside id="editor-inspector" class="visually-hidden" aria-label="Scene layers">
+      <h2>Layers</h2>
+      <div id="editor-layers" aria-label="Layers"></div>
+    </aside>
+    <aside id="editor-properties" class="visually-hidden" aria-label="Selection properties" hidden>
+      <h2>Properties</h2>
+    </aside>
+    <p id="error" role="alert" hidden></p>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,53 @@
+import { affineSuite } from './affine-gpu';
+import { paintSuite } from './paint-gpu';
+import { shapesSuite } from './shapes-gpu';
+import { strokeSuite } from './stroke-gpu';
+import { ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE, runGpuSuite } from './gpu-utils';
+import type { GpuResult } from './gpu-utils';
+
+const summary = document.querySelector<HTMLParagraphElement>('#summary')!;
+const details = document.querySelector<HTMLPreElement>('#details')!;
+
+async function verify(): Promise<GpuResult[]> {
+  if (!navigator.gpu) throw new Error('WebGPU is unavailable; GPU verification did not run.');
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('No WebGPU adapter is available; GPU verification did not run.');
+  const device = await adapter.requestDevice();
+  try {
+    const results: GpuResult[] = [];
+    for (const suite of [affineSuite, paintSuite, shapesSuite, strokeSuite]) {
+      summary.textContent = `Running ${suite.name.toLowerCase()} on the GPU…`;
+      results.push(await runGpuSuite(device, suite));
+    }
+    return results;
+  } finally {
+    device.destroy();
+  }
+}
+
+verify().then((results) => {
+  const count = results.reduce((sum, result) => sum + result.cases, 0);
+  const failures = results.flatMap((result) => result.failures.map((failure) => `${result.name}: ${failure}`));
+  const maxError = Math.max(...results.map((result) => result.maxError));
+  document.body.dataset.status = failures.length ? 'failed' : 'passed';
+  document.body.dataset.cases = String(count);
+  document.body.dataset.maxError = String(maxError);
+  summary.textContent = failures.length
+    ? `FAIL: ${failures.length} component comparisons failed across ${count} cases.`
+    : `PASS: ${count} CPU / GPU cases agree within tolerance.`;
+  details.textContent = [
+    ...results.map((result) => `${result.name}: ${result.cases} cases, maximum absolute error ${result.maxError}`),
+    '',
+    `Tolerance per component: ${ABSOLUTE_TOLERANCE} + ${RELATIVE_TOLERANCE} × |CPU result|`,
+    'Inputs were quantized to f32 before both evaluations.',
+    'Tests use the same WGSL helpers as the renderer and read results back from the GPU.',
+    'These finite comparisons are not a proof of equivalence.',
+    ...failures,
+  ].join('\n');
+  if (failures.length) console.error(details.textContent);
+}).catch((error: unknown) => {
+  document.body.dataset.status = 'failed';
+  summary.textContent = 'FAIL: GPU verification could not complete.';
+  details.textContent = error instanceof Error ? error.message : String(error);
+  console.error(error);
+});

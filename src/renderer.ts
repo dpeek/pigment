@@ -1,0 +1,235 @@
+import shader from './rect.wgsl?raw';
+import affineShader from './shaders/affine.wgsl?raw';
+import paintShader from './shaders/paint.wgsl?raw';
+import shapesShader from './shaders/shapes.wgsl?raw';
+import strokeShader from './shaders/stroke.wgsl?raw';
+import { IDENTITY, compose } from './core/geometry';
+import type { Affine2D } from './core/geometry';
+import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
+import type { Camera } from './core/camera';
+import type { Paint } from './core/paint';
+import type { Stroke } from './core/stroke';
+import type { Scene } from './scene';
+import type { UiOverlay } from './ui';
+import { uiLayers } from './ui';
+import { clipToScissor } from './ui/clipping';
+import { createRasterRenderer } from './raster-renderer';
+
+// GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
+// affine basis, translation, radius + stroke width, stroke paint.
+// Solid paints use identical stops and a zero-length line; absent paints are zeroed.
+// Core geometry types stay independent of this packed representation.
+const FLOATS_PER_RECT = 36;
+const BYTES_PER_RECT = FLOATS_PER_RECT * Float32Array.BYTES_PER_ELEMENT;
+
+export type Renderer = {
+  render(scene: Scene, overlay?: UiOverlay, camera?: Camera): void;
+  destroy(): void;
+};
+
+export async function createRenderer(
+  canvas: HTMLCanvasElement,
+  onError: (error: Error) => void,
+  svgSources: readonly string[] = [],
+): Promise<Renderer> {
+  if (!navigator.gpu) throw new Error('WebGPU is unavailable in this browser.');
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('No WebGPU adapter is available.');
+
+  const context = canvas.getContext('webgpu');
+  if (!context) throw new Error('Unable to create a WebGPU canvas context.');
+  const device = await adapter.requestDevice();
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const module = device.createShaderModule({
+    label: 'Rectangle shader',
+    code: `${affineShader}\n${paintShader}\n${shapesShader}\n${strokeShader}\n${shader}`,
+  });
+  const sourceOver: GPUBlendComponent = {
+    operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha',
+  };
+
+  const vertexBuffers: GPUVertexBufferLayout[] = [{
+    arrayStride: BYTES_PER_RECT,
+    stepMode: 'instance',
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x4' },
+      { shaderLocation: 1, offset: 16, format: 'float32x4' },
+      { shaderLocation: 2, offset: 32, format: 'float32x4' },
+      { shaderLocation: 3, offset: 48, format: 'float32x4' },
+      { shaderLocation: 4, offset: 64, format: 'float32x4' },
+      { shaderLocation: 5, offset: 80, format: 'float32x2' },
+      { shaderLocation: 6, offset: 88, format: 'float32x2' },
+      { shaderLocation: 7, offset: 96, format: 'float32x4' },
+      { shaderLocation: 8, offset: 112, format: 'float32x4' },
+      { shaderLocation: 9, offset: 128, format: 'float32x4' },
+    ],
+  }];
+  const pipeline = await device.createRenderPipelineAsync({
+    label: 'Painted rectangles',
+    layout: 'auto',
+    vertex: { module, entryPoint: 'vertexMain', buffers: vertexBuffers },
+    fragment: {
+      module,
+      entryPoint: 'fragmentMain',
+      targets: [{ format, blend: { color: sourceOver, alpha: sourceOver } }],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+
+  const viewportData = new Float32Array(4);
+  const viewportBuffer = device.createBuffer({
+    label: 'Logical viewport size and backing scale',
+    size: viewportData.byteLength,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  const bindGroup = device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: viewportBuffer } }],
+  });
+  const rasterRenderer = await createRasterRenderer(device, format, viewportBuffer, svgSources);
+
+  let capacity = 0;
+  let instanceData = new Float32Array(0);
+  let instanceBuffer: GPUBuffer | undefined;
+  let destroyed = false;
+
+  device.lost.then((info) => {
+    if (!destroyed && info.reason !== 'destroyed') {
+      onError(new Error(`GPU device lost: ${info.message}`));
+    }
+  });
+  device.addEventListener('uncapturederror', (event) => {
+    if (!destroyed) onError(new Error(event.error.message));
+  });
+  context.configure({ device, format, alphaMode: 'opaque' });
+
+  function writePaint(offset: number, paint?: Paint): void {
+    if (!paint) {
+      instanceData.fill(0, offset, offset + 12);
+      return;
+    }
+    const color0 = paint.type === 'solid' ? paint.color : paint.colors[0];
+    const color1 = paint.type === 'solid' ? paint.color : paint.colors[1];
+    const start = paint.type === 'solid' ? { x: 0, y: 0 } : paint.start;
+    const end = paint.type === 'solid' ? { x: 0, y: 0 } : paint.end;
+    instanceData.set(
+      [
+        color0.r, color0.g, color0.b, color0.a,
+        color1.r, color1.g, color1.b, color1.a,
+        start.x, start.y, end.x, end.y,
+      ],
+      offset,
+    );
+  }
+
+  function writeRect(
+    index: number, x: number, y: number, width: number, height: number,
+    fill: Paint | undefined, transform: Affine2D = IDENTITY, cornerRadius = 0,
+    stroke?: Stroke,
+  ): void {
+    const offset = index * FLOATS_PER_RECT;
+    const { a, b, c, d, tx, ty } = transform;
+    instanceData.set([x, y, width, height], offset);
+    writePaint(offset + 4, fill);
+    instanceData.set([a, b, c, d, tx, ty, cornerRadius, stroke?.width ?? 0], offset + 16);
+    writePaint(offset + 24, stroke?.paint);
+  }
+
+  return {
+    render(scene, overlay, camera = DEFAULT_CAMERA) {
+      if (destroyed) return;
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      if (width === 0 || height === 0) return;
+
+      const limit = device.limits.maxTextureDimension2D;
+      const pixelWidth = Math.max(1, Math.min(limit, Math.round(width * devicePixelRatio)));
+      const pixelHeight = Math.max(1, Math.min(limit, Math.round(height * devicePixelRatio)));
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+
+      const layers = (overlay ? uiLayers(overlay) : []).flatMap((layer) => {
+        const scissor = clipToScissor(layer.clip, width, height, pixelWidth, pixelHeight);
+        return scissor ? [{ layer, scissor }] : [];
+      });
+      const uiRectangles = layers.flatMap(({ layer }) => layer.rectangles);
+      const sceneCount = 1 + scene.children.length;
+      const count = sceneCount + uiRectangles.length;
+      if (count > capacity) {
+        capacity = Math.max(count, capacity * 2);
+        instanceData = new Float32Array(capacity * FLOATS_PER_RECT);
+        instanceBuffer?.destroy();
+        instanceBuffer = device.createBuffer({
+          label: 'Rectangle instances',
+          size: instanceData.byteLength,
+          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+        });
+      }
+
+      // The viewport background stays fixed while the camera maps document nodes
+      // into screen space. Camera composition never changes stored node geometry.
+      writeRect(0, 0, 0, width, height, scene.background);
+      const documentToScreen = cameraTransform(camera);
+      scene.children.forEach((rect, index) => {
+        writeRect(
+          index + 1, rect.x, rect.y, rect.width, rect.height,
+          rect.fillEnabled === false ? undefined : rect.fill,
+          compose(documentToScreen, rect.transform ?? IDENTITY), rect.cornerRadius,
+          rect.strokeEnabled === false ? undefined : rect.stroke,
+        );
+      });
+      // UI is transient screen-space geometry, never part of document history.
+      uiRectangles.forEach((rect, index) => {
+        writeRect(
+          sceneCount + index, rect.x, rect.y, rect.width, rect.height,
+          rect.fillEnabled === false ? undefined : rect.fill, rect.transform, rect.cornerRadius,
+          rect.strokeEnabled === false ? undefined : rect.stroke,
+        );
+      });
+      device.queue.writeBuffer(instanceBuffer!, 0, instanceData, 0, count * FLOATS_PER_RECT);
+      viewportData.set([width, height, pixelWidth / width, pixelHeight / height]);
+      device.queue.writeBuffer(viewportBuffer, 0, viewportData);
+      rasterRenderer.prepare(
+        layers.map(({ layer }) => layer), pixelWidth / width, pixelHeight / height,
+      );
+
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{
+          view: context.getCurrentTexture().createView(),
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: 'clear',
+          storeOp: 'store',
+        }],
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup);
+      pass.setVertexBuffer(0, instanceBuffer!);
+      pass.draw(6, sceneCount);
+      let rectStart = sceneCount;
+      layers.forEach(({ layer, scissor }, index) => {
+        // Each layer restores its own clip, including the full viewport when absent.
+        pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
+        if (layer.rectangles.length) {
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(0, bindGroup);
+          pass.setVertexBuffer(0, instanceBuffer!);
+          pass.draw(6, layer.rectangles.length, 0, rectStart);
+        }
+        rasterRenderer.render(pass, index);
+        rectStart += layer.rectangles.length;
+      });
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      rasterRenderer.destroy();
+      instanceBuffer?.destroy();
+      viewportBuffer.destroy();
+      context.unconfigure();
+      device.destroy();
+    },
+  };
+}

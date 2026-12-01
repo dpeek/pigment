@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { containsPoint, layoutToolbar, layoutToolbarTooltip, layoutToolbarTooltipContents, pickToolbarButton } from '../src/editor/toolbar-layout.ts';
+
+test('toolbar stays in one nonoverlapping row across narrow and wide viewports', () => {
+  for (const width of [180, 320, 375, 420, 515, 1280]) {
+    for (const hasSelection of [false, true]) {
+      const { panel, buttons, iconSize } = layoutToolbar(width, 720, hasSelection);
+      assert.equal(buttons.length, hasSelection ? 7 : 5);
+      assert.equal(panel.x + panel.width / 2, width / 2);
+      assert.equal(panel.y + panel.height, 720 - (width <= 420 ? 8 : 16));
+      assert.ok(panel.width <= (hasSelection ? 274 : 194));
+      for (let i = 0; i < buttons.length; i++) {
+        const button = buttons[i];
+        assert.ok(button.width > 0);
+        assert.equal(button.width, button.height);
+        assert.ok(iconSize < button.width);
+        if (width >= 320) {
+          assert.equal(button.width, 32);
+          assert.equal(iconSize, 20);
+        }
+        assert.equal(button.y, buttons[0].y);
+        assert.ok(button.x >= panel.x);
+        assert.ok(button.x + button.width <= panel.x + panel.width + 1e-9);
+        if (i > 0) assert.ok(button.x >= buttons[i - 1].x + buttons[i - 1].width);
+        assert.ok(Math.abs(button.y + button.cornerRadius - panel.y - panel.cornerRadius) < 1e-9);
+      }
+      const first = buttons[0];
+      const last = buttons.at(-1);
+      assert.ok(Math.abs(first.x + first.cornerRadius - panel.x - panel.cornerRadius) < 1e-9);
+      assert.ok(Math.abs(last.x + last.width - last.cornerRadius - panel.x - panel.width + panel.cornerRadius) < 1e-9);
+    }
+  }
+});
+
+test('tooltips stay above the toolbar and within both viewport edges', () => {
+  for (const width of [180, 320, 515, 1280]) {
+    for (const hasSelection of [false, true]) {
+      const layout = layoutToolbar(width, 720, hasSelection);
+      for (const button of layout.buttons) {
+        const tooltip = layoutToolbarTooltip(width, button, 142.5);
+        assert.ok(tooltip.x >= 8);
+        assert.ok(tooltip.x + tooltip.width <= width - 8);
+        assert.ok(tooltip.y + tooltip.height <= layout.panel.y);
+        assert.equal(tooltip.width, 159);
+        assert.equal(pickToolbarButton(layout, { x: tooltip.x + tooltip.width / 2, y: tooltip.y + 10 }), undefined);
+      }
+    }
+  }
+});
+
+test('toolbar hit regions match button rectangles and gaps block only the panel', () => {
+  for (const hasSelection of [false, true]) {
+    const layout = layoutToolbar(515, 720, hasSelection);
+    for (const button of layout.buttons) {
+      assert.equal(pickToolbarButton(layout, { x: button.x + button.width / 2, y: button.y + button.height / 2 })?.action, button.action);
+    }
+    const first = layout.buttons[0];
+    const gap = { x: first.x + first.width + 2, y: first.y + first.height / 2 };
+    assert.equal(containsPoint(layout.panel, gap), true);
+    assert.equal(pickToolbarButton(layout, gap), undefined);
+    assert.equal(containsPoint(layout.panel, { x: 30, y: 100 }), false);
+  }
+});
+
+test('selection actions disappear from layout and hit testing when selection clears', () => {
+  const selected = layoutToolbar(515, 720, true);
+  const empty = layoutToolbar(515, 720, false);
+  assert.deepEqual(selected.buttons.map((button) => button.action), ['select', 'rectangle', 'duplicate', 'delete', 'undo', 'redo', 'reset']);
+  assert.deepEqual(empty.buttons.map((button) => button.action), ['select', 'rectangle', 'undo', 'redo', 'reset']);
+  for (const button of selected.buttons.filter((button) => ['duplicate', 'delete'].includes(button.action))) {
+    const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
+    assert.equal(pickToolbarButton(selected, point)?.action, button.action);
+    assert.notEqual(pickToolbarButton(empty, point)?.action, 'duplicate');
+    assert.notEqual(pickToolbarButton(empty, point)?.action, 'delete');
+  }
+});
+
+test('measured toolbar groups preserve their natural sizes, spacing and nested radii', () => {
+  for (const [selected, width, offsets] of [
+    [false, 194, [7, 43, 83, 119, 155]],
+    [true, 274, [7, 43, 87, 123, 163, 199, 235]],
+  ]) {
+    const result = layoutToolbar(1280, 720, selected);
+    assert.deepEqual(result.panel, { x: (1280 - width) / 2, y: 658, width, height: 46, cornerRadius: 10 });
+    assert.deepEqual(result.buttons.map((button) => button.x - result.panel.x), offsets);
+    for (const button of result.buttons) {
+      assert.equal(button.y, 665);
+      assert.equal(button.cornerRadius, 3);
+    }
+  }
+  for (const width of [0, 8, 16, 24, 40, 120]) {
+    for (const selected of [false, true]) {
+      const result = layoutToolbar(width, 720, selected);
+      assert.ok([result.panel, ...result.buttons].every((bounds) =>
+        [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)
+        && bounds.width >= 0 && bounds.height >= 0));
+      assert.ok(result.buttons.at(-1).x + result.buttons.at(-1).width <= result.panel.x + result.panel.width + 1e-9);
+    }
+  }
+});
+
+test('tooltip text and keycap are measured and aligned together, including fractional text widths', () => {
+  const button = layoutToolbar(320, 568, true).buttons[0];
+  const shortcut = { width: 28, height: 20 };
+  const result = layoutToolbarTooltipContents(320, button, 43.25, shortcut);
+  assert.equal(result.panel.width, 96);
+  assert.equal(result.panel.height, 32);
+  assert.equal(result.panel.x, 8);
+  assert.equal(result.label.x, result.panel.x + 8);
+  assert.equal(result.label.width, 44);
+  assert.equal(result.shortcut.x, result.label.x + result.label.width + 8);
+  assert.equal(result.shortcut.x + result.shortcut.width, result.panel.x + result.panel.width - 8);
+  assert.equal(result.label.y + result.label.height / 2, result.shortcut.y + result.shortcut.height / 2);
+  const reset = layoutToolbarTooltipContents(320, button, 43.25);
+  assert.equal(reset.panel.width, 60);
+  assert.equal(reset.panel.height, 26);
+  assert.equal(reset.shortcut, undefined);
+  assert.equal(reset.label.y, reset.panel.y + 6);
+});

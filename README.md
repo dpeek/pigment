@@ -1,0 +1,400 @@
+# Renderer playground
+
+Vite, TypeScript, and WebGPU. A full-window canvas renders a small scene:
+a blue background gradient, two bordered rounded rectangles, and a gradient outline.
+It now has a small editor for drawing, selecting, and transforming rectangles.
+
+Requires Node.js 22.12+ and a browser with WebGPU support.
+
+```sh
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite. Edit `src/example-scene.ts` to change the
+background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
+no GPU resources embedded in its nodes.
+
+Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
+either direction. **Shift+wheel** scrolls horizontally. Pinch or **Ctrl/⌘+wheel**
+zooms around the pointer, from 10% to 800%. Layers sits at the top left, Properties
+at the top right, and the toolbar at the bottom center. These remain fixed, and
+selection handles and hit areas retain their screen size. Wheel input
+over the layers panel scrolls its list; input over UI never moves the camera.
+Camera motion stays outside document history. **Escape** cancels an active pan;
+releasing Space during a pan lets that drag finish normally.
+
+Choose **Rectangle** or press **R**, then drag in any direction to draw a new rectangle.
+Hold **Shift** to draw a square. Release to finish and return to selection with the new
+rectangle selected. Both edges must be at least 8 CSS pixels; a click or tiny drag
+does not create a shape. **Escape** cancels drawing and returns to selection;
+**V** or the **Select** button also activates selection.
+
+**Duplicate** or **⌘/Ctrl+D** copies the selected rectangles, including their appearance
+and rotation, and places the copies 20 document units down and right. Copies retain
+their relative stacking order and become the new selection.
+**Delete** (or **Backspace**) removes the selection. Each creation, duplication, or
+deletion is one undo step, and undo restores the previous selection as well.
+
+Click anywhere within a rectangle's bounds or choose it in **Layers** to select it.
+**Shift-click** a shape or layer to add it to or remove it from the selection.
+Drag empty canvas to draw a marquee that selects intersecting shapes; **Shift-drag**
+adds those shapes to the existing selection. Marquee selection follows each shape's
+rotated logical bounds, including unfilled interiors. It is independent of camera zoom.
+A shared outline surrounds multiple selected shapes. Drag any selected shape to
+move the whole selection, keeping its spacing and each shape's appearance intact.
+Selection changes do not create undo steps; **Escape** during a marquee restores
+the previous selection. Properties and resize/rotation handles appear for one selected shape.
+
+While moving a selection, edges and centers snap to nearby visible shapes within
+**6 screen pixels**, at every zoom level. Multiple selections snap using their shared
+document-space bounds, keeping their internal spacing intact. Pink smart guides show
+the active horizontal and vertical alignments. Snapping considers targets within
+160 screen pixels along the other axis, so distant shapes do not attract the drag.
+Hold **Alt/Option** to bypass snapping; pressing or releasing it updates the preview
+immediately, even without pointer movement. A selection click never snaps the shape.
+Guides disappear when the drag finishes or is canceled. A snapped move is still one
+undo step; resizing, rotation, keyboard nudges, and numeric edits retain their existing behavior.
+
+With two or more shapes selected, the top-right **Arrange** panel aligns their left,
+horizontal center, right, top, vertical center, or bottom against the selection's
+combined bounds. Bounds follow each shape's transformed geometry in document space.
+With three or more selected, **Distribute horizontal spacing** and **Distribute vertical
+spacing** create equal edge-to-edge gaps, accounting for different shape sizes.
+The first and last shapes along that axis stay fixed. Overlapping shapes can keep
+equal negative gaps; arrangements that would reverse their order are left unchanged.
+Alignment and distribution only translate shapes, preserving rotation, dimensions,
+paint, and stacking order. Each action creates one undo step; repeating an already
+applied arrangement does not add an undo step. Camera pan and zoom have no effect.
+
+With one shape selected, drag a square corner handle to resize both dimensions, drag an edge to resize
+one dimension, or drag near any corner to rotate
+about the rectangle's center. Each selected corner has a fixed 24-CSS-pixel hit
+radius: the inner 12 pixels resize, and the surrounding ring rotates. These areas
+stay the same size as the rectangle changes size, orientation, or camera zoom. The nearest
+corner wins when areas overlap; the cursor shows the action before dragging.
+Resize cursors use a black SVG double arrow with a white outline, rotated to the
+exact transformed resize axis. Corner arrows follow the current diagonal as the
+shape changes proportions. The browser draws the cursor with a centered hotspot;
+generated angles are cached in a bounded cache, with native resize cursors as fallbacks.
+The rotation cursor uses the same black stroke and white outline.
+Edges have a fixed 6-screen-pixel hit band on either side, outside the corner hit
+regions. Their midpoint handles appear when there is room between the corners.
+Dragging left/right changes only width; dragging top/bottom changes only height,
+following the shape's orientation and holding the opposite edge fixed. Grabbing
+slightly off an edge does not make the shape jump, and moving along the edge does
+not resize it. Corner resizing holds the opposite corner fixed. **Shift** preserves
+proportions for corner resizing and snaps rotation to 15° steps; edge resizing
+always stays on one axis. Shapes cannot be resized
+through their opposite corner; each edge has a minimum length of 8 screen pixels.
+An edge already smaller than that, set numerically, can grow smoothly without
+jumping to the drag minimum.
+
+The resize handles edit the rectangle's local width and height, adjusting its local
+origin when needed to keep the opposite corner or edge fixed. Corner radius and stroke
+width retain their values, and the node's existing transform stays unchanged.
+Fill and stroke gradient endpoints adjust proportionally to the new bounds.
+The renderer still clamps the effective radius to half the shorter side, so small
+rectangles remain valid without losing their stored radius when enlarged again.
+Selection and dragging
+use the full rectangle bounds, including rounded cutouts and empty outline interiors,
+regardless of paint opacity. These bounds follow the node's rotation and transform;
+they are not a larger screen-aligned bounding box. Overlapping rectangles are picked
+from front to back. Selection does not change painter order.
+
+Arrow keys nudge the entire selection by 1 document unit, or 10 with **Shift**. **Escape** cancels an active
+gesture or exits the rectangle tool, otherwise clears selection; clicking empty
+canvas with the selection tool also clears selection.
+Use **Undo / Redo**, **⌘/Ctrl+Z**, or **⌘/Ctrl+Shift+Z** to step through edits.
+Each completed document drag is one undo step. **Reset** restores the example and
+the initial camera. Its document changes can be undone; undo never restores camera
+position or zoom. Edits and the last 100 undo steps live in memory; reloading returns to
+the example scene.
+
+If a document drag loses pointer capture or window focus, the last visible edit is
+kept as one undo step. A release outside the interaction surface can still supply
+the final position; a later hover after a missed release never continues the drag.
+**Escape** or **Undo** during a drag explicitly cancels that in-progress edit.
+
+Select a rectangle to reveal compact geometry fields in the separate Properties panel.
+**X** and **Y** share a row above **W** and **H**; Rotation and Radius use inset icons. Click a value to type,
+use **Tab** to move through fields, and press **Enter**
+or click elsewhere to commit. **Escape** restores the value from before editing.
+Valid drafts preview immediately; incomplete or invalid drafts stay in the input
+without entering the document. Enter keeps an invalid draft open for correction;
+leaving it restores the original value.
+Displayed values and newly opened inputs round to whole numbers. The document
+retains full precision; opening and closing a field without typing does not change it.
+Decimal values can still be entered explicitly.
+
+Drag the inset letter or icon horizontally to scrub its value: one unit per screen
+pixel, ten with **Shift**, or one tenth with **Alt/Option**. Each typed edit or scrub
+creates one undo step. Clicking a handle without dragging also selects the value's text.
+The field and its handle share one background; text editing stays inside the value area.
+X and Y position the shape's transformed top-left corner in document coordinates,
+moving it along the document axes while preserving its size, rotation, and appearance.
+Width and height edit local geometry from its fixed top-left
+corner, preserve the node's transform, stroke width, and radius, and resize gradient
+coordinates proportionally. Rotation uses clockwise degrees around the shape's
+center, preserving its size and appearance; negative angles rotate counterclockwise.
+Equivalent turns are displayed between −180° and 180°. Values are independent of
+camera zoom. Dimensions must be at least 0.01 and radius at least zero; values may
+be up to 1,000,000, with position and rotation also accepting negative values down to −1,000,000.
+The stored radius may exceed half the shape size; the renderer clamps its appearance.
+
+**Fill** and **Stroke** each have an on/off toggle, one paint input, and an opacity field;
+paint and opacity sit side by side. Opacity uses a trailing **%** as its scrub handle,
+which stays visible during text editing. Stroke width has its own icon as the drag handle.
+Turning a paint off retains its colors and width
+for the next time it is enabled. Enabling a previously absent paint creates a blue
+fill or a white, 2-unit stroke. The Properties panel scrolls when its controls do not
+fit the window; scrolling stays outside document history.
+
+Click the paint input to open the shared WebGPU paint editor. **Solid** and **Linear**
+switch paint type. Linear shows a gradient preview and **Start** / **End** stop selectors;
+the selected stop uses the same inline saturation/brightness, hue, and opacity controls
+as a solid paint. Editing one stop preserves the other and the gradient's coordinates.
+Keyboard focus exposes buttons and native range controls for the same actions.
+
+Each shape remembers its last solid and linear paints separately for Fill and Stroke.
+Switching back restores those settings, including gradient direction and stop alpha.
+On the first switch, Solid uses the gradient's first stop; Linear makes a horizontal
+fade from the solid color to transparent. Remembered gradient endpoints resize with
+the shape, and duplicates own copies of both modes. Mode memory lives in the document
+alongside the active paint and participates in undo; reloading still resets the example.
+
+**Done**, **Enter**, or clicking outside commits the entire paint editor session as
+one undo step, including mode changes and edits to both stops. **Escape** or **Undo**
+cancels the whole session and restores both the visible paint and remembered settings.
+
+The paint opacity field shows the highest stop opacity and scales both gradient
+alphas together, preserving their ratio while the original maximum is nonzero.
+If both stops are transparent, increasing opacity gives them equal alpha. The picker
+can edit each stop's alpha independently. Stroke width changes leave geometry and
+corner radius unchanged. Opacity accepts 0–100%, and stroke width accepts 0–1,000,000.
+
+`src/ui/numeric-field.ts` draws idle fields in WebGPU. A transparent native text
+input occupies the value's screen bounds only during editing, providing caret,
+selection, clipboard, and IME composition. The GPU value is hidden during that time.
+Idle inputs remain visually hidden semantic controls for keyboard accessibility;
+active drafts are separate from numeric document state.
+
+The panels use a small, pure layout engine in `src/core/layout.ts`. Properties'
+geometry and paint sections are rows and columns of named boxes, with padding, gaps, and
+fixed, content-sized, or remaining-space (`fill`) dimensions. A section's height
+comes from its children, so inserting a field also moves later sections and updates
+the scrollable content height. The resolved rectangles feed drawing, hit testing,
+and native input placement through the existing controls.
+
+```ts
+const section = column([
+  row([
+    box('label', { width: 'fill', height: 20 }),
+    box('toggle', { width: 20, height: 20 }),
+  ], { width: 'fill', gap: 8 }),
+  box('opacity', { width: 'fill', height: 32 }),
+], { width: 'fill', gap: 8, padding: 8 });
+
+const size = measureLayout(section);
+const result = layout(section, { x: 0, y: 0, width: 200, height: size.height });
+const opacityBounds = findLayout(result, 'opacity').bounds;
+```
+
+Measurement uses intrinsic sizes supplied by callers, including any text measurements.
+Arrangement assigns an exact root rectangle; main-axis `fill` children share the
+remaining space equally. Fixed and content-sized children do not automatically shrink
+or wrap, and overflow bounds are reported to callers. Alignment controls the cross
+axis; justification positions unused main-axis space. Clipping, scrolling, panel and
+popup anchoring, focus, interaction, and rendering remain outside the layout core.
+The toolbar's action groups and tooltip label/keycap share that engine, as do the
+color picker's color area, sliders, and footer. Layers and Properties share a fixed
+heading and padded body layout. Layers keeps constant-time row addressing and only
+draws visible rows, so offscreen items do not create layout nodes.
+
+The editor owns a cloned scene, while the active tool, selection, pointer gestures, and history
+stay outside scene nodes. SVG draws the editor handles above the WebGPU canvas;
+the actual shapes, toolbar, layers, properties, and arrangement panels render in WebGPU. The toolbar is a separate
+screen-space UI drawing list, using the same rectangle pipeline for its panel and
+button states. Its monochrome SVG icons live in `src/icons/`, decode through the
+browser's image loader, and rasterize with Canvas2D at the canvas's backing
+resolution. Duplicate and Delete appear in the toolbar only while at least one shape is
+selected. Hover and keyboard-focus tooltips display the action names and their
+keyboard shortcuts, using Command on macOS and Control elsewhere. Reset has no
+keyboard shortcut. Shortcuts render in a small rounded keycap from the reusable
+`src/ui/keyboard-shortcut.ts` component, separately from the tooltip's action label.
+
+`src/raster-renderer.ts` shares a textured-quad pipeline and a bounded texture
+cache between icons and complete text runs. Text uses Canvas2D's shaping and
+measurement; SVG images use `drawImage`. The shader reads alpha coverage and
+applies the current UI color, so hover and selection changes reuse the texture.
+Cache keys include the source, raster size, and backing scale (plus font settings
+for text), with text entries invalidated when fonts load. SVGs decode before the
+first frame, and temporary object URLs are released after decoding.
+
+The layers panel lists frontmost shapes first. Click a row to select its shape, or
+Shift-click to toggle it in the selection;
+scroll the list or drag its scrollbar when it overflows. Its heading stays fixed
+while rows and text clip to the list's viewport. Keyboard focus
+can move through rows with the arrow keys, Home, and End; Enter or Space selects.
+Panel, list-row, and scroll-container helpers live in `src/ui/`, and scrolling stays
+outside the document and undo history.
+
+UI pointer hit regions come from the same layout as their drawing lists and
+take priority over document picking. Captured presses stay with the control where
+they started, even when dragged across other panels. Visually hidden semantic buttons
+supply keyboard focus and accessibility; their focus rings render in WebGPU.
+Selection handles remain SVG for now, masked out behind UI panels. Pure hit
+testing and transform calculations live in `src/editor/geometry.ts`, sharing the
+core affine, shape, and paint functions with the renderer.
+
+Document coordinates correspond to CSS pixels at 100% zoom. The camera maps them
+to screen coordinates as `screen = document * zoom + cameraOffset`; its offset is
+in CSS pixels. Pure conversions, anchored zoom, and pan calculations live in
+`src/core/camera.ts`. Pointer editing converts back to document coordinates, while
+the renderer composes the camera outside each node's transform without changing
+the stored scene. Property values remain independent of camera zoom.
+
+Screen coordinates use CSS pixels from the top-left. The backing resolution follows
+device pixel ratio. The background is an implicit viewport-sized rectangle;
+children render over it in array order. UI follows in ordered layers, each drawing
+its rectangles, icons, and text. A layer can clip all its content to a CSS-pixel
+rectangle, converted to a framebuffer scissor using the actual backing scale.
+Geometry and raster instances upload once per frame; draw ranges preserve layer order.
+
+`src/core/` contains pure types and calculations with no browser or GPU dependencies.
+`RectNode` combines the core `Rect` geometry with paint, identity, and an optional
+`Affine2D` transform. The transform maps the rectangle's local coordinates into
+the scene; omitting it means identity. The viewport background always uses identity.
+
+Set `cornerRadius: 24` on a rectangle to round all four corners. The radius is in
+local CSS pixels, defaults to zero, and clamps between zero and half the shorter
+side. Zero-width or zero-height rectangles have no filled area. Singular transforms
+are skipped by the vertex shader.
+
+Each rectangle still uses two triangles. The fragment shader evaluates a rounded-box
+signed distance and uses screen-space derivatives (`fwidth`) to estimate edge coverage.
+That coverage weights the premultiplied paints, including their alpha. The quad expands
+to contain the antialiasing fringe, accounting for the transform and actual backing
+resolution; gradient coordinates stay attached to the original shape. This is an
+approximation to pixel coverage, with limitations for very small or severely distorted
+shapes, rather than exact area integration.
+
+Transforms use column vectors and the matrix `[a c tx; b d ty; 0 0 1]`.
+`compose(outer, inner)` applies `inner` first, then `outer`. Positive rotation is
+clockwise in our downward-increasing screen coordinates. For example:
+
+```ts
+// Rotate around the local origin by 15 degrees, then move to (220, 180).
+transform: compose(translation(220, 180), rotation(Math.PI / 12))
+```
+
+The CPU reference uses JavaScript numbers. The renderer converts data to `f32`
+when packing GPU buffers. The shared WGSL affine helper is used by both the vertex
+shader and a compute-based comparison test; numerical agreement is checked with
+an explicit tolerance, not assumed to be bit-for-bit identical.
+
+Paints can be solid or two-stop linear gradients:
+
+```ts
+fill: {
+  type: 'linear-gradient',
+  start: { x: 0, y: 0 },
+  end: { x: 240, y: 160 },
+  colors: [
+    { r: 1, g: 0.78, b: 0.3, a: 1 },
+    { r: 0.95, g: 0.22, b: 0.12, a: 1 },
+  ],
+}
+```
+
+Gradient endpoints use CSS pixels relative to the rectangle's top-left, before
+its node transform. Moving or rotating a node carries its paint with it; editor
+resizing updates gradient endpoints to retain their relative positions in the bounds.
+The background uses the viewport's top-left. Projection onto the gradient axis
+is clamped to its endpoints; a zero-length gradient selects the first color.
+
+Color channels range from 0 to 1 and use straight alpha in scene data. Both stops
+are premultiplied before interpolation, and the result remains premultiplied for
+source-over blending. A fully transparent stop contributes no RGB. Interpolation
+uses the existing numeric render-target channel space; this is not linear-light
+color interpolation, and gamma/color-space conversion is not implemented yet.
+
+The renderer represents solid paints with identical stops and a zero-length axis.
+Both paint variants use the same pipeline and the same sampling helper.
+
+Rectangles can also have an inset stroke, using either paint type:
+
+```ts
+stroke: {
+  width: 6,
+  paint: { type: 'solid', color: { r: 0.5, g: 0.92, b: 1, a: 0.8 } },
+}
+```
+
+Stroke widths use local CSS pixels and stay unchanged during editor resizing.
+An explicit node transform still applies to all local coordinates. The border sits inside
+the existing boundary, so adding a stroke leaves the outer geometry unchanged.
+Its inner radius shrinks with the inset and bottoms out at zero. Negative or zero
+width draws no border; a width reaching half the shorter side consumes the interior.
+Stroke gradients use the same original top-left coordinates as fill gradients.
+
+Omit `fill` for an outline with a transparent center. A stroke paints over any fill
+beneath it, so translucent strokes reveal the fill. The shader partitions the outer
+coverage between the interior and border before combining their colors, avoiding a
+seam or doubled opacity at the outer antialiased edge. Omit both paints for an invisible
+node that remains selectable through its bounds or the layer list. Borders add no
+triangles or draw calls.
+
+```sh
+npm run check   # TypeScript checks
+npm test        # Pure geometry, shape, and paint tests (Node's built-in runner)
+npm run build   # Check and build to dist/
+```
+
+With the dev server running, open `/test/gpu.html` to compare actual GPU transform,
+paint, rounded-shape, and stroke calculations against the CPU references. This page reports failures when WebGPU is
+unavailable and reads results back from the GPU; it does not emulate the shader.
+It checks representative finite inputs, not universal equivalence. Shape comparisons
+use explicit pixel widths; they do not test rasterizer derivatives or exact pixel coverage.
+
+- `src/core/geometry.ts` — Points, rectangles, affine transforms and inverses, bounds, and intersections.
+- `src/core/camera.ts` — Document/screen conversion, panning, and anchored zoom.
+- `src/core/layout.ts` — Pure row/column measurement and arrangement into named rectangles.
+- `src/core/snapping.ts` — Pure movement snapping and document-space alignment guides.
+- `src/core/color.ts` — Color data, RGB/HSV conversion, premultiplication, and interpolation.
+- `src/core/paint.ts` — Paint types, gradient projection, and CPU paint sampling.
+- `src/core/shapes.ts` — Corner-radius clamping, signed distance, and edge coverage.
+- `src/core/stroke.ts` — Inset stroke data, inner distance, coverage partition, and compositing.
+- `src/scene.ts` — `Scene` and `RectNode` types.
+- `src/example-scene.ts` — Editable example content.
+- `src/editor/geometry.ts` — Pure picking and gesture transforms.
+- `src/editor/selection.ts` — Combined selection bounds and transformed marquee intersections.
+- `src/editor/arrangement.ts` — Pure alignment and equal-gap distribution.
+- `src/editor/arrangement-panel.ts` — Contextual GPU arrangement controls and tooltips.
+- `src/editor/arrangement-layout.ts` — Measured arrangement controls and hit regions.
+- `src/editor/editor.ts` — Pointer/keyboard interactions, editable scene, and undo history.
+- `src/editor/view.ts` — SVG selection handles, UI composition, and input routing.
+- `src/editor/layers-panel.ts` — GPU layer picker and scrolling.
+- `src/editor/layers-layout.ts` — Panel layout, visible layer ranges, and row hit testing.
+- `src/editor/panel-layout.ts` — Top-panel anchoring and shared heading/body layout.
+- `src/editor/toolbar-layout.ts` — Measured action groups, tooltips, and toolbar hit testing.
+- `src/editor/properties.ts` — Numeric parsing, limits, and geometry property updates.
+- `src/editor/properties-inspector.ts` — Scrollable geometry and appearance controls.
+- `src/editor/properties-layout.ts` — Declarative geometry and paint sections, panel bounds, and scroll extent.
+- `src/editor/appearance.ts` — Pure paint mode memory, toggles, color, opacity, and stroke-width updates.
+- `src/editor/paint-controls.ts` — Fill/Stroke inputs and shared paint editor sessions.
+- `src/ui/color-picker.ts` — GPU Solid/Linear paint editor with native keyboard semantics.
+- `src/ui/color-picker-layout.ts` — Measured paint popup content, anchoring, and control bounds.
+- `src/ui/numeric-field.ts` — GPU numeric fields, native text editing, and label scrubbing.
+- `src/ui.ts` — Ordered UI drawing layers with optional clipping.
+- `src/renderer.ts` — GPU resources, canvas sizing, and rendering.
+- `src/rect.wgsl` — Padded rectangle quads, antialiased coverage, and paint sampling.
+- `src/shaders/affine.wgsl` — Shared GPU implementation of the affine calculation.
+- `src/shaders/paint.wgsl` — Shared GPU gradient projection and color interpolation.
+- `src/shaders/shapes.wgsl` — Shared GPU rounded-shape distance and coverage.
+- `src/shaders/stroke.wgsl` — Shared GPU inset geometry, coverage, and compositing.
+- `src/main.ts` — Startup, frame loop, and errors.
+- `src/style.css` — Full-window canvas layout.
+- `index.html` — Page entry point.
+
+If WebGPU initialization fails, the page shows the error.
