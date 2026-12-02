@@ -7,6 +7,7 @@ import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/
 import { layerRowBounds, LAYER_ROW_HEIGHT, LAYER_ROW_STRIDE, layoutLayers, pickLayerRow, visibleLayerRange } from './layers-layout';
 import { containsPoint } from './toolbar-layout';
 import type { EditorActions, EditorViewState } from './view';
+import { fitLabel } from '../ui/text';
 
 type Press = { pointerId: number; rowId?: string; thumbGrab?: number; toggle?: boolean };
 
@@ -19,9 +20,6 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
   const semanticList = document.querySelector<HTMLDivElement>('#editor-layers')!;
   const events = new AbortController();
   const buttons = new Map<string, HTMLButtonElement>();
-  const measure = new OffscreenCanvas(1, 1).getContext('2d');
-  if (!measure) throw new Error('Canvas2D is unavailable for measuring layer names.');
-  measure.font = LIST_ROW_FONT;
   let nodes: readonly RectNode[] = [];
   let selectedIds: readonly string[] = [];
   let selected = new Set<string>();
@@ -103,16 +101,6 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
   function updateHover(point: Point): void {
     const index = pickLayerRow(layout(), point);
     hovered = state.gesture === null && index !== undefined ? nodes[index]?.id : undefined;
-  }
-
-  function fitLabel(text: string, width: number): string {
-    if (width <= 0) return '';
-    if (measure!.measureText(text).width <= width) return text;
-    const ellipsis = '…';
-    if (measure!.measureText(ellipsis).width > width) return '';
-    let end = text.length;
-    while (end > 0 && measure!.measureText(text.slice(0, end) + ellipsis).width > width) end--;
-    return text.slice(0, end) + ellipsis;
   }
 
   window.addEventListener('blur', () => {
@@ -233,7 +221,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       const { first, end } = visibleLayerRange(current);
       for (let index = first; index < end; index++) {
         const node = nodes[index];
-        const row = renderListRow(`ui-layer-${node.id}`, layerRowBounds(current, index), fitLabel(layerName(node.id), current.rowsWidth - 16), {
+        const row = renderListRow(`ui-layer-${node.id}`, layerRowBounds(current, index), fitLabel(layerName(node.id), current.rowsWidth - 16, LIST_ROW_FONT), {
           selected: selected.has(node.id), hovered: node.id === hovered,
           pressed: node.id === pressed?.rowId && node.id === hovered,
           focused: node.id === focused, disabled: state.gesture !== null,

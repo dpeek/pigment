@@ -51,7 +51,7 @@ export type EditorView = {
   surface: SVGSVGElement;
   readonly overlay: UiOverlay;
   readonly hasUiPointer: boolean;
-  setUiOccluders(bounds: readonly Rect[]): void;
+  setUiOccluders(overlay: UiOverlay, external: readonly Rect[]): void;
   hitUi(point: Point): boolean;
   handleUiPointer(event: PointerEvent): boolean;
   handleUiWheel(event: WheelEvent): boolean;
@@ -193,12 +193,11 @@ export function createEditorView(actions: EditorActions): EditorView {
   }
 
   let clipSize = '';
-  let uiOccluders: readonly Rect[] = [];
-  function updateClip(overlay: UiOverlay): void {
+  function updateClip(overlay: UiOverlay, external: readonly Rect[]): void {
     const width = surface.clientWidth;
     const height = surface.clientHeight;
-    const occluders = [...uiOccluders, ...uiLayers(overlay).flatMap((layer) => layer.rectangles)
-      .filter((rect) => ['ui-toolbar', 'ui-toolbar-tooltip', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel', 'ui-arrangement-tooltip'].includes(rect.id))];
+    const occluders = [...external, ...uiLayers(overlay).flatMap((layer) => layer.rectangles)
+      .filter((rect) => ['ui-toolbar', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel'].includes(rect.id))];
     const size = `${width},${height};${occluders.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`;
     if (size === clipSize) return;
     clipSize = size;
@@ -220,17 +219,15 @@ export function createEditorView(actions: EditorActions): EditorView {
   return {
     surface,
     // Shared GPU chrome must also hide SVG selection graphics above the canvas.
-    setUiOccluders(bounds) { uiOccluders = bounds; },
+    setUiOccluders: updateClip,
     get hasUiPointer() { return pointerOwner !== undefined; },
     get overlay() {
       if (!active) return { rectangles: [], labels: [], icons: [] };
       updateProperties();
-      const overlay: UiOverlay = {
+      return {
         rectangles: [], labels: [], icons: [],
         layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay)],
       };
-      updateClip(overlay);
-      return overlay;
     },
     hitUi: (point) => controls.some((control) => control.hit(point)) || hitSidebar(point),
     handleUiPointer(event) {

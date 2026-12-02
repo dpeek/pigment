@@ -1,7 +1,6 @@
 import type { UiOverlay } from '../ui';
 import { themeColor } from '../theme.ts';
-
-export type MeasureText = (text: string, font: string) => number;
+import type { MeasureText } from './text.ts';
 
 export type KeyboardShortcut = {
   width: number;

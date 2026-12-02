@@ -4,7 +4,6 @@ import { box, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { uiMetrics } from './metrics.ts';
 
 type RoundedRect = Rect & { cornerRadius: number };
-type Size = { width: number; height: number };
 export type ActionToolbarButton<Action extends string> = RoundedRect & { action: Action };
 export type ActionToolbarLayout<Action extends string> = {
   panel: RoundedRect;
@@ -49,38 +48,6 @@ export function layoutActionToolbar<Action extends string>(
     action, ...findLayout(resolved, action).bounds, cornerRadius: buttonRadius,
   }));
   return { panel, buttons, iconSize: uiMetrics.iconSize * scale };
-}
-
-/** Tooltips sit above the toolbar and stay within both content edges. */
-export function layoutActionToolbarTooltip<Action extends string>(
-  viewportWidth: number, button: ActionToolbarButton<Action>, contentWidth: number, contentHeight = 14,
-): Rect {
-  const natural = measureLayout(row([
-    box('content', { intrinsic: { width: contentWidth, height: contentHeight } }),
-  ], { padding: { left: 8, right: 8, top: 6, bottom: 6 } }));
-  const content = appContentBounds(viewportWidth, 0);
-  const margin = Math.min(8, content.width / 2);
-  const width = Math.min(Math.max(0, content.width - margin * 2), Math.ceil(natural.width));
-  const x = Math.max(content.x + margin, Math.min(button.x + button.width / 2 - width / 2, content.x + content.width - margin - width));
-  const height = Math.ceil(natural.height);
-  return { x, y: Math.max(margin, button.y - uiMetrics.toolbarPadding - 8 - height), width, height };
-}
-
-/** Text measurements enter as data; the same row places the label and keycap. */
-export function layoutActionToolbarTooltipContents<Action extends string>(
-  viewportWidth: number, button: ActionToolbarButton<Action>, labelWidth: number, shortcut?: Size,
-): { panel: Rect; label: Rect; shortcut?: Rect } {
-  const tree = row([
-    box('label', { width: 'fill', intrinsic: { width: labelWidth, height: 14 } }),
-    ...(shortcut ? [box('shortcut', { width: shortcut.width, height: shortcut.height })] : []),
-  ], { gap: 8, align: 'center', padding: { left: 8, right: 8, top: 6, bottom: 6 } });
-  const natural = measureLayout(tree);
-  const panel = layoutActionToolbarTooltip(viewportWidth, button, natural.width - 16, natural.height - 12);
-  const resolved = layout(tree, panel);
-  return {
-    panel, label: findLayout(resolved, 'label').bounds,
-    ...(shortcut ? { shortcut: findLayout(resolved, 'shortcut').bounds } : {}),
-  };
 }
 
 export function containsPoint(rect: Rect, point: Point): boolean {

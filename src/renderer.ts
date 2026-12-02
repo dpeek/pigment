@@ -8,19 +8,30 @@ import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
 import type { Paint } from './core/paint';
+import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
-import type { Scene } from './scene';
-import type { UiOverlay } from './ui';
-import { uiLayers } from './ui';
+import type { DropShadow, Scene } from './scene';
+import type { UiOverlay, UiRect } from './ui';
+import { UI_SHADOWS, uiLayers } from './ui';
 import { clipToScissor } from './ui/clipping';
 import { createRasterRenderer } from './raster-renderer';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
-// affine basis, translation, radius + stroke width, stroke paint.
+// affine basis, translation, radius + stroke width, stroke paint, blur + opacity, checkerboard.
 // Solid paints use identical stops and a zero-length line; absent paints are zeroed.
 // Core geometry types stay independent of this packed representation.
-const FLOATS_PER_RECT = 36;
+const FLOATS_PER_RECT = 41;
 const BYTES_PER_RECT = FLOATS_PER_RECT * Float32Array.BYTES_PER_ELEMENT;
+const OPAQUE_SURFACE: Paint = { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } };
+
+function shadowFor(rect: UiRect): DropShadow | undefined {
+  if (rect.shadow) return UI_SHADOWS[rect.shadow];
+  return rect.dropShadow?.enabled === false ? undefined : rect.dropShadow;
+}
+
+function instanceCount(rectangles: readonly UiRect[]): number {
+  return rectangles.reduce((count, rect) => count + (shadowFor(rect) ? 2 : 1), 0);
+}
 
 export type Renderer = {
   render(scene: Scene, overlay?: UiOverlay, camera?: Camera): void;
@@ -61,6 +72,8 @@ export async function createRenderer(
       { shaderLocation: 7, offset: 96, format: 'float32x4' },
       { shaderLocation: 8, offset: 112, format: 'float32x4' },
       { shaderLocation: 9, offset: 128, format: 'float32x4' },
+      { shaderLocation: 10, offset: 144, format: 'float32x2' },
+      { shaderLocation: 11, offset: 152, format: 'float32x3' },
     ],
   }];
   const pipeline = await device.createRenderPipelineAsync({
@@ -102,19 +115,20 @@ export async function createRenderer(
   });
   context.configure({ device, format, alphaMode: 'opaque' });
 
-  function writePaint(offset: number, paint?: Paint): void {
+  function writePaint(offset: number, paint?: Paint, tint?: Color): void {
     if (!paint) {
       instanceData.fill(0, offset, offset + 12);
       return;
     }
     const color0 = paint.type === 'solid' ? paint.color : paint.colors[0];
     const color1 = paint.type === 'solid' ? paint.color : paint.colors[1];
+    const rgb0 = tint ?? color0, rgb1 = tint ?? color1;
     const start = paint.type === 'solid' ? { x: 0, y: 0 } : paint.start;
     const end = paint.type === 'solid' ? { x: 0, y: 0 } : paint.end;
     instanceData.set(
       [
-        color0.r, color0.g, color0.b, color0.a,
-        color1.r, color1.g, color1.b, color1.a,
+        rgb0.r, rgb0.g, rgb0.b, color0.a,
+        rgb1.r, rgb1.g, rgb1.b, color1.a,
         start.x, start.y, end.x, end.y,
       ],
       offset,
@@ -124,14 +138,32 @@ export async function createRenderer(
   function writeRect(
     index: number, x: number, y: number, width: number, height: number,
     fill: Paint | undefined, transform: Affine2D = IDENTITY, cornerRadius = 0,
-    stroke?: Stroke,
+    stroke?: Stroke, shadow?: DropShadow, checkerboard?: UiRect['checkerboard'],
   ): void {
     const offset = index * FLOATS_PER_RECT;
     const { a, b, c, d, tx, ty } = transform;
     instanceData.set([x, y, width, height], offset);
-    writePaint(offset + 4, fill);
+    writePaint(offset + 4, fill, shadow?.color);
     instanceData.set([a, b, c, d, tx, ty, cornerRadius, stroke?.width ?? 0], offset + 16);
-    writePaint(offset + 24, stroke?.paint);
+    writePaint(offset + 24, stroke?.paint, shadow?.color);
+    instanceData[offset + 36] = shadow?.blur ?? 0;
+    instanceData[offset + 37] = shadow?.color.a ?? 1;
+    instanceData[offset + 38] = checkerboard?.cellSize ?? 0;
+    instanceData[offset + 39] = checkerboard?.light ?? 0;
+    instanceData[offset + 40] = checkerboard?.dark ?? 0;
+  }
+
+  function writeNode(index: number, rect: UiRect, transform: Affine2D): number {
+    const fill = rect.fillEnabled === false ? undefined : rect.fill;
+    const stroke = rect.strokeEnabled === false ? undefined : rect.stroke;
+    const shadow = shadowFor(rect);
+    if (shadow) {
+      // UI presets cast from the panel bounds. Document effects follow the painted silhouette.
+      writeRect(index++, rect.x + shadow.offsetX, rect.y + shadow.offsetY, rect.width, rect.height,
+        rect.shadow ? OPAQUE_SURFACE : fill, transform, rect.cornerRadius, rect.shadow ? undefined : stroke, shadow);
+    }
+    writeRect(index, rect.x, rect.y, rect.width, rect.height, fill, transform, rect.cornerRadius, stroke, undefined, rect.checkerboard);
+    return index + 1;
   }
 
   return {
@@ -149,11 +181,12 @@ export async function createRenderer(
 
       const layers = (overlay ? uiLayers(overlay) : []).flatMap((layer) => {
         const scissor = clipToScissor(layer.clip, width, height, pixelWidth, pixelHeight);
-        return scissor ? [{ layer, scissor }] : [];
+        if (!scissor) return [];
+        const instances = instanceCount(layer.rectangles);
+        return [{ layer, scissor, instances }];
       });
-      const uiRectangles = layers.flatMap(({ layer }) => layer.rectangles);
-      const sceneCount = 1 + scene.children.length;
-      const count = sceneCount + uiRectangles.length;
+      const sceneCount = 1 + instanceCount(scene.children);
+      const count = layers.reduce((total, layer) => total + layer.instances, sceneCount);
       if (count > capacity) {
         capacity = Math.max(count, capacity * 2);
         instanceData = new Float32Array(capacity * FLOATS_PER_RECT);
@@ -169,22 +202,16 @@ export async function createRenderer(
       // into screen space. Camera composition never changes stored node geometry.
       writeRect(0, 0, 0, width, height, scene.background);
       const documentToScreen = cameraTransform(camera);
-      scene.children.forEach((rect, index) => {
-        writeRect(
-          index + 1, rect.x, rect.y, rect.width, rect.height,
-          rect.fillEnabled === false ? undefined : rect.fill,
-          compose(documentToScreen, rect.transform ?? IDENTITY), rect.cornerRadius,
-          rect.strokeEnabled === false ? undefined : rect.stroke,
-        );
-      });
+      let nextInstance = 1;
+      for (const rect of scene.children) {
+        nextInstance = writeNode(nextInstance, rect, compose(documentToScreen, rect.transform ?? IDENTITY));
+      }
       // UI is transient screen-space geometry, never part of document history.
-      uiRectangles.forEach((rect, index) => {
-        writeRect(
-          sceneCount + index, rect.x, rect.y, rect.width, rect.height,
-          rect.fillEnabled === false ? undefined : rect.fill, rect.transform, rect.cornerRadius,
-          rect.strokeEnabled === false ? undefined : rect.stroke,
-        );
-      });
+      for (const { layer } of layers) {
+        for (const rect of layer.rectangles) {
+          nextInstance = writeNode(nextInstance, rect, rect.transform ?? IDENTITY);
+        }
+      }
       device.queue.writeBuffer(instanceBuffer!, 0, instanceData, 0, count * FLOATS_PER_RECT);
       viewportData.set([width, height, pixelWidth / width, pixelHeight / height]);
       device.queue.writeBuffer(viewportBuffer, 0, viewportData);
@@ -206,17 +233,17 @@ export async function createRenderer(
       pass.setVertexBuffer(0, instanceBuffer!);
       pass.draw(6, sceneCount);
       let rectStart = sceneCount;
-      layers.forEach(({ layer, scissor }, index) => {
+      layers.forEach(({ scissor, instances }, index) => {
         // Each layer restores its own clip, including the full viewport when absent.
         pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
-        if (layer.rectangles.length) {
+        if (instances) {
           pass.setPipeline(pipeline);
           pass.setBindGroup(0, bindGroup);
           pass.setVertexBuffer(0, instanceBuffer!);
-          pass.draw(6, layer.rectangles.length, 0, rectStart);
+          pass.draw(6, instances, 0, rectStart);
         }
         rasterRenderer.render(pass, index);
-        rectStart += layer.rectangles.length;
+        rectStart += instances;
       });
       pass.end();
       device.queue.submit([encoder.finish()]);

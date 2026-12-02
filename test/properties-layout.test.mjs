@@ -47,7 +47,7 @@ test('numeric scrubbing uses document units with fine/coarse modifiers and bound
   assert.equal(scrubNumericValue(999999, 100, 0, 1e6, false, false), 1e6);
 });
 
-test('scrolling a short properties panel reaches the last paint field without moving its heading', () => {
+test('scrolling a short properties panel reaches the stroke and shadow fields without moving its heading', () => {
   const top = layoutPropertiesPanel(320, 300);
   const bottom = layoutPropertiesPanel(320, 300, 1e6);
   assert.ok(top.scroll.track);
@@ -55,8 +55,9 @@ test('scrolling a short properties panel reaches the last paint field without mo
   assert.deepEqual(bottom.panel, top.panel);
   assert.deepEqual(bottom.clip, top.clip);
   assert.equal(bottom.scroll.offset, bottom.scroll.contentHeight - bottom.clip.height);
-  const strokeWidthRow = bottom.appearance.sections.stroke.strokeWidth.row;
-  assert.equal(fieldFitsClip(strokeWidthRow, bottom.clip), true);
+  const middle = layoutPropertiesPanel(320, 300, top.appearance.sections.stroke.strokeWidth.row.y - top.clip.y);
+  assert.equal(fieldFitsClip(middle.appearance.sections.stroke.strokeWidth.row, middle.clip), true);
+  assert.equal(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip), true);
   assert.equal(fieldFitsClip(bottom.fields[0].row, bottom.clip), false);
   assert.ok(bottom.clip.x + bottom.clip.width <= bottom.scroll.track.x);
   const expanded = layoutPropertiesPanel(1280, 720, bottom.scroll.offset);
@@ -64,19 +65,23 @@ test('scrolling a short properties panel reaches the last paint field without mo
   assert.equal(expanded.scroll.track, undefined);
 });
 
-test('compact geometry and paint rows derive a shorter inspector from their content', () => {
+test('geometry, paints and drop shadow fit the content-sized inspector', () => {
   const result = layoutPropertiesPanel(1280, 720);
-  assert.deepEqual(result.panel, { x: 992, y: 164, width: 276, height: 376 });
-  assert.equal(result.scroll.contentHeight, 336);
+  assert.deepEqual(result.panel, { x: 992, y: 164, width: 276, height: 524 });
+  assert.equal(result.scroll.contentHeight, 484);
   assert.deepEqual(result.fields.map((field) => field.row.y), [196, 196, 236, 236, 276, 316]);
   assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [126, 126, 126, 126]);
-  const { fill, stroke } = result.appearance.sections;
+  const { fill, stroke, shadow } = result.appearance.sections;
   assert.deepEqual(fill.toggle, { x: 1236, y: 360, width: 20, height: 20 });
   assert.deepEqual(fill.input, { x: 1000, y: 384, width: 126, height: 32 });
   assert.equal(fill.opacity.row.y, fill.input.y);
   assert.equal(stroke.opacity.row.y, stroke.input.y);
   assert.equal(stroke.strokeWidth.row.y, 492);
-  for (const control of [...result.fields.map((field) => field.row), fill.opacity.row, stroke.opacity.row, stroke.strokeWidth.row]) {
+  assert.equal(shadow.offsetX.row.y, shadow.offsetY.row.y);
+  assert.equal(shadow.offsetX.row.x + shadow.offsetX.row.width + 8, shadow.offsetY.row.x);
+  assert.equal(shadow.blur.row.y, shadow.offsetX.row.y + shadow.offsetX.row.height + 8);
+  for (const control of [...result.fields.map((field) => field.row), fill.opacity.row, stroke.opacity.row, stroke.strokeWidth.row,
+    shadow.toggle, shadow.input, shadow.opacity.row, shadow.offsetX.row, shadow.offsetY.row, shadow.blur.row]) {
     assert.equal(fieldFitsClip(control, result.clip), true);
   }
 });
@@ -89,7 +94,7 @@ test('properties remain below a changing layer list and scroll through every fie
       const bottom = layoutPropertiesPanel(1280, height, 1e6, count);
       assert.equal(top.panel.y, layers.panel.y + layers.panel.height + SIDEBAR_GAP);
       assert.equal(fieldFitsClip(top.fields[0].row, top.clip), true);
-      assert.equal(fieldFitsClip(bottom.appearance.sections.stroke.strokeWidth.row, bottom.clip), true);
+      assert.equal(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip), true);
       assert.ok(bottom.panel.y + bottom.panel.height <= height - 12);
     }
   }
@@ -99,7 +104,7 @@ test('paint and trailing-percent opacity inputs share rows and remain disjoint w
   for (const width of [320, 556, 1280]) {
     const top = layoutPropertiesPanel(width, 300);
     const bottom = layoutPropertiesPanel(width, 300, 1e6);
-    for (const target of ['fill', 'stroke']) {
+    for (const target of ['fill', 'stroke', 'shadow']) {
       const a = top.appearance.sections[target];
       const b = bottom.appearance.sections[target];
       assert.equal(a.input.width, a.opacity.row.width);

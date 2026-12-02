@@ -17,7 +17,7 @@ struct PaddedQuad {
   drawable: bool,
 }
 
-fn paddedQuad(rect: vec4f, basis: vec4f) -> PaddedQuad {
+fn paddedQuad(rect: vec4f, basis: vec4f, shadowSoftness: f32) -> PaddedQuad {
   // Invert the uploaded local-to-device-pixel transform, including backing scale.
   let column0 = basis.xy * viewport.backingScale;
   let column1 = basis.zw * viewport.backingScale;
@@ -29,7 +29,7 @@ fn paddedQuad(rect: vec4f, basis: vec4f) -> PaddedQuad {
   let inverse1 = vec2f(-column1.x, column0.x) / determinant;
   // Distance is 1-Lipschitz. These local pixel-step lengths bound fwidth,
   // including under shear/nonuniform scale; half the bound contains the fringe.
-  let padding = 0.5 * max(length(inverse0) + length(inverse1), 1e-6);
+  let padding = 0.5 * max(length(inverse0) + length(inverse1), 1e-6) + shadowSoftness;
   return PaddedQuad(vec2f(-padding), rect.zw + vec2f(2.0 * padding), true);
 }
 
@@ -47,6 +47,8 @@ struct VertexOutput {
   @location(5) @interpolate(flat) strokeColor0: vec4f,
   @location(6) @interpolate(flat) strokeColor1: vec4f,
   @location(7) @interpolate(flat) strokeGradient: vec4f,
+  @location(8) @interpolate(flat) blurAndOpacity: vec2f,
+  @location(9) @interpolate(flat) checkerboard: vec3f,
 }
 
 @vertex
@@ -62,6 +64,8 @@ fn vertexMain(
   @location(7) strokeColor0: vec4f,
   @location(8) strokeColor1: vec4f,
   @location(9) strokeGradient: vec4f,
+  @location(10) blurAndOpacity: vec2f,
+  @location(11) checkerboard: vec3f,
 ) -> VertexOutput {
   var output: VertexOutput;
   output.color0 = color0;
@@ -71,8 +75,10 @@ fn vertexMain(
   output.strokeColor0 = strokeColor0;
   output.strokeColor1 = strokeColor1;
   output.strokeGradient = strokeGradient;
+  output.blurAndOpacity = blurAndOpacity;
+  output.checkerboard = checkerboard;
 
-  let quad = paddedQuad(rect, basis);
+  let quad = paddedQuad(rect, basis, blurAndOpacity.x);
   if (!quad.drawable) {
     // Empty shapes and singular transforms have no filled area.
     output.position = vec4f(-2, -2, 0, 1);
@@ -89,6 +95,45 @@ fn vertexMain(
   return output;
 }
 
+// Recursively tile the 2x2 Bayer ranks [[0, 2], [3, 1]] into an 8x8 pattern.
+fn bayer2(pixel: vec2u) -> u32 {
+  let bits = pixel & vec2u(1u);
+  return ((bits.x ^ bits.y) << 1u) | bits.y;
+}
+
+fn canvasDither(position: vec2f) -> f32 {
+  let pixel = vec2u(position);
+  let rank = 16u * bayer2(pixel) + 4u * bayer2(pixel >> vec2u(1u)) + bayer2(pixel >> vec2u(2u));
+  // Center the thresholds within half an 8-bit step. All channels share a rank.
+  return ((f32(rank) + 0.5) / 64.0 - 0.5) / 255.0;
+}
+
+fn ditherPaint(color: vec4f, stop0: vec4f, stop1: vec4f, dither: f32) -> vec4f {
+  if (all(stop0 == stop1)) { return color; }
+  let start = premultiply(stop0);
+  let end = premultiply(stop1);
+  // Only channels between their stops need dithering. Flat and clamped regions stay uniform.
+  let betweenStops = (color > min(start, end)) & (color < max(start, end));
+  let adjusted = select(color, color + vec4f(dither), betweenStops);
+  let alpha = clamp(adjusted.a, 0.0, 1.0);
+  return vec4f(clamp(adjusted.rgb, vec3f(0), vec3f(alpha)), alpha);
+}
+
+// Integral of alternating +1 and -1 cells on each axis.
+fn checkerIntegral(point: vec2f) -> vec2f {
+  return 1.0 - abs(2.0 * fract(point * 0.5) - 1.0);
+}
+
+fn checkerShade(point: vec2f, size: vec2f, pixelSize: vec2f, checker: vec3f) -> f32 {
+  // Average the checker across the physical pixel, extending the edge color into the AA fringe.
+  let footprint = min(max(pixelSize, vec2f(1e-6)), size);
+  let start = clamp(point - 0.5 * footprint, vec2f(0), size - footprint) / checker.x;
+  let span = footprint / checker.x;
+  let axes = (checkerIntegral(start + span) - checkerIntegral(start)) / span;
+  let lightFraction = clamp(0.5 + 0.5 * axes.x * axes.y, 0.0, 1.0);
+  return mix(checker.z, checker.y, lightFraction);
+}
+
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let outerDistance = roundedRectDistance(input.paintPoint, input.shape.xy, input.shape.z);
@@ -99,20 +144,35 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   // physical pixels, so the edge adapts to the transform and backing resolution.
   let outerPixelWidth = fwidth(outerDistance);
   let innerPixelWidth = fwidth(innerDistance);
-  let coverage = roundedRectCoverages(
+  let paintPixelSize = fwidth(input.paintPoint);
+  let blurWidth = 2.0 * input.blurAndOpacity.x;
+  var coverage = roundedRectCoverages(
     input.shape.xy, input.shape.w, outerDistance, innerDistance,
-    outerPixelWidth, innerPixelWidth,
-  );
-  let fill = sampleLinearGradient(
-    input.paintPoint, input.gradient.xy, input.gradient.zw,
-    input.color0, input.color1,
-  );
-  let stroke = sampleLinearGradient(
-    input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw,
-    input.strokeColor0, input.strokeColor1,
-  );
-  // Partition coverage before compositing: the border contains stroke over fill,
-  // and the interior contains fill alone. This avoids double-covering the AA edge.
-  return compositeStroke(fill, stroke, coverage.x, coverage.y);
+    max(outerPixelWidth, blurWidth), max(innerPixelWidth, blurWidth),
+  ).xy;
+  if (blurWidth > 0.0) {
+    coverage = smoothstep(vec2f(0), vec2f(1), coverage);
+  }
+  let fill = sampleLinearGradient(input.paintPoint, input.gradient.xy, input.gradient.zw, input.color0, input.color1);
+  let stroke = sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
+  let dither = canvasDither(input.position.xy);
+  if (blurWidth > 0.0) {
+    let outerFade = coverage.x > 0.0 && coverage.x < 1.0;
+    // The inner edge affects shadow opacity only where the stroke adds opacity over the fill.
+    let innerFade = coverage.y > 0.0 && coverage.y < 1.0 && stroke.a > 0.0 && fill.a < 1.0;
+    if (outerFade || innerFade) {
+      let shadow = compositeStroke(fill, stroke, coverage.x, coverage.y) * input.blurAndOpacity.y;
+      if (shadow.a == 0.0) { return shadow; }
+      let alpha = clamp(shadow.a + dither, 0.0, 1.0);
+      return vec4f((shadow.rgb / shadow.a) * alpha, alpha);
+    }
+  }
+  var displayFill = ditherPaint(fill, input.color0, input.color1, dither);
+  if (input.checkerboard.x > 0.0 && displayFill.a < 1.0) {
+    let shade = checkerShade(input.paintPoint, input.shape.xy, paintPixelSize, input.checkerboard);
+    displayFill = vec4f(displayFill.rgb + vec3f(shade) * (1.0 - displayFill.a), 1.0);
+  }
+  let displayStroke = ditherPaint(stroke, input.strokeColor0, input.strokeColor1, dither);
+  return compositeStroke(displayFill, displayStroke, coverage.x, coverage.y) * input.blurAndOpacity.y;
 }
 

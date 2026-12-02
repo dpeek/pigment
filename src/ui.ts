@@ -1,7 +1,9 @@
 import type { Color } from './core/color';
 import type { Rect } from './core/geometry';
-import type { RectNode } from './scene';
+import { DEFAULT_DROP_SHADOW } from './scene.ts';
+import type { DropShadow, RectNode } from './scene';
 import type { IconSource } from './icons/types';
+import type { TooltipTarget } from './ui/tooltip';
 
 /** A single text run, positioned by its alphabetic baseline in CSS pixels. */
 export type TextLabel = {
@@ -23,12 +25,28 @@ export type UiIcon = {
   color: Color;
 };
 
+/** Drop shadow dimensions are in screen-space CSS pixels. */
+export const UI_SHADOWS = {
+  panel: DEFAULT_DROP_SHADOW,
+  tooltip: { offsetX: 0, offsetY: 2, blur: 6, color: { r: 0, g: 0, b: 0, a: 0.26 } },
+} as const satisfies Record<string, DropShadow>;
+
+/** Floating surfaces cast from their axis-aligned screen bounds. */
+export type UiRect = RectNode & {
+  /** Opaque gray cells behind the fill, inside the rectangle's rounded edge. */
+  checkerboard?: { cellSize: number; light: number; dark: number };
+} & (
+  | { shadow?: undefined }
+  | { transform?: undefined; shadow?: keyof typeof UI_SHADOWS }
+);
+
 /** One paint layer: rectangles, then icons, then labels, all in CSS pixels. */
 export type UiLayer = {
-  rectangles: readonly RectNode[];
+  rectangles: readonly UiRect[];
   labels: readonly TextLabel[];
   icons: readonly UiIcon[];
   clip?: Rect;
+  tooltipTargets?: readonly TooltipTarget[];
 };
 
 /** Transient visuals; additional layers paint over the base in array order. */

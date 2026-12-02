@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsPoint, layoutToolbar, layoutToolbarTooltip, layoutToolbarTooltipContents, pickToolbarButton } from '../src/editor/toolbar-layout.ts';
+import { containsPoint, layoutToolbar, pickToolbarButton } from '../src/editor/toolbar-layout.ts';
+import { renderTooltip } from '../src/ui/tooltip.ts';
 import { APP_DOCK_WIDTH, appWorkspaceBounds } from '../src/app-layout.ts';
 
 test('toolbar stays in one nonoverlapping row across narrow and wide viewports', () => {
@@ -42,7 +43,8 @@ test('tooltips stay above the toolbar and within both viewport edges', () => {
     for (const hasSelection of [false, true]) {
       const layout = layoutToolbar(width, 720, hasSelection);
       for (const button of layout.buttons) {
-        const tooltip = layoutToolbarTooltip(width, button, 142.5);
+        const anchor = { ...button, y: layout.panel.y, height: layout.panel.height };
+        const tooltip = renderTooltip({ anchor, label: button.label }, width, 720, () => 142.5).rectangles[0];
         assert.ok(tooltip.x >= APP_DOCK_WIDTH + 8);
         assert.ok(tooltip.x + tooltip.width <= width - 8);
         assert.ok(tooltip.y + tooltip.height <= layout.panel.y);
@@ -106,19 +108,21 @@ test('measured toolbar groups preserve their natural sizes, spacing and nested r
 
 test('tooltip text and keycap are measured and aligned together, including fractional text widths', () => {
   const button = layoutToolbar(320, 568, true).buttons[0];
-  const shortcut = { width: 28, height: 20 };
-  const result = layoutToolbarTooltipContents(320, button, 43.25, shortcut);
-  assert.equal(result.panel.width, 96);
-  assert.equal(result.panel.height, 32);
-  assert.equal(result.panel.x, APP_DOCK_WIDTH + 8);
-  assert.equal(result.label.x, result.panel.x + 8);
-  assert.equal(result.label.width, 44);
-  assert.equal(result.shortcut.x, result.label.x + result.label.width + 8);
-  assert.equal(result.shortcut.x + result.shortcut.width, result.panel.x + result.panel.width - 8);
-  assert.equal(result.label.y + result.label.height / 2, result.shortcut.y + result.shortcut.height / 2);
-  const reset = layoutToolbarTooltipContents(320, button, 43.25);
-  assert.equal(reset.panel.width, 60);
-  assert.equal(reset.panel.height, 26);
-  assert.equal(reset.shortcut, undefined);
-  assert.equal(reset.label.y, reset.panel.y + 6);
+  const measure = (text) => text === 'V' ? 16 : 43.25;
+  const drawing = renderTooltip({ anchor: button, label: 'Select', shortcut: 'V' }, 320, 568, measure);
+  const [panel] = drawing.rectangles;
+  const [shortcut] = drawing.layers[0].rectangles;
+  const [label] = drawing.layers[0].labels;
+  assert.equal(panel.width, 96);
+  assert.equal(panel.height, 32);
+  assert.equal(panel.x, APP_DOCK_WIDTH + 8);
+  assert.equal(label.x, panel.x + 8);
+  assert.equal(shortcut.x, label.x + 44 + 8);
+  assert.equal(shortcut.x + shortcut.width, panel.x + panel.width - 8);
+  assert.equal(label.y - 4, shortcut.y + shortcut.height / 2);
+  const reset = renderTooltip({ anchor: button, label: 'Reset' }, 320, 568, measure);
+  assert.equal(reset.rectangles[0].width, 60);
+  assert.equal(reset.rectangles[0].height, 28);
+  assert.deepEqual(reset.layers[0].rectangles, []);
+  assert.equal(reset.layers[0].labels[0].y, reset.rectangles[0].y + 18);
 });

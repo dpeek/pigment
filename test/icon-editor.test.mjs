@@ -862,7 +862,8 @@ test('appearance supports mixed selected paths and stays inactive during a pen d
   updateIconGraphic('select', original);
   click();
   click(screenPoint({ x: 3, y: 18 }), { shiftKey: true });
-  void editor.overlay;
+  const appearance = editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'icon-path-appearance'));
+  assert.deepEqual(appearance.icons.map((icon) => icon.source), [iconCatalog.minus, iconCatalog.check]);
   const fill = appearanceControl(surface, 'icon-path-fill');
   assert.equal(fill.attributes.get('aria-checked'), 'mixed');
   const width = appearanceControl(surface, 'icon-path-stroke-width');

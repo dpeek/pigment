@@ -7,6 +7,7 @@ import { createIconEditor } from './screens/icon-editor';
 import { createComponentsScreen } from './screens/components';
 import { createThemePanel } from './ui/theme-panel';
 import { uiLayers } from './ui';
+import { createTooltipController, renderTooltip } from './ui/tooltip';
 import type { UiLayer } from './ui';
 import { createScreenNavigation } from './screen-navigation';
 import type { Screen } from './app-layout';
@@ -65,6 +66,7 @@ async function start(): Promise<void> {
   let activeScreen: Screen = 'editor';
   let activeIcon: IconId | undefined;
   const navigation = createScreenNavigation(navigationElement, (screen) => navigate({ screen }));
+  const tooltips = createTooltipController(window, events.signal);
 
   function navigate(route: Route): void {
     switchScreen(route);
@@ -78,7 +80,7 @@ async function start(): Promise<void> {
     // Paint controls and native editing inputs can live outside the screen wrapper.
     const restoreFocus = focused !== null && focused !== document.body && focused !== document.documentElement
       && !navigationElement.contains(focused);
-    if (changed) theme.finishEditing();
+    if (changed) { tooltips.reset(); theme.finishEditing(); }
     const isEditor = screen === 'editor';
     const isIconEditor = screen === 'icons' && icon !== undefined;
     const isCatalog = screen === 'icons' && !isIconEditor;
@@ -131,19 +133,25 @@ async function start(): Promise<void> {
         appliedThemeRevision = themeRevision();
       }
       const themeOverlay = theme.overlay;
-      const navigationOverlay = navigation.overlay;
+      const dock = navigation.overlay;
       const sidebar = appSidebarBounds(canvas.clientWidth, canvas.clientHeight);
       const sidebarOverlay: UiLayer = {
         rectangles: activeScreen === 'editor' || activeScreen === 'components' ? [{
           type: 'rect', id: 'app-sidebar', ...sidebar, fill: { type: 'solid', color: themeColor('surface') },
         }] : [], labels: [], icons: [],
       };
-      editor.setUiOccluders([...navigationOverlay.rectangles, ...sidebarOverlay.rectangles]);
       const current = activeScreen === 'editor' ? editor : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
       const overlay = current.overlay;
+      const layers = [sidebarOverlay, ...uiLayers(overlay), dock, ...uiLayers(themeOverlay)];
+      const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []));
+      const tooltip = target && renderTooltip(target, canvas.clientWidth, canvas.clientHeight);
+      if (tooltip) layers.push(...uiLayers(tooltip));
+      if (activeScreen === 'editor') {
+        editor.setUiOccluders(overlay, [...dock.rectangles, ...sidebarOverlay.rectangles, ...(tooltip?.rectangles ?? [])]);
+      }
       renderer.render(current.scene, {
         rectangles: [], labels: [], icons: [],
-        layers: [sidebarOverlay, ...uiLayers(overlay), navigationOverlay, ...uiLayers(themeOverlay)],
+        layers,
       }, activeScreen === 'editor' ? editor.camera : undefined);
     } catch (error) {
       stop();

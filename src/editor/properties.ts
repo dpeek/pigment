@@ -23,10 +23,14 @@ function validPropertyValue(value: number, property: RectProperty): boolean {
 
 /** Keep incomplete or invalid text drafts separate from numeric document state. */
 export function parsePropertyValue(text: string, property: RectProperty): number | null {
+  return parseNumericValue(text, propertyMinimum(property), MAX_PROPERTY_VALUE);
+}
+
+export function parseNumericValue(text: string, minimum: number, maximum: number): number | null {
   const draft = text.trim();
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(draft)) return null;
   const value = Number(draft);
-  return validPropertyValue(value, property) ? value === 0 ? 0 : value : null;
+  return Number.isFinite(value) && value >= minimum && value <= maximum ? value === 0 ? 0 : value : null;
 }
 
 /** Position edits translate in scene space; size retains the origin and rotation the center. */

@@ -2,7 +2,7 @@ import type { Point, Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout } from '../core/layout.ts';
 import type { PathShape, VectorGraphic } from '../core/path.ts';
 import type { PathAppearanceChange } from '../core/path-appearance.ts';
-import type { RectNode } from '../scene';
+import { iconCatalog } from '../icons/index.ts';
 import { uiLayers } from '../ui';
 import type { UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
@@ -25,14 +25,6 @@ const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 const EMPTY_BOUNDS: Rect = { x: 0, y: 0, width: 0, height: 0 };
 const BLUE = themeColor('accent');
 const FONT = '12px system-ui, sans-serif';
-
-function checkLine(id: string, from: Point, to: Point): RectNode {
-  const dx = to.x - from.x, dy = to.y - from.y;
-  const length = Math.hypot(dx, dy);
-  return { type: 'rect', id, x: 0, y: -0.75, width: length, height: 1.5,
-    transform: { a: dx / length, b: dy / length, c: -dy / length, d: dx / length, tx: from.x, ty: from.y },
-    fill: { type: 'solid', color: UI_TEXT_COLOR } };
-}
 
 /** GPU appearance controls for the paths owning the selected anchors. */
 export function createIconPathAppearance(surface: HTMLElement, options: Options) {
@@ -186,6 +178,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
       const panel = renderPanel('icon-path-appearance', bounds, selected.length > 1 ? 'Paths' : 'Path');
       const rectangles = [...panel.rectangles];
       const labels = [...panel.labels];
+      const icons = [...panel.icons];
       for (const target of ['fill', 'stroke'] as const) {
         const row = rows[target];
         const value = state(target);
@@ -196,22 +189,14 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         rectangles.push({ type: 'rect', id: `icon-path-${target}-box`, ...toggle, cornerRadius: 3,
           fill: { type: 'solid', color: value === false ? themeColor('field-background') : BLUE },
           stroke: { width: focused === target ? 1.5 : 1, paint: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (focused === target ? 1 : disabled ? 0.2 : 0.45) } } } });
-        if (value === 'mixed') rectangles.push({ type: 'rect', id: `icon-path-${target}-mixed`,
-          x: toggle.x + size * 0.25, y: toggle.y + size / 2 - 0.75, width: size / 2, height: 1.5,
-          fill: { type: 'solid', color: UI_TEXT_COLOR } });
-        else if (value) {
-          rectangles.push(checkLine(`icon-path-${target}-check-a`,
-            { x: toggle.x + size * 0.2, y: toggle.y + size * 0.5 },
-            { x: toggle.x + size * 0.43, y: toggle.y + size * 0.73 }));
-          rectangles.push(checkLine(`icon-path-${target}-check-b`,
-            { x: toggle.x + size * 0.43, y: toggle.y + size * 0.73 },
-            { x: toggle.x + size * 0.83, y: toggle.y + size * 0.3 }));
+        if (value !== false) {
+          icons.push({ source: iconCatalog[value === 'mixed' ? 'minus' : 'check'], ...toggle, color: UI_TEXT_COLOR });
         }
         labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', font: FONT,
           x: toggle.x + size + 8, y: row.y + row.height / 2 + 4,
           color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.4 : 1) } });
       }
-      return { rectangles, labels, icons: [], clip: bounds, layers: uiLayers(field.overlay) };
+      return { rectangles, labels, icons, clip: bounds, layers: uiLayers(field.overlay) };
     },
     destroy(): void {
       events.abort();

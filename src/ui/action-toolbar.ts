@@ -1,12 +1,12 @@
 import type { Point } from '../core/geometry';
-import type { RectNode } from '../scene';
-import type { TextLabel, UiIcon, UiOverlay } from '../ui';
+import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import type { IconId } from '../icons';
-import { createKeyboardShortcut } from './keyboard-shortcut';
-import { containsPoint, layoutActionToolbarTooltipContents, pickActionToolbarButton } from './action-toolbar-layout';
+import { containsPoint, pickActionToolbarButton } from './action-toolbar-layout';
 import type { ActionToolbarLayout } from './action-toolbar-layout';
-import { themeColor } from '../theme.ts';
 import { BUTTON_FONT, renderButton } from './button.ts';
+import { surfaceRect } from './panel';
+import { measureText } from './text';
+import type { TooltipTarget } from './tooltip';
 
 export type ActionToolbarItem<Action extends string> = {
   action: Action;
@@ -26,11 +26,6 @@ type Options<Action extends string> = {
   defaultAction?: Action;
 };
 
-const WHITE = themeColor('text');
-const BACKGROUND = themeColor('surface');
-const TOOLTIP_FONT = '12px system-ui, sans-serif';
-const TOOLTIP_DELAY = 400;
-
 /** Shared GPU toolbar, pointer ownership, keyboard navigation, and shortcut tooltips.
  * Callers supply semantic-only buttons and route surface pointer events here first.
  */
@@ -40,24 +35,11 @@ export function createActionToolbar<Action extends string>(
   const events = new AbortController();
   let items = new Map<Action, ActionToolbarItem<Action>>();
   let busy = false;
-  let hover: Action | undefined;
-  let hoverStartedAt = 0;
+  let pointer: Point | undefined;
   let focused: Action | undefined;
   let pressed: { pointerId: number; action?: Action } | undefined;
-  let textContext: OffscreenCanvasRenderingContext2D | null | undefined;
-  function measureText(text: string, font: string): number {
-    if (textContext === undefined) textContext = new OffscreenCanvas(1, 1).getContext('2d');
-    if (!textContext) throw new Error('Canvas2D is unavailable for measuring toolbar labels.');
-    textContext.font = font;
-    return textContext.measureText(text).width;
-  }
   const visible = (action: Action) => items.has(action) && !items.get(action)!.hidden;
   const enabled = (action: Action) => !busy && visible(action) && !items.get(action)!.disabled;
-  function setHover(action: Action | undefined): void {
-    if (hover === action) return;
-    hover = action;
-    hoverStartedAt = performance.now();
-  }
   function activate(action: Action): void {
     if (enabled(action)) options.activate(action);
   }
@@ -96,11 +78,11 @@ export function createActionToolbar<Action extends string>(
     }, { signal: events.signal });
   }
   window.addEventListener('blur', () => {
-    release(); setHover(undefined); focused = undefined;
+    release(); pointer = undefined; focused = undefined;
   }, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && pressed) {
-      event.preventDefault(); release(); setHover(undefined);
+      event.preventDefault(); release(); pointer = undefined;
     }
   }, { signal: events.signal });
 
@@ -108,7 +90,7 @@ export function createActionToolbar<Action extends string>(
     update(next: readonly ActionToolbarItem<Action>[], blocked = false) {
       items = new Map(next.map((item) => [item.action, item]));
       busy = blocked;
-      if (hover && (!visible(hover) || busy)) { setHover(undefined); surface.style.cursor = 'default'; }
+      if (pointer && busy) { pointer = undefined; surface.style.cursor = 'default'; }
       if (pressed && (busy || pressed.action !== undefined && !enabled(pressed.action))) release();
       let restoreFocus = false;
       for (const [action, button] of options.buttons) {
@@ -126,16 +108,16 @@ export function createActionToolbar<Action extends string>(
       if (restoreFocus) focusDefault();
     },
     hit(point: Point): boolean { return containsPoint(options.layout().panel, point); },
-    clearHover() { setHover(undefined); },
+    clearHover() { pointer = undefined; },
     handlePointer(event: PointerEvent): boolean {
       if (pressed && event.pointerId !== pressed.pointerId) return true;
       const layout = options.layout();
       const bounds = surface.getBoundingClientRect();
       const point = { x: (event.clientX - bounds.left) * surface.clientWidth / bounds.width,
         y: (event.clientY - bounds.top) * surface.clientHeight / bounds.height };
-      const hit = pickActionToolbarButton(layout, point);
       const inside = containsPoint(layout.panel, point);
-      setHover(!busy && inside ? hit?.action : undefined);
+      pointer = !busy && inside ? point : undefined;
+      const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
       if (inside || pressed) surface.style.cursor = hover && enabled(hover) ? 'pointer' : 'default';
       if (event.type === 'pointerdown') {
         if (!inside) return false;
@@ -143,7 +125,6 @@ export function createActionToolbar<Action extends string>(
           event.preventDefault();
           surface.focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, action: hover && enabled(hover) ? hover : undefined };
-          hoverStartedAt = performance.now();
           surface.setPointerCapture(event.pointerId);
         }
         return true;
@@ -154,25 +135,30 @@ export function createActionToolbar<Action extends string>(
         // clear hover. Decide from the actual pointer-up position first.
         const shouldActivate = action !== undefined && action === hover;
         release();
-        hoverStartedAt = performance.now();
         if (shouldActivate) activate(action);
         return true;
       }
       if ((event.type === 'pointercancel' || event.type === 'lostpointercapture') && pressed) {
-        release(); setHover(undefined);
+        release(); pointer = undefined;
         return true;
       }
       return inside || pressed !== undefined;
     },
     get overlay(): UiOverlay {
       const layout = options.layout();
-      const rectangles: RectNode[] = [{ type: 'rect', id: options.id, ...layout.panel,
-        fill: { type: 'solid', color: BACKGROUND } }];
+      const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
+      const rectangles: UiRect[] = [surfaceRect(options.id, layout.panel, layout.panel.cornerRadius, 'panel')];
       const icons: UiIcon[] = [];
       const labels: TextLabel[] = [];
+      const tooltipTargets: TooltipTarget[] = [];
       for (const button of layout.buttons) {
         const item = items.get(button.action);
         if (!item || item.hidden) continue;
+        if (!busy && !pressed && button.width > 0 && button.height > 0) tooltipTargets.push({
+          id: options.buttons.get(button.action)!.id, label: item.label, shortcut: item.shortcut,
+          anchor: { x: button.x, width: button.width, y: layout.panel.y, height: layout.panel.height },
+          hovered: button.action === hover, focused: button.action === focused,
+        });
         const isEnabled = enabled(button.action);
         const isHover = button.action === hover && isEnabled;
         const drawing = renderButton({
@@ -187,23 +173,7 @@ export function createActionToolbar<Action extends string>(
         icons.push(...drawing.icons);
         labels.push(...drawing.labels);
       }
-      const tooltipAction = !pressed && !busy
-        ? focused ?? (hover && performance.now() - hoverStartedAt >= TOOLTIP_DELAY ? hover : undefined) : undefined;
-      const target = layout.buttons.find((button) => button.action === tooltipAction);
-      const item = target && items.get(target.action);
-      if (target && item) {
-        const badge = item.shortcut ? createKeyboardShortcut(item.shortcut, measureText) : undefined;
-        const tooltip = layoutActionToolbarTooltipContents(surface.clientWidth, target, measureText(item.label, TOOLTIP_FONT), badge);
-        rectangles.push({ type: 'rect', id: `${options.id}-tooltip`, ...tooltip.panel, cornerRadius: 6,
-          fill: { type: 'solid', color: BACKGROUND } });
-        labels.push({ text: item.label, font: TOOLTIP_FONT, x: tooltip.label.x,
-          y: tooltip.label.y + tooltip.label.height / 2 + 4, color: WHITE });
-        if (badge && tooltip.shortcut) {
-          const drawing = badge.render(tooltip.shortcut.x, tooltip.shortcut.y, `${options.id}-shortcut`);
-          rectangles.push(...drawing.rectangles); labels.push(...drawing.labels);
-        }
-      }
-      return { rectangles, labels, icons };
+      return { rectangles, labels, icons, tooltipTargets };
     },
     destroy() { events.abort(); release(); },
   };

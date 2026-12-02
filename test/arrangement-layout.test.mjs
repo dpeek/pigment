@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARRANGEMENT_ACTIONS, layoutArrangementPanel, layoutArrangementTooltip, pickArrangementButton } from '../src/editor/arrangement-layout.ts';
+import { ARRANGEMENT_ACTIONS, layoutArrangementPanel, pickArrangementButton } from '../src/editor/arrangement-layout.ts';
+import { renderTooltip } from '../src/ui/tooltip.ts';
 import { fieldFitsClip } from '../src/ui/numeric-field-layout.ts';
 import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
 import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
@@ -49,7 +50,8 @@ test('arrangement tooltips keep action labels and disabled hints within the view
   for (const width of [180, 320, 556, 1280]) {
     for (const button of layoutArrangementPanel(width, 720).buttons) {
       for (const hint of [false, true]) {
-        const tooltip = layoutArrangementTooltip(width, 720, button, 200, hint);
+        const tooltip = renderTooltip({ anchor: button, label: 'Distribute', hint: hint ? 'Select at least 3 shapes' : undefined },
+          width, 720, () => 200).rectangles[0];
         assert.ok(tooltip.x >= APP_DOCK_WIDTH + 8);
         assert.ok(tooltip.x + tooltip.width <= width - 8);
         assert.ok(tooltip.y >= 8);

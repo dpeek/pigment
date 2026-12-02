@@ -94,9 +94,38 @@ test('stroke width edits leave paint and geometry intact, including a zero-width
   assert.equal(setAppearance(original, { kind: 'strokeWidth', width: 4 }), original);
 });
 
+test('drop shadows retain their color and geometry across toggles and duplicates', () => {
+  const original = freeze(structuredClone(node));
+  assert.equal(isPaintEnabled(original, 'shadow'), false);
+  const enabled = setAppearance(original, { kind: 'enabled', target: 'shadow', enabled: true });
+  assert.deepEqual(enabled.dropShadow, { enabled: true, offsetX: 0, offsetY: 4, blur: 12, color: { r: 0, g: 0, b: 0, a: 0.32 } });
+  const color = { r: 0.6, g: 0.1, b: 0.3, a: 0.5 };
+  let edited = setAppearance(enabled, { kind: 'color', target: 'shadow', stop: 0, color });
+  for (const [property, value] of [['offsetX', -18.5], ['offsetY', 9], ['blur', 0]]) {
+    edited = setAppearance(edited, { kind: 'shadowDimension', property, value });
+  }
+  edited = setAppearance(edited, { kind: 'opacity', target: 'shadow', opacity: 25 });
+  assert.deepEqual(edited.dropShadow, { enabled: true, offsetX: -18.5, offsetY: 9, blur: 0, color: { ...color, a: 0.25 } });
+  assert.equal(getPaintOpacity(edited, 'shadow'), 25);
+  assert.equal(edited.fill, original.fill);
+  assert.equal(edited.stroke, original.stroke);
+  const off = setAppearance(edited, { kind: 'enabled', target: 'shadow', enabled: false });
+  assert.equal(isPaintEnabled(off, 'shadow'), false);
+  assert.equal(setAppearance(off, { kind: 'shadowDimension', property: 'blur', value: 99 }), off);
+  const copy = duplicateRectNode(off, 'copy');
+  assert.notEqual(copy.dropShadow.color, off.dropShadow.color);
+  assert.deepEqual(setAppearance(copy, { kind: 'enabled', target: 'shadow', enabled: true }).dropShadow, edited.dropShadow);
+});
+
 test('invalid appearance drafts and edits of disabled paints cannot alter the document', () => {
   const original = freeze(structuredClone(node));
   const invalid = [
+    { kind: 'shadowDimension', property: 'blur', value: -1 },
+    { kind: 'shadowDimension', property: 'offsetY', value: NaN },
+    { kind: 'shadowDimension', property: 'offsetX', value: -1_000_001 },
+    { kind: 'shadowDimension', property: 'width', value: 4 },
+    { kind: 'color', target: 'shadow', stop: 1, color: colors[0] },
+    { kind: 'paintMode', target: 'shadow', mode: 'linear-gradient' },
     { kind: 'opacity', target: 'fill', opacity: -1 },
     { kind: 'opacity', target: 'fill', opacity: 101 },
     { kind: 'opacity', target: 'stroke', opacity: NaN },

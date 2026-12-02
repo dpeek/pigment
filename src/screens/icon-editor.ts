@@ -448,7 +448,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
   surface.addEventListener('pointerdown', (event) => {
     if (!active || gesture || penPress || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return;
     insertion = undefined;
-    if (appearance.handlePointer(event)) { hover = undefined; penHover = undefined; return; }
+    if (appearance.handlePointer(event)) { toolbar.clearHover(); hover = undefined; penHover = undefined; return; }
     appearance.finish(true);
     if (toolbar.handlePointer(event)) { hover = undefined; penHover = undefined; penClosing = false; return; }
     const point = pointFromEvent(event);
@@ -495,7 +495,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
       if (event.pointerId === gesture.pointerId) preview(point, event.altKey);
       return;
     }
-    if (appearance.handlePointer(event)) { hover = undefined; insertion = undefined; penHover = undefined; penClosing = false; return; }
+    if (appearance.handlePointer(event)) { toolbar.clearHover(); hover = undefined; insertion = undefined; penHover = undefined; penClosing = false; return; }
     if (toolbar.handlePointer(event)) {
       hover = undefined; insertion = undefined; penHover = undefined; penClosing = false; return;
     }

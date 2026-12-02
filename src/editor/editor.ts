@@ -50,7 +50,7 @@ export type Editor = {
   readonly scene: Scene;
   readonly camera: Camera;
   readonly overlay: UiOverlay;
-  setUiOccluders(bounds: readonly Rect[]): void;
+  setUiOccluders(overlay: UiOverlay, external: readonly Rect[]): void;
   setActive(active: boolean): void;
   destroy(): void;
 };
@@ -174,6 +174,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       || Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
       || JSON.stringify(original.fill) !== JSON.stringify(current.fill)
       || JSON.stringify(original.stroke) !== JSON.stringify(current.stroke)
+      || JSON.stringify(original.dropShadow) !== JSON.stringify(current.dropShadow)
       || JSON.stringify(original.fillAlternate) !== JSON.stringify(current.fillAlternate)
       || JSON.stringify(original.strokeAlternate) !== JSON.stringify(current.strokeAlternate)
       || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)
@@ -799,7 +800,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     get scene() { return scene; },
     get camera() { return camera; },
     get overlay() { return view.overlay; },
-    setUiOccluders(bounds) { view.setUiOccluders(bounds); },
+    setUiOccluders: view.setUiOccluders,
     setActive(next) {
       if (active === next) return;
       active = next;

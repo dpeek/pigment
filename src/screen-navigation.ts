@@ -1,22 +1,19 @@
 import { APP_DOCK_WIDTH, layoutScreenNavigation, SCREENS } from './app-layout';
 import type { DockItem, Screen } from './app-layout';
 import type { UiOverlay } from './ui';
-import { PANEL_COLOR, UI_TEXT_COLOR } from './ui/panel';
+import { PANEL_COLOR } from './ui/panel';
 import { renderButton } from './ui/button';
 import { metricsRevision } from './ui/metrics';
 
 const LABELS: Record<DockItem, string> = { editor: 'Editor', icons: 'Icons', components: 'Components' };
-const TOOLTIP_DELAY = 400;
 
 /** Screen tabs share GPU visuals and native hit areas. */
 export function createScreenNavigation(element: HTMLElement, change: (screen: Screen) => void) {
   const events = new AbortController();
   let selected: Screen = 'editor';
   let hovered: DockItem | undefined;
-  let hoverStartedAt = 0;
   let focused: DockItem | undefined;
   let pressed: DockItem | undefined;
-  let textContext: OffscreenCanvasRenderingContext2D | null | undefined;
   const buttons = new Map<DockItem, HTMLButtonElement>();
   const tabs = document.createElement('div');
   tabs.setAttribute('role', 'tablist');
@@ -38,7 +35,7 @@ export function createScreenNavigation(element: HTMLElement, change: (screen: Sc
     button.append(label);
     buttons.set(action, button);
     button.addEventListener('click', () => change(action), { signal: events.signal });
-    button.addEventListener('pointerenter', () => { hovered = action; hoverStartedAt = performance.now(); }, { signal: events.signal });
+    button.addEventListener('pointerenter', () => { hovered = action; }, { signal: events.signal });
     button.addEventListener('pointerleave', () => { hovered = undefined; }, { signal: events.signal });
     button.addEventListener('pointerdown', (event) => {
       if (event.isPrimary && event.button === 0) pressed = action;
@@ -86,9 +83,6 @@ export function createScreenNavigation(element: HTMLElement, change: (screen: Sc
     get overlay(): UiOverlay {
       const current = currentLayout();
       const keyboardFocus = focused && buttons.get(focused)?.matches(':focus-visible') ? focused : undefined;
-      const tooltipAction = keyboardFocus
-        ?? (hovered && performance.now() - hoverStartedAt >= TOOLTIP_DELAY ? hovered : undefined);
-      const target = current.buttons.find((button) => button.action === tooltipAction);
       const drawings = current.buttons.map((bounds) => renderButton({
         id: `app-tab-${bounds.action}`, bounds, icon: bounds.icon, iconSize: current.iconSize,
       }, {
@@ -97,27 +91,18 @@ export function createScreenNavigation(element: HTMLElement, change: (screen: Sc
         pressed: pressed === bounds.action && (hovered === bounds.action || keyboardFocus === bounds.action),
         focused: keyboardFocus === bounds.action,
       }));
-      const overlay: UiOverlay = {
+      return {
         rectangles: [
           { type: 'rect', id: 'app-navigation', ...current.bounds, fill: { type: 'solid', color: PANEL_COLOR } },
           ...drawings.flatMap((drawing) => drawing.rectangles),
         ],
         icons: drawings.flatMap((drawing) => drawing.icons), labels: [],
+        tooltipTargets: pressed ? [] : current.buttons.map((button) => ({
+          id: buttons.get(button.action)!.id, label: LABELS[button.action], side: 'right',
+          anchor: { x: current.bounds.x, width: current.bounds.width, y: button.y, height: button.height },
+          hovered: hovered === button.action, focused: keyboardFocus === button.action,
+        })),
       };
-      if (target && !pressed) {
-        if (textContext === undefined) textContext = new OffscreenCanvas(1, 1).getContext('2d');
-        if (!textContext) throw new Error('Canvas2D is unavailable for measuring navigation labels.');
-        textContext.font = '12px system-ui, sans-serif';
-        const tooltip = { x: APP_DOCK_WIDTH + 8, y: target.y + 2,
-          width: Math.ceil(textContext.measureText(LABELS[target.action]).width) + 16, height: 28 };
-        overlay.rectangles = [...overlay.rectangles, {
-          type: 'rect', id: 'app-navigation-tooltip', ...tooltip, cornerRadius: 6,
-          fill: { type: 'solid', color: PANEL_COLOR },
-        }];
-        overlay.labels = [{ text: LABELS[target.action], font: '12px system-ui, sans-serif',
-          x: tooltip.x + tooltip.width / 2, y: tooltip.y + 18, color: UI_TEXT_COLOR, align: 'center' }];
-      }
-      return overlay;
     },
     destroy() { events.abort(); element.replaceChildren(); },
   };

@@ -2,6 +2,7 @@ import { affineSuite } from './affine-gpu';
 import { paintSuite } from './paint-gpu';
 import { shapesSuite } from './shapes-gpu';
 import { strokeSuite } from './stroke-gpu';
+import { verifyGradientRendering } from './gradient-rendering';
 import { ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE, runGpuSuite } from './gpu-utils';
 import type { GpuResult } from './gpu-utils';
 
@@ -19,6 +20,8 @@ async function verify(): Promise<GpuResult[]> {
       summary.textContent = `Running ${suite.name.toLowerCase()} on the GPU…`;
       results.push(await runGpuSuite(device, suite));
     }
+    summary.textContent = 'Checking gradients and paint swatches on the canvas…';
+    await verifyGradientRendering();
     return results;
   } finally {
     device.destroy();
@@ -34,7 +37,7 @@ verify().then((results) => {
   document.body.dataset.maxError = String(maxError);
   summary.textContent = failures.length
     ? `FAIL: ${failures.length} component comparisons failed across ${count} cases.`
-    : `PASS: ${count} CPU / GPU cases agree within tolerance.`;
+    : `PASS: ${count} CPU / GPU cases agree within tolerance. Canvas gradient and swatch checks passed.`;
   details.textContent = [
     ...results.map((result) => `${result.name}: ${result.cases} cases, maximum absolute error ${result.maxError}`),
     '',

@@ -5,7 +5,7 @@ import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
 import { RECT_PROPERTIES } from './properties.ts';
 import type { RectProperty } from './properties.ts';
-import type { PaintTarget } from './appearance.ts';
+import type { AppearanceTarget, ShadowDimension } from './appearance.ts';
 import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 
@@ -26,14 +26,19 @@ export type PaintSectionLayout = {
   toggle: Rect;
   input: Rect;
   opacity: NumericFieldLayout;
-  strokeWidth?: NumericFieldLayout;
 };
 export type PaintControlsLayout = {
   bounds: Rect;
-  sections: Record<PaintTarget, PaintSectionLayout>;
+  sections: {
+    fill: PaintSectionLayout;
+    stroke: PaintSectionLayout & { strokeWidth: NumericFieldLayout };
+    shadow: PaintSectionLayout & Record<ShadowDimension, NumericFieldLayout>;
+  };
 };
 
-function paintSection(target: PaintTarget): LayoutNode {
+const fieldBox = (id: string) => box(id, { width: 'fill', height: FIELD_HEIGHT });
+
+function paintSection(target: AppearanceTarget, extraRows: LayoutNode[] = []): LayoutNode {
   return column([
     row([
       box(`${target}-title`, { width: 'fill', height: 20 }),
@@ -41,10 +46,9 @@ function paintSection(target: PaintTarget): LayoutNode {
     ], { width: 'fill', padding: 4 }),
     column([
       row([
-        box(`${target}-paint`, { width: 'fill', height: FIELD_HEIGHT }),
-        box(`${target}-opacity`, { width: 'fill', height: FIELD_HEIGHT }),
+        fieldBox(`${target}-paint`), fieldBox(`${target}-opacity`),
       ], { width: 'fill', gap: GAP }),
-      ...(target === 'stroke' ? [box('stroke-width', { width: 'fill', height: FIELD_HEIGHT })] : []),
+      ...extraRows,
     ], { width: 'fill', gap: GAP }),
   ], { id: target, width: 'fill', padding: { bottom: GAP } });
 }
@@ -54,7 +58,11 @@ function propertiesContent(): LayoutNode {
     geometry,
     column([
       paintSection('fill'),
-      paintSection('stroke'),
+      paintSection('stroke', [fieldBox('stroke-width')]),
+      paintSection('shadow', [
+        row([fieldBox('shadow-offset-x'), fieldBox('shadow-offset-y')], { width: 'fill', gap: GAP }),
+        fieldBox('shadow-blur'),
+      ]),
     ], { id: 'appearance', width: 'fill' }),
   ], { width: 'fill' });
 }
@@ -65,13 +73,12 @@ function propertyFields(result: LayoutResult): PropertyFieldLayout[] {
   }));
 }
 
-function paintBounds(result: LayoutResult, target: PaintTarget): PaintSectionLayout {
+function paintBounds(result: LayoutResult, target: AppearanceTarget): PaintSectionLayout {
   const bounds = (id: string) => findLayout(result, id).bounds;
   return {
     bounds: bounds(target), title: bounds(`${target}-title`), toggle: bounds(`${target}-toggle`),
     input: bounds(`${target}-paint`),
     opacity: layoutNumericField(bounds(`${target}-opacity`), 'end'),
-    ...(target === 'stroke' ? { strokeWidth: layoutNumericField(bounds('stroke-width')) } : {}),
   };
 }
 
@@ -87,11 +94,13 @@ export function layoutPropertiesPanel(
   const width = Math.max(0, viewport.width - (scroll.track ? 12 : 0));
   const clip = { ...viewport, width };
   const content = layout(tree, { x: viewport.x, y: viewport.y - scroll.offset, width, height: contentHeight });
+  const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
   const appearance: PaintControlsLayout = {
     bounds: findLayout(content, 'appearance').bounds,
     sections: {
       fill: paintBounds(content, 'fill'),
-      stroke: paintBounds(content, 'stroke'),
+      stroke: { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') },
+      shadow: { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') },
     },
   };
   return { panel, fields: propertyFields(content), appearance, clip, scroll };

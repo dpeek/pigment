@@ -1,40 +1,49 @@
 import type { Color } from '../core/color.ts';
 import type { Paint } from '../core/paint.ts';
 import type { RectNode } from '../scene.ts';
+import { DEFAULT_DROP_SHADOW } from '../scene.ts';
+import { MAX_PROPERTY_VALUE } from './properties.ts';
 
-export type PaintTarget = 'fill' | 'stroke';
+export const APPEARANCE_TARGETS = ['fill', 'stroke', 'shadow'] as const;
+export type AppearanceTarget = typeof APPEARANCE_TARGETS[number];
+type PaintTarget = Exclude<AppearanceTarget, 'shadow'>;
+export type ShadowDimension = 'offsetX' | 'offsetY' | 'blur';
 export type AppearanceChange =
-  | { kind: 'enabled'; target: PaintTarget; enabled: boolean }
-  | { kind: 'color'; target: PaintTarget; stop: 0 | 1; color: Color }
+  | { kind: 'enabled'; target: AppearanceTarget; enabled: boolean }
+  | { kind: 'color'; target: AppearanceTarget; stop: 0 | 1; color: Color }
   | { kind: 'paintMode'; target: PaintTarget; mode: Paint['type'] }
-  | { kind: 'opacity'; target: PaintTarget; opacity: number }
-  | { kind: 'strokeWidth'; width: number };
+  | { kind: 'opacity'; target: AppearanceTarget; opacity: number }
+  | { kind: 'strokeWidth'; width: number }
+  | { kind: 'shadowDimension'; property: ShadowDimension; value: number };
 
-function defaultColor(target: PaintTarget): Color {
+function defaultColor(target: AppearanceTarget): Color {
+  if (target === 'shadow') return { ...DEFAULT_DROP_SHADOW.color };
   return target === 'fill' ? { r: 22 / 255, g: 135 / 255, b: 1, a: 1 }
     : { r: 1, g: 1, b: 1, a: 1 };
 }
 
 /** Return the retained paint, including while the target is disabled. */
-export function getPaint(node: RectNode, target: PaintTarget): Paint | undefined {
+export function getPaint(node: RectNode, target: AppearanceTarget): Paint | undefined {
+  if (target === 'shadow') return node.dropShadow && { type: 'solid', color: node.dropShadow.color };
   return target === 'fill' ? node.fill : node.stroke?.paint;
 }
 
-export function isPaintEnabled(node: RectNode, target: PaintTarget): boolean {
+export function isPaintEnabled(node: RectNode, target: AppearanceTarget): boolean {
+  if (target === 'shadow') return !!node.dropShadow && node.dropShadow.enabled !== false;
   return getPaint(node, target) !== undefined
     && (target === 'fill' ? node.fillEnabled : node.strokeEnabled) !== false;
 }
 
-export function getPaintColor(node: RectNode, target: PaintTarget, stop: 0 | 1 = 0): Color {
+export function getPaintColor(node: RectNode, target: AppearanceTarget, stop: 0 | 1 = 0): Color {
   const paint = getPaint(node, target);
   return paint?.type === 'solid' ? paint.color
     : paint?.type === 'linear-gradient' ? paint.colors[stop] : defaultColor(target);
 }
 
 /** The brightest alpha stop is the paint's opacity; stop ratios are retained. */
-export function getPaintOpacity(node: RectNode, target: PaintTarget): number {
+export function getPaintOpacity(node: RectNode, target: AppearanceTarget): number {
   const paint = getPaint(node, target);
-  if (!paint) return 100;
+  if (!paint) return defaultColor(target).a * 100;
   return (paint.type === 'solid' ? paint.color.a : Math.max(paint.colors[0].a, paint.colors[1].a)) * 100;
 }
 
@@ -46,12 +55,16 @@ function validColor(color: Color): boolean {
 /** Shared validation keeps rejected previews from replacing a valid draft. */
 export function isValidAppearanceChange(change: AppearanceChange): boolean {
   if (!change) return false;
-  if (change.kind === 'strokeWidth') return Number.isFinite(change.width) && change.width >= 0 && change.width <= 1_000_000;
-  if (change.target !== 'fill' && change.target !== 'stroke') return false;
+  if (change.kind === 'strokeWidth') return Number.isFinite(change.width) && change.width >= 0 && change.width <= MAX_PROPERTY_VALUE;
+  if (change.kind === 'shadowDimension') {
+    return ['offsetX', 'offsetY', 'blur'].includes(change.property) && Number.isFinite(change.value)
+      && change.value >= (change.property === 'blur' ? 0 : -MAX_PROPERTY_VALUE) && change.value <= MAX_PROPERTY_VALUE;
+  }
+  if (!APPEARANCE_TARGETS.includes(change.target)) return false;
   switch (change.kind) {
     case 'enabled': return typeof change.enabled === 'boolean';
-    case 'color': return (change.stop === 0 || change.stop === 1) && validColor(change.color);
-    case 'paintMode': return change.mode === 'solid' || change.mode === 'linear-gradient';
+    case 'color': return (change.stop === 0 || change.stop === 1 && change.target !== 'shadow') && validColor(change.color);
+    case 'paintMode': return ['fill', 'stroke'].includes(change.target) && (change.mode === 'solid' || change.mode === 'linear-gradient');
     case 'opacity': return Number.isFinite(change.opacity) && change.opacity >= 0 && change.opacity <= 100;
     default: return false;
   }
@@ -71,6 +84,9 @@ export function setAppearance(node: RectNode, change: AppearanceChange): RectNod
   if (!isValidAppearanceChange(change)) return node;
   if (change.kind === 'enabled') {
     if (isPaintEnabled(node, change.target) === change.enabled) return node;
+    if (change.target === 'shadow') return {
+      ...node, dropShadow: { ...(node.dropShadow ?? structuredClone(DEFAULT_DROP_SHADOW)), enabled: change.enabled },
+    };
     if (change.target === 'fill') return {
       ...node, fillEnabled: change.enabled,
       fill: node.fill ?? { type: 'solid', color: defaultColor('fill') },
@@ -84,7 +100,17 @@ export function setAppearance(node: RectNode, change: AppearanceChange): RectNod
     if (!isPaintEnabled(node, 'stroke') || node.stroke!.width === change.width) return node;
     return { ...node, stroke: { ...node.stroke!, width: change.width } };
   }
+  if (change.kind === 'shadowDimension') {
+    const shadow = node.dropShadow;
+    if (!shadow || shadow.enabled === false || shadow[change.property] === change.value) return node;
+    return { ...node, dropShadow: { ...shadow, [change.property]: change.value } };
+  }
   if (!isPaintEnabled(node, change.target)) return node;
+  if (change.target === 'shadow') {
+    const shadow = node.dropShadow!;
+    const color = change.kind === 'color' ? change.color : { ...shadow.color, a: change.opacity / 100 };
+    return sameColor(shadow.color, color) ? node : { ...node, dropShadow: { ...shadow, color: { ...color } } };
+  }
   const paint = getPaint(node, change.target)!;
   if (change.kind === 'paintMode') {
     if (paint.type === change.mode) return node;

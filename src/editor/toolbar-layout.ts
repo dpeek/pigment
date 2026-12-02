@@ -3,8 +3,7 @@ import type { IconId } from '../icons/index.ts';
 import { containsPoint, layoutActionToolbar } from '../ui/action-toolbar-layout.ts';
 import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } from '../ui/action-toolbar-layout.ts';
 import { appWorkspaceBounds } from '../app-layout.ts';
-export { containsPoint, layoutActionToolbarTooltip as layoutToolbarTooltip,
-  layoutActionToolbarTooltipContents as layoutToolbarTooltipContents } from '../ui/action-toolbar-layout.ts';
+export { containsPoint } from '../ui/action-toolbar-layout.ts';
 
 export type ToolbarAction = 'select' | 'rectangle' | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };

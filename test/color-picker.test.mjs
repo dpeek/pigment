@@ -84,6 +84,18 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
   return { picker, surface, changes, closes, layout, button, pointer, swatchPoint, key, paint: () => paint };
 }
 
+test('the picker shadow extends beyond the content clip and passes clicks through', (t) => {
+  const { picker, layout, pointer } = setup(t);
+  const { panel } = layout();
+  const overlay = picker.overlay;
+  assert.equal(overlay.rectangles[0].shadow, 'panel');
+  assert.equal(overlay.clip, undefined);
+  assert.deepEqual(overlay.layers[0].clip, panel);
+  const shadowPoint = { x: panel.x + panel.width / 2, y: panel.y + panel.height + 3 };
+  assert.equal(picker.hit(shadowPoint), false);
+  assert.equal(pointer('pointerdown', shadowPoint), false);
+});
+
 test('theme swatches copy the current RGBA value into a solid paint without keeping a token link', (t) => {
   const { button, changes, paint } = setup(t);
   const color = { r: 0.2, g: 0.4, b: 0.6, a: 0.35 };

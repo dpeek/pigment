@@ -8,6 +8,8 @@ import { resetGraphic } from './reset';
 import { rotationGraphic } from './angle';
 import { cornerRadiusGraphic } from './radius';
 import { strokeWidthGraphic } from './stroke-width';
+import { checkGraphic } from './check';
+import { minusGraphic } from './minus';
 import { alignLeftGraphic } from './arrange-align-left';
 import { alignCenterXGraphic } from './arrange-align-center-x';
 import { alignRightGraphic } from './arrange-align-right';
@@ -35,6 +37,7 @@ const sources = {
   select: path(selectGraphic), rectangle: path(rectangleGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
   undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
   rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
+  check: path(checkGraphic), minus: path(minusGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),
   'distribute-x': path(distributeXGraphic), 'distribute-y': path(distributeYGraphic),

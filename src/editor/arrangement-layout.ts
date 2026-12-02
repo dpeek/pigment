@@ -1,6 +1,5 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import type { IconId } from '../icons/index.ts';
-import { appContentBounds } from '../app-layout.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import { fieldFitsClip } from '../ui/numeric-field-layout.ts';
@@ -43,15 +42,4 @@ export function layoutArrangementPanel(viewportWidth: number, viewportHeight: nu
 export function pickArrangementButton(current: ReturnType<typeof layoutArrangementPanel>, point: Point): ArrangementButton | undefined {
   return containsPoint(current.clip, point)
     ? current.buttons.find((button) => fieldFitsClip(button, current.clip) && containsPoint(button, point)) : undefined;
-}
-
-export function layoutArrangementTooltip(viewportWidth: number, viewportHeight: number, button: Rect, contentWidth: number, hasHint: boolean): Rect {
-  const content = appContentBounds(viewportWidth, viewportHeight);
-  const margin = Math.min(8, content.width / 2);
-  const width = Math.min(Math.max(0, content.width - margin * 2), Math.ceil(contentWidth + 16));
-  const height = Math.min(hasHint ? 44 : 28, Math.max(0, viewportHeight - margin * 2));
-  const x = Math.max(content.x + margin, Math.min(button.x + button.width / 2 - width / 2, content.x + content.width - margin - width));
-  const y = button.y - height - 8 >= margin ? button.y - height - 8
-    : Math.min(viewportHeight - margin - height, button.y + button.height + 8);
-  return { x, y: Math.max(margin, y), width, height };
 }

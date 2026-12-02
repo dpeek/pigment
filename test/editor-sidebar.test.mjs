@@ -4,6 +4,7 @@ import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 import { layoutLayers } from '../src/editor/layers-layout.ts';
 import { layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
+import { createTooltipController, renderTooltip } from '../src/ui/tooltip.ts';
 
 register(new URL('./editor-sidebar-test-loader.mjs', import.meta.url));
 const { createEditor } = await import('../src/editor/editor.ts');
@@ -89,6 +90,91 @@ function setup(t) {
   });
   return { editor, scene, surface, element, pointer, key, wheel };
 }
+
+test('the focused toolbar button supplies the app tooltip and only its surface masks selection', (t) => {
+  const { editor, surface, element } = setup(t);
+  const tooltips = createTooltipController(window, new AbortController().signal);
+  editor.setUiOccluders(editor.overlay, []);
+  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
+  const occluders = mask.children.find((node) => node.tagName === 'g');
+  const before = occluders.children.length;
+  element('editor-rectangle-tool').focus();
+  const overlay = editor.overlay;
+  const target = tooltips.resolve(overlay.layers.flatMap((layer) => layer.tooltipTargets ?? []));
+  assert.equal(target.id, 'editor-rectangle-tool');
+  const tooltip = renderTooltip(target, surface.clientWidth, surface.clientHeight);
+  editor.setUiOccluders(overlay, tooltip.rectangles);
+  const { x, y, width, height, shadow } = tooltip.rectangles[0];
+  assert.equal(shadow, 'tooltip');
+  assert.equal(tooltip.clip, undefined);
+  const content = tooltip.layers[0];
+  assert.deepEqual(content.clip, { x, y, width, height });
+  assert.deepEqual(content.labels.map((label) => label.text), ['Rectangle', 'R']);
+  assert.ok(content.rectangles.some((rect) => rect.id === 'ui-tooltip-shortcut'));
+  assert.equal(occluders.children.length, before + 1);
+  assert.ok(occluders.children.some((node) => Object.entries({ x, y, width, height })
+    .every(([key, value]) => node.attributes.get(key) === String(value))));
+});
+
+test('drop shadow controls preview a field, undo a scrub in one step and cancel color edits', (t) => {
+  const { editor, surface, element, pointer, key } = setup(t);
+  pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
+  const toggle = element('editor-shadow-toggle'), blur = element('editor-shadow-blur');
+  assert.equal(blur.disabled, true);
+  toggle.dispatchEvent(new Event('click'));
+  assert.equal(toggle.attributes.get('aria-pressed'), 'true');
+  assert.equal(blur.disabled, false);
+  const shadow = () => editor.scene.children[0].dropShadow;
+  blur.focus();
+  blur.value = '20.5'; emit(blur, 'input');
+  assert.equal(shadow().blur, 20.5);
+  emit(blur, 'keydown', { key: 'Escape' });
+  assert.equal(shadow().blur, 12);
+  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 1);
+  const { label } = layout.appearance.sections.shadow.offsetX;
+  const x = label.x + label.width / 2, y = label.y + label.height / 2;
+  pointer('pointerdown', x, y); pointer('pointermove', x - 8, y); pointer('pointermove', x - 16, y); pointer('pointerup', x - 16, y);
+  assert.equal(shadow().offsetX, -16);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(shadow().offsetX, 0);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  assert.equal(shadow().offsetX, -16);
+  element('editor-shadow-paint').dispatchEvent(new Event('click'));
+  assert.equal(element('editor-paint-picker-linear').hidden, true);
+  element('editor-color-picker-swatch-accent').dispatchEvent(new Event('click'));
+  assert.equal(shadow().color.a, 1);
+  key('keydown', 'Escape');
+  assert.deepEqual(shadow().color, { r: 0, g: 0, b: 0, a: 0.32 });
+  toggle.dispatchEvent(new Event('click'));
+  assert.equal(shadow().enabled, false);
+  toggle.dispatchEvent(new Event('click'));
+  assert.equal(shadow().offsetX, -16);
+  element('editor-fill-toggle').dispatchEvent(new Event('click'));
+  element('editor-fill-paint').dispatchEvent(new Event('click'));
+  assert.equal(element('editor-paint-picker-linear').hidden, false);
+  assert.equal(element('editor-paint-picker-linear').disabled, false);
+});
+
+test('shadow fields display whole numbers and retain fractional edits', (t) => {
+  const { editor, element, pointer } = setup(t);
+  pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
+  element('editor-shadow-toggle').dispatchEvent(new Event('click'));
+  for (const [id, draft, rounded] of [
+    ['opacity', '37.5', '38'], ['offset-x', '-13.7', '-14'], ['offset-y', '4.25', '4'], ['blur', '6.5', '7'],
+  ]) {
+    const field = element(`editor-shadow-${id}`);
+    field.focus();
+    field.value = draft;
+    emit(field, 'input');
+    emit(field, 'keydown', { key: 'Enter' });
+    assert.equal(field.value, rounded);
+    field.focus();
+    assert.equal(field.value, rounded);
+    field.blur();
+  }
+  const { color, offsetX, offsetY, blur } = editor.scene.children[0].dropShadow;
+  assert.deepEqual([color.a, offsetX, offsetY, blur], [0.375, -13.7, 4.25, 6.5]);
+});
 
 test('sidebar padding and panel gaps keep selection, drawing and camera gestures out of the document', (t) => {
   const { editor, scene, surface, pointer, key, wheel } = setup(t);

@@ -2,12 +2,12 @@ import { colorToHex, hsvToRgb, rgbToHsv } from '../core/color';
 import type { Color, Hsv } from '../core/color';
 import type { Point, Rect } from '../core/geometry';
 import type { Paint } from '../core/paint';
-import type { RectNode } from '../scene';
-import type { TextLabel, UiOverlay } from '../ui';
+import type { TextLabel, UiOverlay, UiRect } from '../ui';
 import { colorPickerPosition, layoutColorPicker, pickColorPickerPart } from './color-picker-layout';
 import type { ColorPickerPart } from './color-picker-layout';
 import { containsFieldPoint } from './numeric-field-layout';
-import { renderPanel } from './panel';
+import { surfaceRect } from './panel';
+import { paintSwatch } from './paint-swatch';
 import { colorTokenIds, isColorTokenId, themeColor } from '../theme';
 import type { ColorTokenId } from '../theme';
 
@@ -51,6 +51,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   doneButton.textContent = 'Done';
   doneButton.id = `${prefix}-done`;
   let opened = false;
+  let solidOnly = !!options.solidOnly;
   let anchor: Rect = { x: 0, y: 0, width: 0, height: 0 };
   let title = 'Paint';
   let paint: Paint = { type: 'solid', color: WHITE };
@@ -61,7 +62,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   let hovered: ColorPickerPart | undefined;
   let focused: Slider | ColorPickerPart | undefined;
 
-  function layout() { return layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type, { solidOnly: options.solidOnly }); }
+  function layout() { return layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type, { solidOnly }); }
   function currentColor(): Color { return hsvToRgb(hsv, alpha); }
   function swatchToken(part: string | undefined): ColorTokenId | undefined {
     const token = part?.startsWith('swatch:') ? part.slice(7) : undefined;
@@ -80,7 +81,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   function updateChoices(): void {
     for (const [key, button] of choices) {
       const isStop = key === 'start' || key === 'end';
-      const visible = !isStop || paint.type === 'linear-gradient';
+      const visible = !solidOnly && (!isStop || paint.type === 'linear-gradient');
       button.hidden = !visible;
       button.disabled = !opened || !visible;
       const active = key === 'solid' ? paint.type === 'solid' : key === 'linear' ? paint.type === 'linear-gradient'
@@ -107,7 +108,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   }
 
   function activateChoice(choice: Choice): void {
-    if (!opened || options.solidOnly) return;
+    if (!opened || solidOnly) return;
     if (choice === 'start' || choice === 'end') {
       if (paint.type !== 'linear-gradient') return;
       activeStop = choice === 'start' ? 0 : 1;
@@ -246,21 +247,22 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   return {
     get isOpen() { return opened; },
     get pointerId() { return pressed?.pointerId; },
-    open(nextPaint: Paint, nextAnchor: Rect, nextTitle: string): void {
+    open(nextPaint: Paint, nextAnchor: Rect, nextTitle: string, mode: 'paint' | 'color' = 'paint'): void {
       close();
       anchor = nextAnchor;
       title = nextTitle;
-      paint = options.solidOnly && nextPaint.type === 'linear-gradient' ? { type: 'solid', color: { ...nextPaint.colors[0] } } : nextPaint;
+      solidOnly = !!options.solidOnly || mode === 'color';
+      paint = solidOnly && nextPaint.type === 'linear-gradient' ? { type: 'solid', color: { ...nextPaint.colors[0] } } : nextPaint;
       activeStop = 0;
       opened = true;
       semantic.hidden = false;
-      semantic.setAttribute('aria-label', `${title} paint editor`);
+      semantic.setAttribute('aria-label', `${title} ${solidOnly ? 'color' : 'paint'} editor`);
       for (const input of sliders.values()) input.disabled = false;
       for (const button of swatches.values()) button.disabled = false;
       doneButton.disabled = false;
       loadColor();
       updateChoices();
-      (options.solidOnly ? sliders.get('h') : choices.get(paint.type === 'solid' ? 'solid' : 'linear'))!.focus({ preventScroll: true });
+      (solidOnly ? sliders.get('h') : choices.get(paint.type === 'solid' ? 'solid' : 'linear'))!.focus({ preventScroll: true });
     },
     reposition(nextAnchor: Rect): void { anchor = nextAnchor; },
     close,
@@ -311,28 +313,14 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     get overlay(): UiOverlay {
       if (!opened) return { rectangles: [], labels: [], icons: [] };
       const current = layout();
-      const panel = renderPanel('ui-color-picker', current.panel, title);
-      panel.rectangles[0]!.fill = { type: 'solid', color: themeColor('surface') };
+      const panel = surfaceRect('ui-color-picker', current.panel, 10, 'panel');
       const fontSize = Math.max(10, 12 * current.scale);
       const font = `${fontSize}px system-ui, sans-serif`;
-      panel.labels = [{ text: title, font: `500 ${font}`, x: current.header.x,
+      const labels: TextLabel[] = [{ text: title, font: `500 ${font}`, x: current.header.x,
         y: current.header.y + current.header.height / 2 + fontSize / 3, color: themeColor('text-muted') }];
-      const rectangles: RectNode[] = [];
-      const labels: TextLabel[] = [];
+      const rectangles: UiRect[] = [];
       const pureHue = hsvToRgb({ h: hsv.h, s: 1, v: 1 });
       const color = currentColor();
-
-      function checker(id: string, bounds: Rect): void {
-        const size = Math.max(3, Math.min(6, bounds.height / 2));
-        for (let y = 0, row = 0; y < bounds.height; y += size, row++) {
-          for (let x = 0, column = 0; x < bounds.width; x += size, column++) {
-            const shade = (row + column) % 2 ? 0.35 : 0.65;
-            rectangles.push({ type: 'rect', id: `${id}-${row}-${column}`,
-              x: bounds.x + x, y: bounds.y + y, width: Math.min(size, bounds.width - x), height: Math.min(size, bounds.height - y),
-              fill: { type: 'solid', color: { r: shade, g: shade, b: shade, a: 1 } } });
-          }
-        }
-      }
 
       for (const part of ['solid', 'linear'] as const) {
         const bounds = current[part];
@@ -344,9 +332,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
           x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 + fontSize / 3, align: 'center', color: themeColor('text') });
       }
       if (paint.type === 'linear-gradient' && current.gradient && current.start && current.end) {
-        checker('ui-paint-picker-gradient-check', current.gradient);
-        rectangles.push({ type: 'rect', id: 'ui-paint-picker-gradient', ...current.gradient, cornerRadius: 3,
-          fill: { type: 'linear-gradient', start: { x: 0, y: 0 }, end: { x: current.gradient.width, y: 0 }, colors: paint.colors } });
+        rectangles.push(paintSwatch('ui-paint-picker-gradient', current.gradient, paint, 3));
         for (const [part, stop] of [['start', 0], ['end', 1]] as const) {
           const bounds = current[part]!;
           const selected = activeStop === stop;
@@ -356,8 +342,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
           const size = Math.max(0, Math.min(18, bounds.height - inset * 2, bounds.width - inset * 2));
           const showLabel = bounds.width >= 68;
           const swatch = { x: bounds.x + (showLabel ? inset : (bounds.width - size) / 2), y: bounds.y + (bounds.height - size) / 2, width: size, height: size };
-          checker(`ui-paint-picker-${part}-check`, swatch);
-          rectangles.push({ type: 'rect', id: `ui-paint-picker-${part}-color`, ...swatch, cornerRadius: 2, fill: { type: 'solid', color: paint.colors[stop] } });
+          rectangles.push(paintSwatch(`ui-paint-picker-${part}-color`, swatch, { type: 'solid', color: paint.colors[stop] }));
           if (showLabel) labels.push({ text: stop === 0 ? 'Start' : 'End', font,
             x: swatch.x + swatch.width + 8, y: bounds.y + bounds.height / 2 + fontSize / 3, color: themeColor('text') });
         }
@@ -379,21 +364,9 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
             colors: [hsvToRgb({ h: segment * 60, s: 1, v: 1 }), hsvToRgb({ h: (segment + 1) * 60, s: 1, v: 1 })] },
         });
       }
-      for (let row = 0; row < 2; row++) {
-        const cell = current.alpha.height / 2;
-        if (cell <= 0) continue;
-        for (let x = 0, column = 0; x < current.alpha.width; x += cell, column++) {
-          const shade = (column + row) % 2 ? 0.45 : 0.7;
-          rectangles.push({
-            type: 'rect', id: `ui-color-picker-checker-${row}-${column}`,
-            x: current.alpha.x + x, y: current.alpha.y + row * cell,
-            width: Math.min(cell, current.alpha.width - x), height: cell,
-            fill: { type: 'solid', color: { r: shade, g: shade, b: shade, a: 1 } },
-          });
-        }
-      }
       rectangles.push({
         type: 'rect', id: 'ui-color-picker-alpha', ...current.alpha,
+        checkerboard: { cellSize: current.alpha.height / 2, light: 0.7, dark: 0.45 },
         fill: { type: 'linear-gradient', start: { x: 0, y: 0 }, end: { x: current.alpha.width, y: 0 }, colors: [{ ...color, a: 0 }, { ...color, a: 1 }] },
       });
       const marker = { x: current.sv.x + hsv.s * current.sv.width, y: current.sv.y + (1 - hsv.v) * current.sv.height };
@@ -419,9 +392,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         rectangles.push({ type: 'rect', id: `ui-color-picker-swatch-${token}-background`, ...bounds, cornerRadius: 4,
           fill: { type: 'solid', color: themeColor(hovered === part ? 'hover' : 'field-background') },
           stroke: { width: 1, paint: { type: 'solid', color: themeColor(focused === part ? 'accent' : 'border') } } });
-        if (themeColor(token).a < 1) checker(`ui-color-picker-swatch-${token}-check`, swatch);
-        rectangles.push({ type: 'rect', id: `ui-color-picker-swatch-${token}`, ...swatch, cornerRadius: 2,
-          fill: { type: 'solid', color: themeColor(token) } });
+        rectangles.push(paintSwatch(`ui-color-picker-swatch-${token}`, swatch, { type: 'solid', color: themeColor(token) }));
       }
       const focusBounds = focused === 'h' ? current.hue : focused === 'a' ? current.alpha
         : focused === 's' || focused === 'v' ? current.sv
@@ -437,7 +408,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         { text: current.footer.width >= 180 ? `${colorToHex(color)} · ${Math.round(alpha * 100)}%` : colorToHex(color), font, x: current.footer.x, y: current.footer.y + current.footer.height / 2 + fontSize / 3, color: themeColor('text') },
         { text: 'Done', font, x: current.done.x + current.done.width / 2, y: current.done.y + current.done.height / 2 + fontSize / 3, align: 'center', color: themeColor('text') },
       );
-      return { ...panel, layers: [{ rectangles, icons: [], clip: current.panel, labels }] };
+      return { rectangles: [panel], labels: [], icons: [], layers: [{ rectangles, icons: [], clip: current.panel, labels }] };
     },
     destroy(): void { events.abort(); close(); semantic.remove(); },
   };

@@ -260,7 +260,13 @@ for the next time it is enabled. Enabling a previously absent paint creates a bl
 fill or a white, 2-unit stroke. The Properties panel scrolls when its controls do not
 fit the window; scrolling stays outside document history.
 
-Click the paint input to open the shared WebGPU paint editor. **Solid** and **Linear**
+Enable **Drop shadow** below Stroke to cast a shadow from the selected rectangle's
+fill and stroke. Click the swatch to change its color, or edit opacity, X and Y
+offsets, and blur. The default is black at 32% opacity, 4 units down, with 12
+units of blur. Offsets and blur use the shape's local units and follow its
+transform and canvas zoom. Switching the shadow off retains its settings.
+
+Click the Fill or Stroke paint input to open the shared WebGPU paint editor. **Solid** and **Linear**
 switch paint type. Linear shows a gradient preview and **Start** / **End** stop selectors;
 the selected stop uses the same inline saturation/brightness, hue, and opacity controls
 as a solid paint. Editing one stop preserves the other and the gradient's coordinates.
@@ -332,6 +338,10 @@ selected. Hover and keyboard-focus tooltips display the action names and their
 keyboard shortcuts, using Command on macOS and Control elsewhere. Reset has no
 keyboard shortcut. Shortcuts render in a small rounded keycap from the reusable
 `src/ui/keyboard-shortcut.ts` component, separately from the tooltip's action label.
+The toolbars, Arrange panel, and navigation dock share one tooltip. Hovering a
+button for 400 ms opens it. Moving across nearby buttons updates it immediately,
+with 150 ms to cross gaps. Keyboard focus shows it immediately. The tooltip tries
+the opposite side when its preferred side would run past the canvas edge.
 
 `src/raster-renderer.ts` shares a textured-quad pipeline and a bounded texture
 cache between icons and complete text runs. Text uses Canvas2D's shaping and
@@ -450,6 +460,9 @@ color interpolation, and gamma/color-space conversion is not implemented yet.
 
 The renderer represents solid paints with identical stops and a zero-length axis.
 Both paint variants use the same pipeline and the same sampling helper.
+The fragment shader reduces visible bands in gradients and soft shadows with
+ordered dithering. An 8×8 pattern of physical pixels mixes neighboring color
+levels to approximate intermediate shades. The pattern stays fixed between frames.
 
 Rectangles can also have an inset stroke, using either paint type:
 
@@ -485,6 +498,8 @@ paint, rounded-shape, and stroke calculations against the CPU references. This p
 unavailable and reads results back from the GPU; it does not emulate the shader.
 It checks representative finite inputs, not universal equivalence. Shape comparisons
 use explicit pixel widths; they do not test rasterizer derivatives or exact pixel coverage.
+The same page also checks rendered gradient and shadow pixels, their local average
+color, and consistency across frames.
 
 - `src/core/geometry.ts` — Points, rectangles, affine transforms and inverses, bounds, and intersections.
 - `src/core/camera.ts` — Document/screen conversion, panning, and anchored zoom.
@@ -507,14 +522,15 @@ use explicit pixel widths; they do not test rasterizer derivatives or exact pixe
 - `src/editor/layers-panel.ts` — GPU layer picker and scrolling.
 - `src/editor/layers-layout.ts` — Panel layout, visible layer ranges, and row hit testing.
 - `src/editor/panel-layout.ts` — Top-panel anchoring and shared heading/body layout.
-- `src/editor/toolbar-layout.ts` — Measured action groups, tooltips, and toolbar hit testing.
+- `src/editor/toolbar-layout.ts` — Measured action groups, shortcut labels, and toolbar hit testing.
 - `src/editor/properties.ts` — Numeric parsing, limits, and geometry property updates.
 - `src/editor/properties-inspector.ts` — Scrollable geometry and appearance controls.
 - `src/editor/properties-layout.ts` — Declarative geometry and paint sections, panel bounds, and scroll extent.
-- `src/editor/appearance.ts` — Pure paint mode memory, toggles, color, opacity, and stroke-width updates.
-- `src/editor/paint-controls.ts` — Fill/Stroke inputs and shared paint editor sessions.
+- `src/editor/appearance.ts` — Paint mode memory, fill, stroke, and drop shadow updates.
+- `src/editor/paint-controls.ts` — Fill, stroke, and drop shadow controls and their shared color picker.
 - `src/ui/color-picker.ts` — GPU Solid/Linear paint editor with native keyboard semantics.
 - `src/ui/color-picker-layout.ts` — Measured paint popup content, anchoring, and control bounds.
+- `src/ui/tooltip.ts` — App-wide tooltip timing, positioning, and drawing.
 - `src/ui/numeric-field.ts` — GPU numeric fields, native text editing, and label scrubbing.
 - `src/ui.ts` — Ordered UI drawing layers with optional clipping.
 - `src/renderer.ts` — GPU resources, canvas sizing, and rendering.

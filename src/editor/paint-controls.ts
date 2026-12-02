@@ -1,28 +1,61 @@
 import type { Color } from '../core/color';
+import { colorToHex } from '../core/color';
 import type { Point, Rect } from '../core/geometry';
 import type { Paint } from '../core/paint';
+import { iconCatalog } from '../icons/index.ts';
+import type { IconId } from '../icons/index.ts';
 import type { RectNode } from '../scene';
+import { DEFAULT_DROP_SHADOW } from '../scene';
 import { uiLayers } from '../ui';
-import type { TextLabel, UiOverlay } from '../ui';
+import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
+import type { NumericFieldLayout } from '../ui/numeric-field-layout';
 import { createPaintPicker } from '../ui/color-picker';
-import { getPaint, getPaintColor, getPaintOpacity, isPaintEnabled } from './appearance';
-import type { AppearanceChange, PaintTarget } from './appearance';
+import { paintSwatch } from '../ui/paint-swatch';
+import { APPEARANCE_TARGETS, getPaint, getPaintColor, getPaintOpacity, isPaintEnabled } from './appearance';
+import type { AppearanceChange, AppearanceTarget } from './appearance';
 import type { PaintControlsLayout } from './properties-layout';
-import { parsePropertyValue } from './properties';
+import { MAX_PROPERTY_VALUE, parseNumericValue } from './properties';
 import type { EditorActions } from './view';
 import { themeColor } from '../theme.ts';
 
 type Actions = Pick<EditorActions, 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'endPropertyEdit'>;
-type Button = { id: string; target: PaintTarget; kind: 'toggle' | 'paint'; bounds: Rect; visible: boolean; disabled: boolean; label: string };
-type Popup = { target: PaintTarget; nodeId: string; sessionId: number; buttonId: string };
+type Button = { id: string; target: AppearanceTarget; kind: 'toggle' | 'paint'; bounds: Rect; visible: boolean; disabled: boolean; label: string };
+type Popup = { target: AppearanceTarget; nodeId: string; sessionId: number; buttonId: string };
 const WHITE = themeColor('text');
 const BLUE = themeColor('accent');
 const FIELD = themeColor('field-background');
-const BORDER = themeColor('border');
 const FONT = '13px system-ui, sans-serif';
 const EMPTY: Rect = { x: 0, y: 0, width: 0, height: 0 };
+const TITLES: Record<AppearanceTarget, string> = { fill: 'Fill', stroke: 'Stroke', shadow: 'Drop shadow' };
+
+type NumericSpec = {
+  id: string; target: AppearanceTarget; label: string; icon?: IconId; accessible: string; minimum: number; maximum: number;
+  layout: (layout: PaintControlsLayout) => NumericFieldLayout;
+  read: (node: RectNode) => number;
+  change: (value: number) => AppearanceChange;
+};
+const opacityField = (target: AppearanceTarget): NumericSpec => ({
+  id: `${target}-opacity`, target, label: '%', accessible: `${TITLES[target]} opacity`, minimum: 0, maximum: 100,
+  layout: (layout) => layout.sections[target].opacity, read: (node) => getPaintOpacity(node, target),
+  change: (opacity) => ({ kind: 'opacity', target, opacity }),
+});
+const numericSpecs: NumericSpec[] = [
+  opacityField('fill'), opacityField('stroke'),
+  { id: 'stroke-width', target: 'stroke', label: '', icon: 'stroke-width', accessible: 'Stroke width', minimum: 0, maximum: MAX_PROPERTY_VALUE,
+    layout: (layout) => layout.sections.stroke.strokeWidth, read: (node) => node.stroke?.width ?? 2,
+    change: (width) => ({ kind: 'strokeWidth', width }) },
+  opacityField('shadow'),
+  ...([
+    ['offsetX', 'offset-x', 'X', 'X offset'], ['offsetY', 'offset-y', 'Y', 'Y offset'], ['blur', 'blur', 'Blur', 'blur'],
+  ] as const).map(([property, id, label, name]): NumericSpec => ({
+    id: `shadow-${id}`, target: 'shadow', label, accessible: `Drop shadow ${name}`,
+    minimum: property === 'blur' ? 0 : -MAX_PROPERTY_VALUE, maximum: MAX_PROPERTY_VALUE,
+    layout: (layout) => layout.sections.shadow[property], read: (node) => (node.dropShadow ?? DEFAULT_DROP_SHADOW)[property],
+    change: (value) => ({ kind: 'shadowDimension', property, value }),
+  })),
+];
 
 /** Paint swatches and numeric fields share one document edit for each interaction. */
 export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
@@ -30,7 +63,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
   const semantics = document.createElement('div');
   semantics.className = 'visually-hidden';
   semantics.setAttribute('role', 'group');
-  semantics.setAttribute('aria-label', 'Fill and stroke');
+  semantics.setAttribute('aria-label', 'Fill, stroke and drop shadow');
   document.body.append(semantics);
   const semanticButtons = new Map<string, HTMLButtonElement>();
   let node: RectNode | undefined;
@@ -59,7 +92,8 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     change(change) {
       const target = popup?.target;
       if (!target || !node) return pickerPaint;
-      actions.previewAppearanceEdit({ ...change, target });
+      if (change.kind === 'color') actions.previewAppearanceEdit({ ...change, target });
+      else if (target !== 'shadow') actions.previewAppearanceEdit({ ...change, target });
       // Publishing an edit synchronously refreshes node and the inspector swatch.
       pickerPaint = getPaint(node, target) ?? pickerPaint;
       return pickerPaint;
@@ -89,12 +123,11 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     const sessionId = actions.beginAppearanceEdit();
     if (sessionId === null) return;
     popup = { target: button.target, nodeId: node.id, sessionId, buttonId: button.id };
-    const target = button.target === 'fill' ? 'Fill' : 'Stroke';
     pickerPaint = getPaint(node, button.target)!;
-    picker.open(pickerPaint, pickerAnchor(button), target);
+    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], button.target === 'shadow' ? 'color' : 'paint');
   }
 
-  for (const target of ['fill', 'stroke'] as const) {
+  for (const target of APPEARANCE_TARGETS) {
     for (const name of ['toggle', 'paint']) {
       const id = `editor-${target}-${name}`;
       const element = document.createElement('button');
@@ -111,23 +144,12 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     }
   }
 
-  const numericSpecs = [
-    { id: 'fill-opacity', label: '%', accessible: 'Fill opacity', target: 'fill' as const, maximum: 100 },
-    { id: 'stroke-opacity', label: '%', accessible: 'Stroke opacity', target: 'stroke' as const, maximum: 100 },
-    { id: 'stroke-width', label: '', icon: 'stroke-width' as const, accessible: 'Stroke width', target: 'stroke' as const, maximum: 1_000_000 },
-  ];
   const fields = numericSpecs.map((spec) => createNumericField(surface, {
     id: `editor-${spec.id}`, label: spec.label, icon: spec.icon, accessibleLabel: spec.accessible,
-    minimum: 0, maximum: spec.maximum,
-    parse(text) {
-      const value = parsePropertyValue(text, 'cornerRadius');
-      return value !== null && value <= spec.maximum ? value : null;
-    },
+    minimum: spec.minimum, maximum: spec.maximum,
+    parse: (text) => parseNumericValue(text, spec.minimum, spec.maximum),
     begin() { closePicker(true); return actions.beginAppearanceEdit() !== null; },
-    preview(value) {
-      actions.previewAppearanceEdit(spec.id === 'stroke-width'
-        ? { kind: 'strokeWidth', width: value } : { kind: 'opacity', target: spec.target, opacity: value });
-    },
+    preview: (value) => actions.previewAppearanceEdit(spec.change(value)),
     end: actions.endPropertyEdit,
   }));
 
@@ -174,18 +196,18 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
       disabled = nextDisabled;
       semantics.hidden = !node;
       buttons = [];
-      for (const target of ['fill', 'stroke'] as const) {
+      for (const target of APPEARANCE_TARGETS) {
         const section = layout.sections[target];
         const enabled = !!node && isPaintEnabled(node, target);
-        const title = target === 'fill' ? 'Fill' : 'Stroke';
+        const title = TITLES[target];
         const toggleBounds = section.toggle;
         buttons.push({ id: `editor-${target}-toggle`, target, kind: 'toggle', bounds: toggleBounds,
           visible: !!node && fieldFitsClip(toggleBounds, clip), disabled,
-          label: `${enabled ? 'Disable' : 'Enable'} ${target}` });
+          label: `${enabled ? 'Disable' : 'Enable'} ${title.toLowerCase()}` });
         const gradient = node && getPaint(node, target)?.type === 'linear-gradient';
         buttons.push({ id: `editor-${target}-paint`, target, kind: 'paint', bounds: section.input,
           visible: !!node && section.input.width >= 40 && fieldFitsClip(section.input, clip),
-          disabled: disabled || !enabled, label: `${title} paint, ${gradient ? 'linear gradient' : 'solid'}` });
+          disabled: disabled || !enabled, label: target === 'shadow' ? 'Drop shadow color' : `${title} paint, ${gradient ? 'linear gradient' : 'solid'}` });
       }
       for (const button of buttons) {
         const element = semanticButtons.get(button.id)!;
@@ -200,10 +222,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
       }
       fields.forEach((field, index) => {
         const spec = numericSpecs[index];
-        const section = layout!.sections[spec.target];
-        const fieldLayout = spec.id === 'stroke-width' ? section.strokeWidth! : section.opacity;
-        const value = !node ? 0 : index === 2 ? node.stroke?.width ?? 2 : getPaintOpacity(node, spec.target);
-        field.update(value, fieldLayout, clip,
+        field.update(node ? spec.read(node) : 0, spec.layout(nextLayout), clip,
           disabled || !node || !isPaintEnabled(node, spec.target), node?.id);
       });
       if (popup) {
@@ -251,13 +270,13 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     },
     get overlay(): UiOverlay {
       if (!node || !layout) return { rectangles: [], labels: [], icons: [] };
-      const rectangles: RectNode[] = [];
+      const rectangles: UiRect[] = [];
       const labels: TextLabel[] = [];
+      const icons: UiIcon[] = [];
       const rect = (id: string, box: Rect, color: Color, radius = 0) => rectangles.push({ type: 'rect', id, ...box, cornerRadius: radius, fill: { type: 'solid', color } });
-      for (const target of ['fill', 'stroke'] as const) {
+      for (const target of APPEARANCE_TARGETS) {
         const section = layout.sections[target];
-        rect(`ui-${target}-divider`, { x: section.bounds.x, y: section.bounds.y - 4, width: section.bounds.width, height: 1 }, { ...BORDER, a: BORDER.a * 0.5 });
-        labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', x: section.title.x, y: section.title.y + 15, font: '500 12px system-ui, sans-serif', color: themeColor('text-muted') });
+        labels.push({ text: TITLES[target], x: section.title.x, y: section.title.y + 15, font: '500 12px system-ui, sans-serif', color: themeColor('text-muted') });
       }
       for (const button of buttons) {
         if (!button.visible) continue;
@@ -266,25 +285,23 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
         const active = button.kind === 'toggle' ? isPaintEnabled(node, button.target) : popup?.buttonId === button.id;
         rect(button.id, button.bounds, button.kind === 'toggle' && active ? BLUE : themeColor(isHover ? 'hover' : 'field-background'), 4);
         if (button.kind === 'toggle') {
-          labels.push({ text: active ? '✓' : '−', x: x + width / 2, y: y + 15, align: 'center', font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.4 : 1) } });
+          const color = button.disabled ? { ...WHITE, a: WHITE.a * 0.4 } : WHITE;
+          icons.push({ source: iconCatalog[active ? 'check' : 'minus'], ...button.bounds, color });
         } else {
-          const showLabel = width >= 76;
+          const showLabel = width >= (button.target === 'shadow' ? 96 : 76);
           const box = { x: x + (showLabel ? 4 : (width - 24) / 2), y: y + 4, width: 24, height: height - 8 };
-          for (let row = 0; row < 4; row++) for (let column = 0; column < 4; column++) {
-            const value = (row + column) % 2 ? 0.35 : 0.65;
-            rect(`${button.id}-check-${row}-${column}`, { x: box.x + column * 6, y: box.y + row * 6, width: 6, height: 6 }, { r: value, g: value, b: value, a: 1 });
+          const paint = getPaint(node, button.target) ?? { type: 'solid', color: getPaintColor(node, button.target) };
+          const tint = button.disabled ? { ...FIELD, a: FIELD.a * 0.6 } : undefined;
+          rectangles.push(paintSwatch(`${button.id}-color`, box, paint, 2, tint));
+          if (showLabel) {
+            const text = button.target === 'shadow' ? colorToHex(getPaintColor(node, 'shadow'))
+              : paint.type === 'linear-gradient' ? 'Linear' : 'Solid';
+            labels.push({ text, x: x + 36, y: y + 21, font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
           }
-          const paint = getPaint(node, button.target);
-          rectangles.push({ type: 'rect', id: `${button.id}-color`, ...box, cornerRadius: 2,
-            fill: paint?.type === 'linear-gradient'
-              ? { ...paint, start: { x: 0, y: 0 }, end: { x: box.width, y: 0 } }
-              : paint ?? { type: 'solid', color: getPaintColor(node, button.target) } });
-          if (button.disabled) rect(`${button.id}-dim`, box, { ...FIELD, a: FIELD.a * 0.6 }, 2);
-          if (showLabel) labels.push({ text: paint?.type === 'linear-gradient' ? 'Linear' : 'Solid', x: x + 36, y: y + 21, font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
         }
         if ((focused === button.id || popup?.buttonId === button.id) && !button.disabled) rectangles.push({ type: 'rect', id: `${button.id}-focus`, ...button.bounds, cornerRadius: 4, stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
       }
-      return { rectangles, labels, icons: [], clip, layers: [...fields.flatMap((field) => uiLayers(field.overlay)), ...uiLayers(picker.overlay)] };
+      return { rectangles, labels, icons, clip, layers: [...fields.flatMap((field) => uiLayers(field.overlay)), ...uiLayers(picker.overlay)] };
     },
     destroy(): void { events.abort(); closePicker(false); release(); fields.forEach((field) => field.destroy()); picker.destroy(); semantics.remove(); },
   };
