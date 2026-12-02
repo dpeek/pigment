@@ -702,7 +702,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
         fill: { type: 'solid', color: backHovered ? HOVER : PANEL_COLOR },
         stroke: backFocused && back.matches(':focus-visible')
           ? { width: 1, paint: { type: 'solid', color: UI_TEXT_COLOR } } : undefined });
-      labels.push({ text: 'Back', x: current.back.x + current.back.width / 2, y: current.back.y + 21,
+      labels.push({ text: 'Back', x: current.back.x + current.back.width / 2, y: current.back.y + current.back.height / 2,
         align: 'center', font: '500 12px system-ui, sans-serif', color: UI_TEXT_COLOR });
       const preview = renderIconTile(id, current.previewTile, { id: 'icon-preview-tile' });
       chrome.push(...preview.rectangles);

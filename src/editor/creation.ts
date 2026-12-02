@@ -1,5 +1,6 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import type { RectNode } from '../scene.ts';
+import type { RectNode, SceneNode, TextNode } from '../scene.ts';
+import { sizeTextNode } from '../text-layout.ts';
 import { translateNode } from './geometry.ts';
 
 /** Ignore clicks and tiny drags when finishing a new rectangle. */
@@ -30,7 +31,14 @@ export function createRectNode(id: string, bounds: Rect): RectNode {
   };
 }
 
+export function createTextNode(id: string, point: Point): TextNode {
+  return sizeTextNode({ type: 'text', id, ...point, text: '', fontSize: 24, sizing: 'auto-width',
+    fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } });
+}
+
 /** Give the copy independent paint data and offset it in scene coordinates. */
-export function duplicateRectNode(node: RectNode, id: string): RectNode {
+export function duplicateNode<T extends SceneNode>(node: T, id: string): T {
   return translateNode({ ...structuredClone(node), id }, { x: 20, y: 20 });
 }
+
+export { duplicateNode as duplicateRectNode };

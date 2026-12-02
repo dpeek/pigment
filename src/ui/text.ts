@@ -1,12 +1,8 @@
+import { measureTextRun } from '../text-metrics.ts';
+
 export type MeasureText = (text: string, font: string) => number;
 
-let context: OffscreenCanvasRenderingContext2D | null | undefined;
-export const measureText: MeasureText = (text, font) => {
-  if (context === undefined) context = new OffscreenCanvas(1, 1).getContext('2d');
-  if (!context) throw new Error('Canvas2D is unavailable for measuring UI text.');
-  context.font = font;
-  return context.measureText(text).width;
-};
+export const measureText: MeasureText = (text, font) => measureTextRun(text, font).width;
 
 export function fitLabel(text: string, width: number, font: string, measure = measureText): string {
   if (width <= 0) return '';

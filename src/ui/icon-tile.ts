@@ -20,7 +20,7 @@ export function renderIconTile(
       cornerRadius: 12, fill: { type: 'solid', color: options.hovered ? HOVER : BACKGROUND },
       stroke: options.focused ? { width: 2, paint: { type: 'solid', color: FOCUS } } : undefined }],
     icons: [{ source: iconCatalog[icon], ...layout.icon, color: UI_TEXT_COLOR }],
-    labels: [{ text: icon, x: layout.label.x + layout.label.width / 2, y: layout.label.y + 14,
+    labels: [{ text: icon, x: layout.label.x + layout.label.width / 2, y: layout.label.y + layout.label.height / 2,
       font: '12px system-ui, sans-serif', color: UI_MUTED_COLOR, align: 'center' }],
   };
 }

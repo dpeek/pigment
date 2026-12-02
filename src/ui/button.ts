@@ -66,7 +66,7 @@ export function renderButton(props: ButtonProps, state: ButtonState = {}, colors
     labels: hasText && fontSize > 0 ? [{ text: props.text!,
       font: fontSize === 12 ? BUTTON_FONT : `500 ${fontSize}px system-ui, sans-serif`,
       x: props.icon ? left + (iconSize + gap + textWidth / 2) * fit : bounds.x + width / 2,
-      y: bounds.y + height / 2 + fontSize / 3, align: 'center', color: foreground,
+      y: bounds.y + height / 2, align: 'center', color: foreground,
     }] : [],
   };
 }

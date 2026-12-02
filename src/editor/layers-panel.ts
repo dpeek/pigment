@@ -1,5 +1,5 @@
 import type { Point } from '../core/geometry';
-import type { RectNode, Scene } from '../scene';
+import type { RectNode, Scene, SceneNode } from '../scene';
 import type { UiLayer, UiOverlay } from '../ui';
 import { renderPanel, UI_MUTED_COLOR } from '../ui/panel';
 import { LIST_ROW_FONT, renderListRow } from '../ui/list-row';
@@ -11,8 +11,12 @@ import { fitLabel } from '../ui/text';
 
 type Press = { pointerId: number; rowId?: string; thumbGrab?: number; toggle?: boolean };
 
-function layerName(id: string): string {
-  return id.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
+function layerName(node: SceneNode): string {
+  if (node.type === 'text') {
+    const firstLine = node.text.slice(0, 80).trim().split(/\r?\n/, 1)[0];
+    if (firstLine) return firstLine;
+  }
+  return node.id.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
 }
 
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */
@@ -20,7 +24,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
   const semanticList = document.querySelector<HTMLDivElement>('#editor-layers')!;
   const events = new AbortController();
   const buttons = new Map<string, HTMLButtonElement>();
-  let nodes: readonly RectNode[] = [];
+  let nodes: readonly SceneNode[] = [];
   let selectedIds: readonly string[] = [];
   let selected = new Set<string>();
   let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false, selectionCount: 0, tool: 'select', gesture: null };
@@ -69,11 +73,10 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
     if (state.gesture === null && buttons.has(id)) actions.select(id, toggle);
   }
 
-  function createButton(node: RectNode): HTMLButtonElement {
+  function createButton(node: SceneNode): HTMLButtonElement {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.layerId = node.id;
-    button.textContent = layerName(node.id);
     button.addEventListener('click', (event) => {
       const keepFocus = document.activeElement === button;
       activate(node.id, event.shiftKey);
@@ -130,7 +133,12 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       state = nextState;
       const ids = new Set(nodes.map((node) => node.id));
       for (const id of buttons.keys()) if (!ids.has(id)) buttons.delete(id);
-      for (const node of nodes) if (!buttons.has(node.id)) buttons.set(node.id, createButton(node));
+      for (const node of nodes) {
+        const button = buttons.get(node.id) ?? createButton(node);
+        const name = layerName(node);
+        if (button.textContent !== name) button.textContent = name;
+        buttons.set(node.id, button);
+      }
       const changedIds = nodes.map((node) => node.id).join('\0') !== previousIds;
       if (changedIds) semanticList.replaceChildren(...nodes.map((node) => buttons.get(node.id)!));
       if (!rovingId || !ids.has(rovingId) || selectionChanged) rovingId = selectedId ?? nodes[0]?.id;
@@ -221,7 +229,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       const { first, end } = visibleLayerRange(current);
       for (let index = first; index < end; index++) {
         const node = nodes[index];
-        const row = renderListRow(`ui-layer-${node.id}`, layerRowBounds(current, index), fitLabel(layerName(node.id), current.rowsWidth - 16, LIST_ROW_FONT), {
+        const row = renderListRow(`ui-layer-${node.id}`, layerRowBounds(current, index), fitLabel(layerName(node), current.rowsWidth - 16, LIST_ROW_FONT), {
           selected: selected.has(node.id), hovered: node.id === hovered,
           pressed: node.id === pressed?.rowId && node.id === hovered,
           focused: node.id === focused, disabled: state.gesture !== null,
@@ -231,7 +239,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       }
       if (nodes.length === 0) labels.push({
         text: 'No layers', font: LIST_ROW_FONT, x: current.scroll.viewport.x + 8,
-        y: current.scroll.viewport.y + 21, color: UI_MUTED_COLOR,
+        y: current.scroll.viewport.y + LAYER_ROW_HEIGHT / 2, color: UI_MUTED_COLOR,
       });
       rows.rectangles = rectangles;
       rows.labels = labels;

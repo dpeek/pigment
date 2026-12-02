@@ -1,5 +1,5 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import type { RectNode } from '../scene.ts';
+import type { SceneNode } from '../scene.ts';
 import { translateNode } from './geometry.ts';
 import { getSelectionBounds } from './selection.ts';
 
@@ -17,7 +17,7 @@ function validBounds(bounds: Rect | undefined): bounds is Rect {
 }
 
 /** Arrange world-space bounds by translation only, retaining the original painter order. */
-export function arrangeNodes(nodes: readonly RectNode[], action: ArrangementAction): RectNode[] {
+export function arrangeNodes(nodes: readonly SceneNode[], action: ArrangementAction): SceneNode[] {
   const unchanged = () => [...nodes];
   const distribution = action === 'distribute-x' || action === 'distribute-y';
   if (nodes.length < (distribution ? 3 : 2)) return unchanged();

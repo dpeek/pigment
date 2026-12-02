@@ -75,7 +75,7 @@ test('path coverage cache follows content and resolution while tint and placemen
   const moved = { ...icon, x: 100, y: 80, color: { r: 0.25, g: 0.5, b: 0.75, a: 0.5 } };
   prepare(moved);
   assert.equal(uploads.length, 1, 'tint and position reuse the existing coverage texture');
-  assert.deepEqual(writes.at(-1), [98, 78, 28, 28, 0.25, 0.5, 0.75, 0.5]);
+  assert.deepEqual(writes.at(-1), [98, 78, 28, 28, 0.25, 0.5, 0.75, 0.5, 1, 0, 0, 1]);
   prepare({ ...icon, source: { kind: 'path', graphic: structuredClone(graphic) } });
   assert.equal(uploads.length, 1, 'equal content reuses coverage across object identities');
 
@@ -168,4 +168,24 @@ test('font invalidation releases retained byte accounting without evicting icon 
   assert.equal(uploads.length, 9, 'the freed bytes allow the eighth icon to stay cached');
   renderer.destroy();
   assert.ok(textures.every(texture => texture.destroyed === 1));
+});
+
+test('document text reuses coverage across camera movement and bounds its texture at high zoom', async (t) => {
+  const { renderer, textures, writes } = await mockRaster(t);
+  const label = { text: 'Title', font: '24px system-ui', x: 8, y: 12, color: { r: 1, g: 0, b: 0, a: 1 } };
+  const prepare = (transform) => renderer.prepare([layer([], [{ ...label, transform }])], 2, 2);
+  const rotated = { a: 0, b: 1, c: -1, d: 0, tx: 100, ty: 50 };
+  prepare(rotated);
+  const first = writes.at(-1);
+  assert.deepEqual(first.slice(-4), [0, 1, -1, 0]);
+  prepare({ ...rotated, tx: 110, ty: 45 });
+  assert.equal(textures.length, 1);
+  assert.deepEqual(writes.at(-1), [first[0] + 10, first[1] - 5, ...first.slice(2)]);
+  const zoomed = { ...rotated, b: 8, c: -8 };
+  prepare(zoomed);
+  assert.equal(textures.length, 2);
+  assert.ok(textures[1].size.every((extent) => extent <= 8192));
+  assert.ok(textures[1].bytes <= 32 * 1024 * 1024);
+  prepare(zoomed);
+  assert.equal(textures.length, 2, 'the zoomed run stays cached on the next frame');
 });

@@ -4,6 +4,7 @@ import { appContentBounds } from '../app-layout.ts';
 import type { UiOverlay } from '../ui.ts';
 import { createKeyboardShortcut } from './keyboard-shortcut.ts';
 import { fitLabel, measureText } from './text.ts';
+import { measureFontBox } from '../text-metrics.ts';
 import { surfaceRect, UI_MUTED_COLOR, UI_TEXT_COLOR } from './panel.ts';
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
@@ -23,6 +24,7 @@ export type TooltipTarget = {
 const OPEN_DELAY = 400;
 const CLOSE_DELAY = 150;
 const FONT = '12px system-ui, sans-serif';
+const HINT_LINE_HEIGHT = 16;
 const GAP = 8;
 const EDGE_MARGIN = 8;
 const TEXT_PADDING = 8;
@@ -119,7 +121,8 @@ export function createTooltipController(events: Window, signal: AbortSignal) {
 }
 
 /** One measured row for the label and shortcut, with an optional second line of help. */
-export function renderTooltip(target: TooltipTarget, viewportWidth: number, viewportHeight: number, measure = measureText): UiOverlay {
+export function renderTooltip(target: TooltipTarget, viewportWidth: number, viewportHeight: number,
+  measure = measureText, capHeight = measureFontBox(FONT).capHeight): UiOverlay {
   const content = appContentBounds(viewportWidth, viewportHeight);
   // Dock buttons can use the space above or below the dock itself on a narrow canvas.
   const viewport = target.anchor.x < content.x ? { ...content, x: 0, width: content.x + content.width } : content;
@@ -127,21 +130,23 @@ export function renderTooltip(target: TooltipTarget, viewportWidth: number, view
   const textWidth = Math.max(measure(target.label, FONT), target.hint ? measure(target.hint, FONT) : 0);
   let badge = target.shortcut ? createKeyboardShortcut(target.shortcut, measure) : undefined;
   if (badge && badge.width + GAP + Math.min(textWidth, measure('…', FONT)) > innerWidth) badge = undefined;
+  const lineSpacing = target.hint ? HINT_LINE_HEIGHT : 0;
   const tree = row([
-    box('text', { width: 'fill', intrinsic: { width: textWidth, height: target.hint ? 32 : 16 } }),
+    box('text', { width: 'fill', intrinsic: { width: textWidth, height: capHeight + lineSpacing } }),
     ...(badge ? [box('shortcut', { width: badge.width, height: badge.height })] : []),
   ], { gap: GAP, align: 'center', padding: { left: TEXT_PADDING, right: TEXT_PADDING, top: 6, bottom: 6 } });
   const panel = placeTooltip(viewport, target.anchor, measureLayout(tree), target.side);
   const resolved = layout(tree, panel);
   const text = findLayout(resolved, 'text').bounds;
+  const centerY = text.y + text.height / 2;
   const shortcut = badge && findLayout(resolved, 'shortcut').bounds;
   const keycap = badge && shortcut && badge.render(shortcut.x, shortcut.y, 'ui-tooltip-shortcut');
   return {
     rectangles: [surfaceRect('ui-tooltip', panel, 6, 'tooltip')], labels: [], icons: [],
     layers: [{
       rectangles: keycap?.rectangles ?? [], icons: [], clip: panel, labels: [
-        { text: fitLabel(target.label, text.width, FONT, measure), font: FONT, x: text.x, y: text.y + 12, color: UI_TEXT_COLOR },
-        ...(target.hint ? [{ text: fitLabel(target.hint, text.width, FONT, measure), font: FONT, x: text.x, y: text.y + 28, color: UI_MUTED_COLOR }] : []),
+        { text: fitLabel(target.label, text.width, FONT, measure), font: FONT, x: text.x, y: centerY - lineSpacing / 2, color: UI_TEXT_COLOR },
+        ...(target.hint ? [{ text: fitLabel(target.hint, text.width, FONT, measure), font: FONT, x: text.x, y: centerY + lineSpacing / 2, color: UI_MUTED_COLOR }] : []),
         ...(keycap?.labels ?? []),
       ],
     }],

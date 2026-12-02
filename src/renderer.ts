@@ -3,7 +3,7 @@ import affineShader from './shaders/affine.wgsl?raw';
 import paintShader from './shaders/paint.wgsl?raw';
 import shapesShader from './shaders/shapes.wgsl?raw';
 import strokeShader from './shaders/stroke.wgsl?raw';
-import { IDENTITY, compose } from './core/geometry';
+import { IDENTITY, compose, intersectRects, invert, transformBounds } from './core/geometry';
 import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
@@ -11,10 +11,11 @@ import type { Paint } from './core/paint';
 import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
 import type { DropShadow, Scene } from './scene';
-import type { UiOverlay, UiRect } from './ui';
+import type { TextLabel, UiLayer, UiOverlay, UiRect } from './ui';
 import { UI_SHADOWS, uiLayers } from './ui';
 import { clipToScissor } from './ui/clipping';
 import { createRasterRenderer } from './raster-renderer';
+import { layoutText } from './text-layout';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
 // affine basis, translation, radius + stroke width, stroke paint, blur + opacity, checkerboard.
@@ -31,6 +32,39 @@ function shadowFor(rect: UiRect): DropShadow | undefined {
 
 function instanceCount(rectangles: readonly UiRect[]): number {
   return rectangles.reduce((count, rect) => count + (shadowFor(rect) ? 2 : 1), 0);
+}
+
+/** Each batch paints its rectangles followed by its glyphs, preserving document order. */
+function documentLayers(scene: Scene, camera: Camera, width: number, height: number): UiLayer[] {
+  let rectangles: UiRect[] = [{ type: 'rect', id: 'background', x: 0, y: 0, width, height, fill: scene.background }];
+  let labels: TextLabel[] = [];
+  const layers: UiLayer[] = [{ rectangles, labels, icons: [] }];
+  const documentToScreen = cameraTransform(camera);
+  for (const node of scene.children) {
+    const transform = compose(documentToScreen, node.transform ?? IDENTITY);
+    if (node.type === 'rect') {
+      if (labels.length) {
+        rectangles = [];
+        labels = [];
+        layers.push({ rectangles, labels, icons: [] });
+      }
+      rectangles.push({ ...node, transform });
+    } else if (node.fillEnabled !== false) {
+      const inverse = invert(transform);
+      if (!inverse) continue;
+      // Skip offscreen lines of long pasted text before allocating coverage textures.
+      const visible = transformBounds(inverse, { x: -2, y: -2, width: width + 4, height: height + 4 });
+      visible.x -= node.x;
+      visible.y -= node.y;
+      const { runs, font } = layoutText(node);
+      for (const run of runs) {
+        if (!intersectRects(run.ink, visible)) continue;
+        labels.push({ text: run.text, font, x: node.x + run.x, y: node.y + run.y,
+          color: node.fill.color, transform });
+      }
+    }
+  }
+  return layers;
 }
 
 export type Renderer = {
@@ -179,14 +213,15 @@ export async function createRenderer(
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
 
-      const layers = (overlay ? uiLayers(overlay) : []).flatMap((layer) => {
+      const ordered = documentLayers(scene, camera, width, height);
+      if (overlay) ordered.push(...uiLayers(overlay));
+      const layers = ordered.flatMap((layer) => {
         const scissor = clipToScissor(layer.clip, width, height, pixelWidth, pixelHeight);
         if (!scissor) return [];
         const instances = instanceCount(layer.rectangles);
         return [{ layer, scissor, instances }];
       });
-      const sceneCount = 1 + instanceCount(scene.children);
-      const count = layers.reduce((total, layer) => total + layer.instances, sceneCount);
+      const count = layers.reduce((total, layer) => total + layer.instances, 0);
       if (count > capacity) {
         capacity = Math.max(count, capacity * 2);
         instanceData = new Float32Array(capacity * FLOATS_PER_RECT);
@@ -198,15 +233,7 @@ export async function createRenderer(
         });
       }
 
-      // The viewport background stays fixed while the camera maps document nodes
-      // into screen space. Camera composition never changes stored node geometry.
-      writeRect(0, 0, 0, width, height, scene.background);
-      const documentToScreen = cameraTransform(camera);
-      let nextInstance = 1;
-      for (const rect of scene.children) {
-        nextInstance = writeNode(nextInstance, rect, compose(documentToScreen, rect.transform ?? IDENTITY));
-      }
-      // UI is transient screen-space geometry, never part of document history.
+      let nextInstance = 0;
       for (const { layer } of layers) {
         for (const rect of layer.rectangles) {
           nextInstance = writeNode(nextInstance, rect, rect.transform ?? IDENTITY);
@@ -228,11 +255,7 @@ export async function createRenderer(
           storeOp: 'store',
         }],
       });
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bindGroup);
-      pass.setVertexBuffer(0, instanceBuffer!);
-      pass.draw(6, sceneCount);
-      let rectStart = sceneCount;
+      let rectStart = 0;
       layers.forEach(({ scissor, instances }, index) => {
         // Each layer restores its own clip, including the full viewport when absent.
         pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);

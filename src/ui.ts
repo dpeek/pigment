@@ -1,11 +1,11 @@
 import type { Color } from './core/color';
-import type { Rect } from './core/geometry';
+import type { Affine2D, Rect } from './core/geometry';
 import { DEFAULT_DROP_SHADOW } from './scene.ts';
 import type { DropShadow, RectNode } from './scene';
 import type { IconSource } from './icons/types';
 import type { TooltipTarget } from './ui/tooltip';
 
-/** A single text run, positioned by its alphabetic baseline in CSS pixels. */
+/** A single text run. Its y coordinate centers the font's cap-to-alphabetic box in CSS pixels. */
 export type TextLabel = {
   text: string;
   font: string;
@@ -13,6 +13,8 @@ export type TextLabel = {
   y: number;
   color: Color;
   align?: 'left' | 'center';
+  /** Maps document runs to screen space. UI labels already use screen coordinates. */
+  transform?: Affine2D;
 };
 
 /** A monochrome vector source, tinted from its rasterized alpha coverage. */

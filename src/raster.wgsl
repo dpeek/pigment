@@ -23,9 +23,10 @@ fn vertexMain(
   @builtin(vertex_index) vertex: u32,
   @location(0) rect: vec4f,
   @location(1) color: vec4f,
+  @location(2) basis: vec4f,
 ) -> VertexOutput {
   let uv = CORNERS[vertex];
-  let point = rect.xy + uv * rect.zw;
+  let point = rect.xy + mat2x2f(basis.xy, basis.zw) * (uv * rect.zw);
   return VertexOutput(
     vec4f(point / viewport.size * vec2f(2, -2) + vec2f(-1, 1), 0, 1),
     uv, color,

@@ -1,40 +1,63 @@
 import type { Point, Rect } from '../core/geometry';
-import type { RectNode } from '../scene';
+import { TEXT_SIZING_MODES } from '../scene';
+import type { SceneNode, TextSizing } from '../scene';
+import type { IconId } from '../icons';
 import { uiLayers } from '../ui';
 import type { UiLayer, UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
-import { containsFieldPoint } from '../ui/numeric-field-layout';
+import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
+import { renderButton } from '../ui/button';
 import { renderPanel } from '../ui/panel';
 import { clampScrollOffset, scrollOffsetFromThumb } from '../ui/scroll-container';
 import { createPaintControls } from './paint-controls';
-import { getRectProperty, MAX_PROPERTY_VALUE, parsePropertyValue, propertyMinimum, RECT_PROPERTIES } from './properties';
-import type { RectProperty } from './properties';
+import { getNodeProperty, MAX_PROPERTY_VALUE, parsePropertyValue, propertyMinimum, RECT_PROPERTIES } from './properties';
+import type { NodeProperty } from './properties';
 import { layoutPropertiesPanel } from './properties-layout';
 import type { EditorActions } from './view';
 
-const LABELS: Record<RectProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height', rotation: 'Rotation', cornerRadius: 'Radius' };
-const FIELD_LABELS: Record<RectProperty, string> = { x: 'X', y: 'Y', width: 'W', height: 'H', rotation: '', cornerRadius: '' };
+const LABELS: Record<NodeProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height', rotation: 'Rotation', cornerRadius: 'Radius', fontSize: 'Font size', lineHeight: 'Line height' };
+const FIELD_LABELS: Record<NodeProperty, string> = { x: 'X', y: 'Y', width: 'W', height: 'H', rotation: '', cornerRadius: '', fontSize: '', lineHeight: '' };
+const FIELD_ICONS: Partial<Record<NodeProperty, IconId>> = { rotation: 'rotation', cornerRadius: 'corner-radius', fontSize: 'text', lineHeight: 'line-height' };
+const SIZING_LABELS: Record<TextSizing, string> = { 'auto-width': 'Auto width', 'auto-height': 'Auto height', fixed: 'Fixed size' };
 
 export function createPropertiesInspector(
   surface: SVGSVGElement,
-  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit'>,
+  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'setTextSizing'>,
   layerCount: () => number = () => 3,
 ) {
-  let node: RectNode | undefined;
+  let node: SceneNode | undefined;
   let bounds: Rect = { x: 0, y: 0, width: 0, height: 0 };
   let disabled = true;
   let visible = true;
   let editId: number | undefined;
   let offset = 0;
-  let scrollPress: { pointerId: number; grab?: number } | undefined;
+  let panelPress: { pointerId: number; grab?: number; mode?: TextSizing } | undefined;
+  let sizingRegions: { mode: TextSizing; bounds: Rect }[] = [];
+  let hoveredMode: TextSizing | undefined;
   const events = new AbortController();
   const semanticPanel = document.querySelector<HTMLElement>('#editor-properties')!;
-  const fields = new Map(RECT_PROPERTIES.map((property) => [property, createNumericField(surface, {
+  const sizingGroup = document.createElement('div');
+  sizingGroup.setAttribute('role', 'radiogroup');
+  sizingGroup.setAttribute('aria-label', 'Text box sizing');
+  semanticPanel.append(sizingGroup);
+  const sizingInputs = new Map(TEXT_SIZING_MODES.map((mode) => {
+    const input = document.createElement('input');
+    input.id = `editor-text-sizing-${mode}`;
+    input.type = 'radio';
+    input.name = 'editor-text-sizing';
+    input.setAttribute('aria-label', SIZING_LABELS[mode]);
+    input.addEventListener('change', () => { if (input.checked) actions.setTextSizing(mode); }, { signal: events.signal });
+    sizingGroup.append(input);
+    return [mode, input] as const;
+  }));
+  const properties = [...RECT_PROPERTIES, 'fontSize', 'lineHeight'] as const;
+  const fields = new Map(properties.map((property) => [property, createNumericField(surface, {
     id: `editor-property-${property}`,
     label: FIELD_LABELS[property],
-    icon: property === 'rotation' ? 'rotation' : property === 'cornerRadius' ? 'corner-radius' : undefined,
+    icon: FIELD_ICONS[property],
     accessibleLabel: property === 'cornerRadius' ? 'Corner radius' : property === 'rotation' ? 'Rotation in degrees' : LABELS[property],
-    suffix: property === 'rotation' ? '°' : undefined,
+    hint: property === 'lineHeight' ? 'Enter pixels or clear for Auto (120% of font size).' : undefined,
+    suffix: property === 'rotation' ? '°' : property === 'lineHeight' ? ' px' : undefined,
     minimum: propertyMinimum(property), maximum: MAX_PROPERTY_VALUE,
     parse: (text) => parsePropertyValue(text, property),
     begin: () => actions.beginPropertyEdit(property),
@@ -44,7 +67,7 @@ export function createPropertiesInspector(
   const paints = createPaintControls(surface, actions);
 
   function getLayout() {
-    return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount());
+    return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), node?.type);
   }
 
   function refresh() {
@@ -52,9 +75,18 @@ export function createPropertiesInspector(
     bounds = current.panel;
     offset = current.scroll.offset;
     const displayedNode = visible ? node : undefined;
-    for (const layout of current.fields) {
-      fields.get(layout.property)!.update(displayedNode ? getRectProperty(displayedNode, layout.property) : 0,
-        layout, current.clip, disabled, displayedNode?.id);
+    sizingRegions = displayedNode?.type === 'text' ? current.sizing.filter(({ bounds }) => fieldFitsClip(bounds, current.clip)) : [];
+    sizingGroup.hidden = sizingRegions.length === 0;
+    for (const [mode, input] of sizingInputs) {
+      input.hidden = !sizingRegions.some((region) => region.mode === mode);
+      input.disabled = input.hidden || disabled;
+      input.checked = displayedNode?.type === 'text' && (displayedNode.sizing ?? 'auto-width') === mode;
+    }
+    for (const [property, field] of fields) {
+      const layout = current.fields.find((candidate) => candidate.property === property);
+      const automatic = property === 'lineHeight' && displayedNode?.type === 'text' && displayedNode.lineHeight === undefined;
+      field.update(displayedNode && layout ? getNodeProperty(displayedNode, property) : 0,
+        layout, current.clip, disabled, displayedNode?.id, automatic ? 'Auto' : undefined);
     }
     paints.update(displayedNode, current.appearance, current.clip, current.panel, disabled, editId);
     return current;
@@ -66,20 +98,20 @@ export function createPropertiesInspector(
       y: (event.clientY - rect.top) * surface.clientHeight / rect.height };
   }
 
-  function releaseScroll(): void {
-    const previous = scrollPress;
-    scrollPress = undefined;
+  function releasePress(): void {
+    const previous = panelPress;
+    panelPress = undefined;
     if (previous && surface.hasPointerCapture(previous.pointerId)) surface.releasePointerCapture(previous.pointerId);
   }
-  window.addEventListener('blur', releaseScroll, { signal: events.signal });
+  window.addEventListener('blur', releasePress, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && scrollPress) { event.preventDefault(); releaseScroll(); }
+    if (event.key === 'Escape' && panelPress) { event.preventDefault(); releasePress(); }
   }, { signal: events.signal });
 
   return {
-    update(nextNode: RectNode | undefined, nextDisabled: boolean, nextEditId?: number, nextVisible = true): void {
-      if (node?.id !== nextNode?.id) { offset = 0; releaseScroll(); }
-      if (!nextVisible) releaseScroll();
+    update(nextNode: SceneNode | undefined, nextDisabled: boolean, nextEditId?: number, nextVisible = true): void {
+      if (node?.id !== nextNode?.id) { offset = 0; hoveredMode = undefined; releasePress(); }
+      if (!nextVisible || nextDisabled) releasePress();
       node = nextNode;
       visible = nextVisible;
       disabled = nextDisabled;
@@ -88,17 +120,20 @@ export function createPropertiesInspector(
       refresh();
     },
     hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point)); },
-    clearHover(): void { for (const field of fields.values()) field.clearHover(); paints.clearHover(); },
+    clearHover(): void { hoveredMode = undefined; for (const field of fields.values()) field.clearHover(); paints.clearHover(); },
     handlePointer(event: PointerEvent): boolean {
       const point = pointFromEvent(event);
-      if (scrollPress) {
-        if (event.pointerId !== scrollPress.pointerId) return true;
-        if (scrollPress.grab !== undefined && (event.type === 'pointermove' && (event.buttons & 1) || event.type === 'pointerup')) {
+      hoveredMode = sizingRegions.find(({ bounds }) => containsFieldPoint(bounds, point))?.mode;
+      if (panelPress) {
+        if (event.pointerId !== panelPress.pointerId) return true;
+        const activate = event.type === 'pointerup' && !disabled && panelPress.mode === hoveredMode ? hoveredMode : undefined;
+        if (panelPress.grab !== undefined && (event.type === 'pointermove' && (event.buttons & 1) || event.type === 'pointerup')) {
           const current = getLayout();
-          offset = scrollOffsetFromThumb(current.scroll, point.y - scrollPress.grab);
+          offset = scrollOffsetFromThumb(current.scroll, point.y - panelPress.grab);
           refresh();
         }
-        if (['pointerup', 'pointercancel', 'lostpointercapture'].includes(event.type) || event.type === 'pointermove' && !(event.buttons & 1)) releaseScroll();
+        if (['pointerup', 'pointercancel', 'lostpointercapture'].includes(event.type) || event.type === 'pointermove' && !(event.buttons & 1)) releasePress();
+        if (activate) actions.setTextSizing(activate);
         return true;
       }
       if (paints.pointerId !== undefined || paints.hitPopup(point)) return paints.handlePointer(event);
@@ -113,16 +148,16 @@ export function createPropertiesInspector(
       if (paints.handlePointer(event)) return true;
       const inside = node !== undefined && containsFieldPoint(bounds, point);
       if (inside) {
-        surface.style.cursor = 'default';
+        surface.style.cursor = hoveredMode && !disabled ? 'pointer' : 'default';
         if (event.type === 'pointerdown' && event.isPrimary && event.button === 0) {
           event.preventDefault();
           surface.focus({ preventScroll: true });
           const { scroll } = getLayout();
-          scrollPress = { pointerId: event.pointerId };
+          panelPress = { pointerId: event.pointerId, mode: disabled ? undefined : hoveredMode };
           if (scroll.track && scroll.thumb && containsFieldPoint(scroll.track, point)) {
             const onThumb = point.y >= scroll.thumb.y && point.y < scroll.thumb.y + scroll.thumb.height;
-            scrollPress.grab = onThumb ? point.y - scroll.thumb.y : scroll.thumb.height / 2;
-            offset = scrollOffsetFromThumb(scroll, point.y - scrollPress.grab);
+            panelPress.grab = onThumb ? point.y - scroll.thumb.y : scroll.thumb.height / 2;
+            offset = scrollOffsetFromThumb(scroll, point.y - panelPress.grab);
             refresh();
           }
           surface.setPointerCapture(event.pointerId);
@@ -155,9 +190,13 @@ export function createPropertiesInspector(
       const current = getLayout();
       const panel = renderPanel('ui-properties-panel', current.panel, 'Properties');
       const scrollbar: UiLayer = { rectangles: current.scroll.thumb ? [{ type: 'rect', id: 'ui-properties-scrollbar', ...current.scroll.thumb,
-        cornerRadius: 2, fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: scrollPress?.grab !== undefined ? 0.65 : 0.3 } } }] : [], labels: [], icons: [] };
-      return { ...panel, layers: [...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), scrollbar, ...uiLayers(paints.overlay)] };
+        cornerRadius: 2, fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: panelPress?.grab !== undefined ? 0.65 : 0.3 } } }] : [], labels: [], icons: [] };
+      const sizing = sizingRegions.map(({ mode, bounds }) => renderButton({
+        id: `ui-text-sizing-${mode}`, text: SIZING_LABELS[mode], bounds, cornerRadius: 4,
+      }, { selected: node?.type === 'text' && (node.sizing ?? 'auto-width') === mode, hovered: hoveredMode === mode,
+        pressed: panelPress?.mode === mode, focused: document.activeElement === sizingInputs.get(mode), disabled }));
+      return { ...panel, layers: [...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)] };
     },
-    destroy(): void { events.abort(); releaseScroll(); paints.destroy(); for (const field of fields.values()) field.destroy(); },
+    destroy(): void { events.abort(); releasePress(); sizingGroup.remove(); paints.destroy(); for (const field of fields.values()) field.destroy(); },
   };
 }

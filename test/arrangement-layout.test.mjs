@@ -51,12 +51,12 @@ test('arrangement tooltips keep action labels and disabled hints within the view
     for (const button of layoutArrangementPanel(width, 720).buttons) {
       for (const hint of [false, true]) {
         const tooltip = renderTooltip({ anchor: button, label: 'Distribute', hint: hint ? 'Select at least 3 shapes' : undefined },
-          width, 720, () => 200).rectangles[0];
+          width, 720, () => 200, 8.5).rectangles[0];
         assert.ok(tooltip.x >= APP_DOCK_WIDTH + 8);
         assert.ok(tooltip.x + tooltip.width <= width - 8);
         assert.ok(tooltip.y >= 8);
         assert.ok(tooltip.y + tooltip.height <= 712);
-        assert.equal(tooltip.height, hint ? 44 : 28);
+        assert.equal(tooltip.height, hint ? 37 : 21);
       }
     }
   }

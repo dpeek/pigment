@@ -5,13 +5,14 @@ import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } fro
 import { appWorkspaceBounds } from '../app-layout.ts';
 export { containsPoint } from '../ui/action-toolbar-layout.ts';
 
-export type ToolbarAction = 'select' | 'rectangle' | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
+export type EditorTool = 'select' | 'rectangle' | 'text';
+export type ToolbarAction = EditorTool | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
 export type ToolbarLayout = Omit<ActionToolbarLayout<ToolbarAction>, 'buttons'> & { buttons: ToolbarButton[] };
 
 function actionGroups(hasSelection: boolean): ActionToolbarGroup<ToolbarAction>[] {
   return [
-    { actions: ['select', 'rectangle'], gapBefore: 0 },
+    { actions: ['select', 'rectangle', 'text'], gapBefore: 0 },
     ...(hasSelection ? [{ actions: ['duplicate', 'delete'] as const, gapBefore: 12 }] : []),
     { actions: ['undo', 'redo', 'reset'], gapBefore: 8 },
   ];
@@ -27,14 +28,14 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, has
 }
 
 const LABELS: Record<ToolbarAction, string> = {
-  select: 'Select', rectangle: 'Rectangle', duplicate: 'Duplicate', delete: 'Delete',
+  select: 'Select', rectangle: 'Rectangle', text: 'Text', duplicate: 'Duplicate', delete: 'Delete',
   undo: 'Undo', redo: 'Redo', reset: 'Reset',
 };
 
 /** The displayed shortcut matches the editor's existing action bindings. */
 export function toolbarTooltip(action: ToolbarAction, apple: boolean): { label: string; shortcut?: string } {
   const shortcuts: Partial<Record<ToolbarAction, string>> = {
-    select: 'V', rectangle: 'R',
+    select: 'V', rectangle: 'R', text: 'T',
     duplicate: apple ? '⌘D' : 'Ctrl+D',
     delete: apple ? '⌫' : 'Delete',
     undo: apple ? '⌘Z' : 'Ctrl+Z',

@@ -1,6 +1,8 @@
 import { undoGraphic } from './undo';
 import { selectGraphic } from './select';
 import { rectangleGraphic } from './rectangle';
+import { textGraphic } from './text';
+import { lineHeightGraphic } from './line-height';
 import { duplicateGraphic } from './duplicate';
 import { deleteGraphic } from './delete';
 import { redoGraphic } from './redo';
@@ -34,9 +36,10 @@ const path = (graphic: VectorGraphic): IconSource => ({ kind: 'path', graphic })
 
 /** Lower-kebab-case semantic IDs are shared by the catalog, components, and layouts. */
 const sources = {
-  select: path(selectGraphic), rectangle: path(rectangleGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
+  select: path(selectGraphic), rectangle: path(rectangleGraphic), text: path(textGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
   undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
   rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
+  'line-height': path(lineHeightGraphic),
   check: path(checkGraphic), minus: path(minusGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),

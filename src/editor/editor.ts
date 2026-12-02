@@ -2,18 +2,20 @@ import { IDENTITY, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
-import type { RectNode, Scene } from '../scene';
+import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
+import { sizeTextNode } from '../text-layout';
+import type { EditorTool } from './toolbar-layout';
 import {
   getRectCorners, getRectEdgeCenters, pickCornerHandle, pickResizeEdge, pickNode,
   resizeNode, resizeNodeEdge, rotateNode, translateNode,
 } from './geometry';
 import type { Corner, Edge } from './geometry';
-import { createRectNode, duplicateRectNode, getDrawBounds, MIN_DRAW_SIZE } from './creation';
+import { createRectNode, createTextNode, duplicateNode, getDrawBounds, MIN_DRAW_SIZE } from './creation';
 import { createEditorView } from './view';
 import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
-import { MAX_PROPERTY_VALUE, propertyMinimum, setRectProperty } from './properties';
-import type { RectProperty } from './properties';
+import { isValidPropertyValue, setNodeProperty } from './properties';
+import type { NodeProperty, PropertyValue } from './properties';
 import { isValidAppearanceChange, setAppearance } from './appearance';
 import type { AppearanceChange } from './appearance';
 import { getSelectionBounds, selectNodesInMarquee } from './selection';
@@ -23,22 +25,21 @@ import { snapTranslation } from '../core/snapping';
 import type { SnapGuide } from '../core/snapping';
 import { snapResize } from './resize-snapping';
 
-type Tool = 'select' | 'rectangle';
 type Snapshot = { scene: Scene; selectedIds: string[] };
 type PanGesture = { pointerId: number; start: Point; original: Camera };
 type MarqueeGesture = {
   pointerId: number; start: Point; current: Point;
   selectedIds: string[]; additive: boolean; dragged: boolean;
 };
-type PropertyEdit = { id: number; original: RectNode; before: Snapshot } & (
-  { kind: 'geometry'; property: RectProperty } | { kind: 'appearance' }
+type PropertyEdit = { id: number; original: SceneNode; before: Snapshot } & (
+  { kind: 'geometry'; property: NodeProperty } | { kind: 'appearance' }
 );
 type Gesture = {
   kind: 'move' | 'resize' | 'rotate' | 'draw';
   pointerId: number;
   start: Point;
-  original: RectNode;
-  originals: RectNode[];
+  original: SceneNode;
+  originals: SceneNode[];
   before: Snapshot;
   corner?: Corner;
   edge?: Edge;
@@ -58,12 +59,14 @@ export type Editor = {
 /** The editor owns a mutable document; selection and gestures stay out of the scene. */
 export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Editor {
   const initial = structuredClone(initialScene);
+  initial.children = initial.children.map((node) => node.type === 'text' ? sizeTextNode(node) : node);
   let scene = structuredClone(initial);
   let selectedIds: string[] = [];
-  let tool: Tool = 'select';
+  let tool: EditorTool = 'select';
   let active = true;
   let gesture: Gesture | null = null;
   let propertyEdit: PropertyEdit | null = null;
+  let textEdit: { id: string; before: Snapshot; originalText?: string } | null = null;
   let camera: Camera = { ...DEFAULT_CAMERA };
   let pan: PanGesture | null = null;
   let marquee: MarqueeGesture | null = null;
@@ -71,7 +74,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   let snapGuides: SnapGuide[] = [];
   // Hover and UI always use screen coordinates; document gestures use world coordinates.
   let hoverPoint: Point | null = null;
-  let nextRectangleId = 1;
+  const nextId = { rect: 1, text: 1 };
   let nextPropertyEditId = 1;
   const undoStack: Snapshot[] = [];
   const redoStack: Snapshot[] = [];
@@ -80,6 +83,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   const view = createEditorView({
     select, setTool, duplicate, deleteSelection, arrange, undo, redo, reset,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
+    previewText, endTextEdit, setTextSizing,
   });
   const { surface } = view;
 
@@ -87,11 +91,11 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     return { scene: structuredClone(scene), selectedIds: [...selectedIds] };
   }
 
-  function selectedNode(): RectNode | undefined {
+  function selectedNode(): SceneNode | undefined {
     return selectedIds.length === 1 ? scene.children.find((node) => node.id === selectedIds[0]) : undefined;
   }
 
-  function selectedNodes(): RectNode[] {
+  function selectedNodes(): SceneNode[] {
     const ids = new Set(selectedIds);
     return scene.children.filter((node) => ids.has(node.id));
   }
@@ -107,8 +111,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     // Screen-space UI owns its cursor while the pointer is over its controls.
     if (!gesture && hoverPoint && view.hitUi(hoverPoint)) return;
     if (!gesture && spaceHeld) { surface.style.cursor = 'grab'; return; }
-    if (tool === 'rectangle') {
-      surface.style.cursor = 'crosshair';
+    if (tool !== 'select') {
+      surface.style.cursor = tool === 'text' ? 'text' : 'crosshair';
       return;
     }
     const node = selectedNode();
@@ -122,6 +126,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       surface.style.cursor = handle.kind === 'rotate' ? 'var(--rotation-cursor)' : resizeCursor(node, handle.corner);
     } else if (edge && node) {
       surface.style.cursor = resizeCursor(node, edge);
+    } else if (textEdit && document.activeElement?.matches('textarea:hover')) {
+      surface.style.cursor = 'text';
     } else {
       surface.style.cursor = worldHover && pickNode(scene.children, worldHover) ? 'move' : 'default';
     }
@@ -139,6 +145,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       marquee: marquee?.dragged ? getDrawBounds(marquee.start, marquee.current) : undefined,
       snapGuides,
       propertyEditId: propertyEdit?.id,
+      editingTextId: textEdit?.id,
     }, camera);
     updateCursor();
   }
@@ -157,39 +164,96 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     publish();
   }
 
-  function replaceNode(node: RectNode): void {
+  function replaceNode(node: SceneNode): void {
     scene = { ...scene, children: scene.children.map((child) => child.id === node.id ? node : child) };
   }
 
-  function replaceNodes(nodes: readonly RectNode[]): void {
+  function replaceNodes(nodes: readonly SceneNode[]): void {
     const replacements = new Map(nodes.map((node) => [node.id, node]));
     scene = { ...scene, children: scene.children.map((node) => replacements.get(node.id) ?? node) };
   }
 
-  function nodeChanged(original: RectNode, current: RectNode): boolean {
+  function nodeChanged(original: SceneNode, current: SceneNode): boolean {
     const a = original.transform ?? IDENTITY;
     const b = current.transform ?? IDENTITY;
-    return (['x', 'y', 'width', 'height'] as const)
+    if ((['x', 'y', 'width', 'height'] as const)
       .some((key) => Math.abs(original[key] - current[key]) > 1e-9)
-      || Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
+      || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const).some((key) => Math.abs(a[key] - b[key]) > 1e-9)
       || JSON.stringify(original.fill) !== JSON.stringify(current.fill)
+      || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
+    if (original.type === 'text' || current.type === 'text') {
+      return original.type !== 'text' || current.type !== 'text'
+        || original.text !== current.text || original.fontSize !== current.fontSize || original.lineHeight !== current.lineHeight
+        || (original.sizing ?? 'auto-width') !== (current.sizing ?? 'auto-width');
+    }
+    return Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
       || JSON.stringify(original.stroke) !== JSON.stringify(current.stroke)
       || JSON.stringify(original.dropShadow) !== JSON.stringify(current.dropShadow)
       || JSON.stringify(original.fillAlternate) !== JSON.stringify(current.fillAlternate)
       || JSON.stringify(original.strokeAlternate) !== JSON.stringify(current.strokeAlternate)
-      || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)
-      || (original.strokeEnabled ?? true) !== (current.strokeEnabled ?? true)
-      || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const)
-      .some((key) => Math.abs(a[key] - b[key]) > 1e-9);
+      || (original.strokeEnabled ?? true) !== (current.strokeEnabled ?? true);
   }
 
-  function endGesture(commit: boolean): void {
+  function beginTextEdit(node: TextNode, beforePlacement?: Snapshot): void {
+    textEdit = { id: node.id, before: beforePlacement ?? snapshot(), originalText: beforePlacement ? undefined : node.text };
+    selectedIds = [node.id];
+    tool = 'select';
+    publish();
+  }
+
+  function previewText(text: string): void {
+    const node = selectedNode();
+    if (!textEdit || node?.type !== 'text' || node.id !== textEdit.id || node.text === text) return;
+    replaceNode(sizeTextNode({ ...node, text }));
+    publish();
+  }
+
+  function endTextEdit(commit: boolean): void {
+    const session = textEdit;
+    if (!session) return;
+    textEdit = null;
+    const node = selectedNode();
+    const emptyPoint = node?.type === 'text' && !node.text.length && (node.sizing ?? 'auto-width') === 'auto-width';
+    if (!commit || node?.type !== 'text' || (session.originalText === undefined && emptyPoint)) {
+      scene = session.before.scene;
+      selectedIds = session.before.selectedIds;
+    } else if (node.text !== session.originalText) {
+      if (emptyPoint) {
+        scene = { ...scene, children: scene.children.filter((child) => child.id !== node.id) };
+        selectedIds = [];
+      }
+      record(session.before);
+    }
+    publish();
+  }
+
+  function setTextSizing(sizing: TextSizing): void {
+    if (!active || gesture || pan || marquee) return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (node?.type !== 'text' || (node.sizing ?? 'auto-width') === sizing) return;
+    record(snapshot());
+    replaceNode(sizeTextNode({ ...node, sizing }));
+    publish();
+  }
+
+  function endGesture(commit: boolean, placed = false): void {
     const finished = gesture;
     if (!finished) return;
     // Clear first: a normal release also fires lostpointercapture.
     gesture = null;
     snapGuides = [];
     const current = scene.children.find((node) => node.id === finished.original.id);
+    if (finished.kind === 'draw' && current?.type === 'text') {
+      if (commit && placed) {
+        if (surface.hasPointerCapture(finished.pointerId)) surface.releasePointerCapture(finished.pointerId);
+        beginTextEdit(current, finished.before);
+        return;
+      }
+      // An interrupted placement has no text session to finish it.
+      commit = false;
+    }
     const changed = current && (finished.kind === 'draw'
       ? current.width * camera.zoom >= MIN_DRAW_SIZE && current.height * camera.zoom >= MIN_DRAW_SIZE
       : finished.originals.some((original) => {
@@ -225,8 +289,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     publish();
   }
 
-  function beginPropertyEdit(property: RectProperty): boolean {
+  function beginPropertyEdit(property: NodeProperty): boolean {
     if (!active) return false;
+    endTextEdit(true);
     if (gesture || pan || marquee || !selectedNode()) return false;
     endPropertyEdit(true);
     propertyEdit = {
@@ -237,17 +302,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     return true;
   }
 
-  function previewPropertyEdit(value: number): void {
-    if (!active) return;
-    if (propertyEdit?.kind !== 'geometry' || !Number.isFinite(value)
-      || value < propertyMinimum(propertyEdit.property) || value > MAX_PROPERTY_VALUE) return;
+  function previewPropertyEdit(value: PropertyValue): void {
+    if (!active || propertyEdit?.kind !== 'geometry' || !isValidPropertyValue(propertyEdit.property, value)) return;
     // Every preview starts from the original geometry/paint to avoid cumulative drift.
-    replaceNode(setRectProperty(propertyEdit.original, propertyEdit.property, value));
+    replaceNode(setNodeProperty(propertyEdit.original, propertyEdit.property, value));
     publish();
   }
 
   function beginAppearanceEdit(): number | null {
     if (!active) return null;
+    endTextEdit(true);
     if (gesture || pan || marquee || !selectedNode()) return null;
     endPropertyEdit(true);
     const id = nextPropertyEditId++;
@@ -283,6 +347,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function select(id: string, toggle = false): void {
     if (!active) return;
+    endTextEdit(true);
     endPropertyEdit(true);
     endPan(false);
     endGesture(false);
@@ -295,8 +360,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     surface.focus({ preventScroll: true });
   }
 
-  function setTool(next: Tool): void {
+  function setTool(next: EditorTool): void {
     if (!active) return;
+    endTextEdit(true);
     endPropertyEdit(true);
     endPan(false);
     endGesture(false);
@@ -306,21 +372,22 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     surface.focus({ preventScroll: true });
   }
 
-  function allocateId(): string {
+  function allocateId(type: SceneNode['type']): string {
     let id: string;
-    do { id = `rectangle-${nextRectangleId++}`; }
+    do { id = `${type === 'rect' ? 'rectangle' : 'text'}-${nextId[type]++}`; }
     while (scene.children.some((node) => node.id === id));
     return id;
   }
 
   function duplicate(): void {
     if (!active) return;
+    endTextEdit(true);
     if (gesture || pan || marquee) return;
     endPropertyEdit(true);
     const nodes = selectedNodes();
     if (!nodes.length) return;
     record(snapshot());
-    const copies = nodes.map((node) => duplicateRectNode(node, allocateId()));
+    const copies = nodes.map((node) => duplicateNode(node, allocateId(node.type)));
     scene = { ...scene, children: [...scene.children, ...copies] };
     selectedIds = copies.map((node) => node.id);
     tool = 'select';
@@ -330,6 +397,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function deleteSelection(): void {
     if (!active) return;
+    endTextEdit(true);
     if (gesture || pan || marquee || !selectedIds.length) return;
     endPropertyEdit(true);
     record(snapshot());
@@ -343,6 +411,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function arrange(action: ArrangementAction): void {
     if (!active) return;
+    endTextEdit(true);
     if (gesture || pan || marquee || tool !== 'select') return;
     endPropertyEdit(true);
     const nodes = selectedNodes();
@@ -356,6 +425,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function undo(): void {
     if (!active) return;
+    endTextEdit(true);
     if (propertyEdit) { endPropertyEdit(false); return; }
     if (pan) { endPan(false); return; }
     if (marquee) { endMarquee(false); return; }
@@ -368,6 +438,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function redo(): void {
     if (!active) return;
+    endTextEdit(true);
     if (gesture || pan || marquee) return;
     endPropertyEdit(true);
     const next = redoStack.pop();
@@ -378,6 +449,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function reset(): void {
     if (!active) return;
+    endTextEdit(true);
     endPropertyEdit(true);
     endPan(false);
     endGesture(false);
@@ -401,7 +473,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     };
   }
 
-  function gestureSnapping(nodes: readonly RectNode[], point: Point, event: PointerEvent): NonNullable<Gesture['snapping']> {
+  function gestureSnapping(nodes: readonly SceneNode[], point: Point, event: PointerEvent): NonNullable<Gesture['snapping']> {
     const movingIds = new Set(nodes.map((node) => node.id));
     const viewport = {
       ...screenToWorld(camera, { x: 0, y: 0 }),
@@ -482,9 +554,14 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     hoverPoint = screenPoint(event);
     const point = screenToWorld(camera, hoverPoint);
     const { original, start, kind } = gesture;
-    let next: RectNode;
+    let next: SceneNode;
     if (kind === 'draw') {
-      next = { ...original, ...getDrawBounds(start, point, event.shiftKey) };
+      const bounds = getDrawBounds(start, point, event.shiftKey);
+      if (original.type === 'text') {
+        const dragged = Math.hypot(point.x - start.x, point.y - start.y) * camera.zoom >= 3;
+        next = dragged ? { ...original, ...bounds, sizing: 'fixed',
+          width: Math.max(1 / camera.zoom, bounds.width), height: Math.max(1 / camera.zoom, bounds.height) } : original;
+      } else next = { ...original, ...bounds };
     } else if (kind === 'move') {
       applyMove(point, event.altKey);
       return;
@@ -526,7 +603,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     } else if (gesture?.pointerId === event.pointerId) {
       // A release can contain a newer position than the last pointermove.
       applyGesture(event);
-      endGesture(true);
+      endGesture(true, true);
     } else if (marquee?.pointerId === event.pointerId) {
       applyMarquee(event);
       endMarquee(true);
@@ -549,6 +626,12 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       endMarquee(true);
     }
     hoverPoint = screenPoint(event);
+    if (textEdit && event.target instanceof Element && event.target.closest('textarea') && !view.hitUi(hoverPoint)) {
+      const editing = selectedNode();
+      const point = screenToWorld(camera, hoverPoint);
+      if (editing && !pickCornerHandle(editing, point, camera.zoom) && !pickResizeEdge(editing, point, camera.zoom)) return;
+    }
+    endTextEdit(true);
     if (view.handleUiPointer(event)) return;
     endPropertyEdit(true);
     event.preventDefault();
@@ -560,9 +643,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       return;
     }
     const point = screenToWorld(camera, hoverPoint);
-    if (tool === 'rectangle') {
+    if (tool === 'text' || tool === 'rectangle') {
       const before = snapshot();
-      const original = createRectNode(allocateId(), getDrawBounds(point, point));
+      const original = tool === 'text' ? createTextNode(allocateId('text'), point)
+        : createRectNode(allocateId('rect'), getDrawBounds(point, point));
       scene = { ...scene, children: [...scene.children, original] };
       selectedIds = [original.id];
       gesture = {
@@ -624,6 +708,17 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       surface.setPointerCapture(event.pointerId);
     }
     publish();
+  }, { signal: events.signal });
+
+  surface.addEventListener('dblclick', (event) => {
+    if (!active || textEdit || tool !== 'select' || spaceHeld || activePointer() !== undefined || event.button !== 0) return;
+    const point = screenPoint(event);
+    if (view.hitUi(point)) return;
+    const node = pickNode(scene.children, screenToWorld(camera, point));
+    if (node?.type === 'text') {
+      event.preventDefault();
+      beginTextEdit(node);
+    }
   }, { signal: events.signal });
 
   surface.addEventListener('pointermove', (event) => {
@@ -709,6 +804,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   }, { signal: events.signal, passive: false });
   window.addEventListener('blur', () => {
     if (!active) return;
+    endTextEdit(true);
     spaceHeld = false;
     endPan(false);
     endGesture(true);
@@ -769,9 +865,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       return;
     }
     if (gesture || pan || marquee || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key.toLowerCase() === 'r' || event.key.toLowerCase() === 'v') {
+    const key = event.key.toLowerCase();
+    if (key === 'r' || key === 'v' || key === 't') {
       event.preventDefault();
-      if (!event.repeat) setTool(event.key.toLowerCase() === 'r' ? 'rectangle' : 'select');
+      if (!event.repeat) setTool(key === 'r' ? 'rectangle' : key === 't' ? 'text' : 'select');
       return;
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -780,6 +877,13 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       return;
     }
     if (tool !== 'select' || propertyEdit) return;
+    const node = selectedNode();
+    if (event.key === 'Enter' && !event.repeat && node?.type === 'text') {
+      if (target instanceof Element && target.closest('button, [role="button"]')) return;
+      event.preventDefault();
+      beginTextEdit(node);
+      return;
+    }
     const nodes = selectedNodes();
     if (!nodes.length) return;
     const steps: Record<string, Point> = {
@@ -807,6 +911,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       if (!active) {
         // Switching screens retains the last visible preview and its one undo step.
         // Clear gesture owners before releasing capture or hiding their controls.
+        endTextEdit(true);
         endPropertyEdit(true);
         endPan(true);
         endGesture(true);
@@ -820,6 +925,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     },
     destroy() {
       events.abort();
+      endTextEdit(false);
       endPropertyEdit(false);
       endPan(false);
       endGesture(false);

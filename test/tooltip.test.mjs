@@ -104,19 +104,19 @@ test('placement flips off each edge and keeps the surface inside short and narro
 test('a long label fits alongside the shortcut on a constrained canvas', () => {
   const target = { anchor: { x: 64, y: 80, width: 32, height: 32 }, label: 'Delete anchors', shortcut: 'Del' };
   const measure = (text) => text.length * 7;
-  const tip = renderTooltip(target, 160, 120, measure);
+  const tip = renderTooltip(target, 160, 120, measure, 8.5);
   const { labels, rectangles } = tip.layers[0];
   assert.ok(labels[0].text.endsWith('…'));
   assert.ok(labels[0].x + measure(labels[0].text) <= rectangles[0].x - 8);
   assert.equal(labels[1].text, 'Del');
-  const narrow = renderTooltip(target, 112, 120, measure);
+  const narrow = renderTooltip(target, 112, 120, measure, 8.5);
   assert.deepEqual(narrow.layers[0].rectangles, []);
   assert.ok(narrow.layers[0].labels[0].text.length > 0);
 });
 
 test('a dock tooltip can use the canvas above its button to keep the full label visible', () => {
   const anchor = { x: 0, y: 80, width: 48, height: 32 };
-  const tip = renderTooltip({ anchor, side: 'right', label: 'Components' }, 145, 110, (s) => s.length * 7);
+  const tip = renderTooltip({ anchor, side: 'right', label: 'Components' }, 145, 110, (s) => s.length * 7, 8.5);
   const panel = tip.rectangles[0];
   assert.ok(panel.y + panel.height <= anchor.y - 8);
   assert.ok(panel.x >= 8 && panel.x + panel.width <= 137);

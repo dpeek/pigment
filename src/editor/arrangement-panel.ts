@@ -189,7 +189,7 @@ export function createArrangementPanel(
           y: button.y + (button.height - size) / 2, width: size, height: size,
           color: active ? UI_TEXT_COLOR : { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * 0.4 } };
       });
-      const labels: TextLabel[] = [{ text: 'Distribute', font: FONT, x: current.heading.x + 4, y: current.heading.y + 15, color: UI_MUTED_COLOR }];
+      const labels: TextLabel[] = [{ text: 'Distribute', font: FONT, x: current.heading.x + 4, y: current.heading.y + current.heading.height / 2, color: UI_MUTED_COLOR }];
       const layers: UiLayer[] = [{ rectangles, icons, labels, clip: current.clip }];
       if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: 'ui-arrangement-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
         fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [], clip: current.scroll.viewport });

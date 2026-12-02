@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { useEditorView } from './editor-view-stub.mjs';
+import { rotation, transformPoint } from '../src/core/geometry.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
 
 const editorUrl = new URL('../src/editor/editor.ts', import.meta.url).href;
@@ -770,16 +771,41 @@ test('edge cursors retain the exact fractional angle through hover and resize', 
   assert.equal(surface.style.cursor, 'default');
 });
 
-test('corner cursor follows the current diagonal as a free resize changes aspect ratio', (t) => {
+test('the rectangle corner cursor stays diagonal as a free resize changes aspect ratio', (t) => {
   const { view, surface, pointer } = fixture(t);
   view.actions.select('shape');
   pointer('pointermove', 300, 220, { buttons: 0 });
-  assertResizeCursor(surface.style.cursor, Math.atan2(120, 200) * 180 / Math.PI, 'nwse-resize');
+  assertResizeCursor(surface.style.cursor, 45, 'nwse-resize');
   pointer('pointerdown', 300, 220);
   pointer('pointermove', 400, 160);
-  assertResizeCursor(surface.style.cursor, Math.atan2(60, 300) * 180 / Math.PI, 'ew-resize');
+  assertResizeCursor(surface.style.cursor, 45, 'nwse-resize');
   pointer('pointerup', 410, 165);
-  assertResizeCursor(surface.style.cursor, Math.atan2(65, 310) * 180 / Math.PI, 'ew-resize');
+  assertResizeCursor(surface.style.cursor, 45, 'nwse-resize');
+});
+
+test('a wide text box keeps its rotated corner cursor from hover through release', (t) => {
+  const angle = 31.5;
+  const transform = { ...rotation(angle * Math.PI / 180), tx: 300, ty: 180 };
+  const text = { type: 'text', id: 'label', x: 0, y: 0, width: 200, height: 64, transform,
+    text: 'Label', fontSize: 24, sizing: 'fixed', fill: initialScene.background };
+  const { editor, view, surface, pointer } = fixture(t, { ...initialScene, children: [text] });
+  const point = (type, x, y, options) => {
+    const p = transformPoint(transform, { x, y });
+    pointer(type, p.x, p.y, options);
+  };
+  view.actions.select(text.id);
+  point('pointermove', 2, 2, { buttons: 0 });
+  assertResizeCursor(surface.style.cursor, angle + 45, 'ns-resize');
+  point('pointermove', 7, 4, { buttons: 0 });
+  assertResizeCursor(surface.style.cursor, angle + 45, 'ns-resize');
+  point('pointerdown', 7, 4);
+  point('pointermove', -13, -6, { altKey: true });
+  assertResizeCursor(surface.style.cursor, angle + 45, 'ns-resize');
+  point('pointerup', -13, -6, { altKey: true });
+  assertResizeCursor(surface.style.cursor, angle + 45, 'ns-resize');
+  const resized = editor.scene.children[0];
+  assert.ok(Math.abs(resized.width - 220) < 1e-9 && Math.abs(resized.height - 74) < 1e-9);
+  assert.deepEqual(getRectCorners(resized).se, getRectCorners(text).se);
 });
 
 const appearanceScene = {

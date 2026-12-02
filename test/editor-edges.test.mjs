@@ -59,6 +59,15 @@ test('corner controls take precedence and overlapping edges choose the nearest s
   assert.equal(pickResizeEdge(tiny, { x: 4, y: 4 }), undefined);
 });
 
+test('a one-letter text box has room to move between its resize handles', () => {
+  const text = { type: 'text', id: 'letter', text: 'A', fontSize: 24, x: 0, y: 0, width: 16, height: 17 };
+  const center = { x: 8, y: 8.5 };
+  assert.equal(pickCornerHandle(text, center), undefined);
+  assert.equal(pickResizeEdge(text, center), undefined);
+  assert.deepEqual(pickCornerHandle(text, { x: 2, y: 2 }), { kind: 'resize', corner: 'nw' });
+  assert.equal(pickResizeEdge(text, { x: -1, y: center.y }), 'w');
+});
+
 test('each edge changes just its own axis and fixes the opposite edge under rotation, scale and shear', () => {
   const targets = {
     n: { x: 500, y: -10 }, e: { x: 160, y: 500 },

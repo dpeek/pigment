@@ -4,6 +4,7 @@ import type { UiOverlay } from '../ui.ts';
 import { themeColor } from '../theme.ts';
 import { BUTTON_FONT, renderButton } from '../ui/button.ts';
 import { metricsRevision } from '../ui/metrics.ts';
+import { measureText } from '../ui/text.ts';
 import type { ButtonProps, ButtonState } from '../ui/button.ts';
 import { BUTTON_STATES, BUTTON_VARIANTS, layoutComponents } from './components-layout.ts';
 import type { ButtonExampleState, ButtonVariant } from './components-layout.ts';
@@ -21,10 +22,7 @@ const PINNED: Record<ButtonExampleState, ButtonState> = {
 export function createComponentsScreen(surface: HTMLElement) {
   const events = new AbortController();
   const scene: Scene = { background: { type: 'solid', color: themeColor('canvas-background') }, children: [] };
-  const context = new OffscreenCanvas(1, 1).getContext('2d');
-  if (!context) throw new Error('Canvas2D is unavailable for measuring component labels.');
-  context.font = BUTTON_FONT;
-  const textWidths = { text: context.measureText('Button').width, 'icon-text': context.measureText('Duplicate').width };
+  const textWidths = { text: measureText('Button', BUTTON_FONT), 'icon-text': measureText('Duplicate', BUTTON_FONT) };
   let active = false;
   let offset = 0;
   let hovered: ButtonVariant | undefined;
@@ -229,7 +227,7 @@ export function createComponentsScreen(surface: HTMLElement) {
       const icons: UiOverlay['icons'][number][] = [];
       const text = (value: string, bounds: Rect, muted = false, center = false, size = 12) => labels.push({
         text: value, font: `${size}px system-ui, sans-serif`, x: bounds.x + (center ? bounds.width / 2 : 0),
-        y: bounds.y + bounds.height / 2 + size / 3, color: themeColor(muted ? 'text-muted' : 'text'), align: center ? 'center' : 'left',
+        y: bounds.y + bounds.height / 2, color: themeColor(muted ? 'text-muted' : 'text'), align: center ? 'center' : 'left',
       });
       const draw = (drawing: UiOverlay) => { rectangles.push(...drawing.rectangles); labels.push(...drawing.labels); icons.push(...drawing.icons); };
       const card = (id: string, bounds: Rect) => rectangles.push({ type: 'rect', id, ...bounds, cornerRadius: 10,

@@ -12,27 +12,30 @@ const MUTED = themeColor('text-muted');
 const BLUE = themeColor('accent');
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
-export type NumericFieldOptions = {
+export type NumericFieldOptions<DraftValue extends number | string = number> = {
   id: string;
   label: string;
   /** Catalog ID for the icon drawn instead of the compact scrub-handle label. */
   icon?: IconId;
   accessibleLabel: string;
+  hint?: string;
   suffix?: string;
   minimum: number;
   maximum: number;
   /** Defaults to whole numbers; specialized fields can retain useful precision. */
   format?(value: number): string;
-  parse(text: string): number | null;
+  parse(text: string): DraftValue | null;
   begin(): boolean;
-  preview(value: number): void;
+  preview(value: number | DraftValue): void;
   end(commit: boolean): void;
 };
 
 type Press = { pointerId: number; kind: 'edit' | 'scrub'; startX: number; original: number; moved: boolean };
 
 /** GPU field chrome with a real browser input for the duration of text editing. */
-export function createNumericField(surface: HTMLElement | SVGSVGElement, options: NumericFieldOptions) {
+export function createNumericField<DraftValue extends number | string = number>(
+  surface: HTMLElement | SVGSVGElement, options: NumericFieldOptions<DraftValue>,
+) {
   const events = new AbortController();
   const input = document.createElement('input');
   input.type = 'text';
@@ -42,6 +45,7 @@ export function createNumericField(surface: HTMLElement | SVGSVGElement, options
   input.id = options.id;
   input.className = 'gpu-number-input';
   input.setAttribute('aria-label', options.accessibleLabel);
+  if (options.hint) input.setAttribute('aria-description', options.hint);
   input.hidden = true;
   document.body.append(input);
 
@@ -196,15 +200,15 @@ export function createNumericField(surface: HTMLElement | SVGSVGElement, options
 
   return {
     get pointerId() { return pressed?.pointerId; },
-    update(nextValue: number, nextLayout: NumericFieldLayout, nextClip: Rect, nextDisabled: boolean, nextIdentity?: string, nextDisplayValue?: string): void {
-      const nextVisible = nextIdentity !== undefined && fieldFitsClip(nextLayout.row, nextClip) && nextLayout.value.width > 8;
+    update(nextValue: number, nextLayout: NumericFieldLayout | undefined, nextClip: Rect, nextDisabled: boolean, nextIdentity?: string, nextDisplayValue?: string): void {
+      const nextVisible = nextIdentity !== undefined && nextLayout !== undefined && fieldFitsClip(nextLayout.row, nextClip) && nextLayout.value.width > 8;
       if (identity !== nextIdentity || !nextVisible || nextDisabled) {
         finishEditing(false);
         releasePress(true);
       }
       value = nextValue;
       displayValue = nextDisplayValue;
-      layout = nextLayout;
+      if (nextLayout) layout = nextLayout;
       clip = nextClip;
       identity = nextIdentity;
       disabled = nextDisabled;
@@ -271,11 +275,11 @@ export function createNumericField(surface: HTMLElement | SVGSVGElement, options
           y: layout.label.y + (layout.label.height - size) / 2, width: size, height: size, color: labelColor });
       } else labels.push({
         text: options.label, font: FONT, x: layout.label.x + layout.label.width / 2,
-        y: layout.row.y + layout.row.height / 2 + 4.5, align: 'center', color: labelColor,
+        y: layout.row.y + layout.row.height / 2, align: 'center', color: labelColor,
       });
       if (!editing) valueLabels.push({
         text: displayValue ?? format(value) + (options.suffix ?? ''), font: FONT, x: layout.value.x + 4,
-        y: layout.row.y + layout.row.height / 2 + 4.5, color: { ...WHITE, a: WHITE.a * (disabled ? 0.4 : 1) },
+        y: layout.row.y + layout.row.height / 2, color: { ...WHITE, a: WHITE.a * (disabled ? 0.4 : 1) },
       });
       return {
         rectangles: [{
@@ -288,6 +292,10 @@ export function createNumericField(surface: HTMLElement | SVGSVGElement, options
         // The adornment remains visible while native or GPU value text stays
         // inside its own region, including when the scrub handle trails it.
         labels, icons, clip: layout.row,
+        tooltipTargets: options.hint && !disabled && !pressed ? [{
+          id: options.id, anchor: layout.row, label: options.accessibleLabel, hint: options.hint,
+          hovered: hover !== undefined && !editing, focused: document.activeElement === input, side: 'left',
+        }] : undefined,
         layers: valueLabels.length ? [{ rectangles: [], labels: valueLabels, icons: [], clip: layout.value }] : [],
       };
     },

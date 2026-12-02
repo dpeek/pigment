@@ -131,13 +131,33 @@ rectangle selected. Both edges must be at least 8 CSS pixels; a click or tiny dr
 does not create a shape. **Escape** cancels drawing and returns to selection;
 **V** or the **Select** button also activates selection.
 
-**Duplicate** or **⌘/Ctrl+D** copies the selected rectangles, including their appearance
+Choose **Text** or press **T**. Click to start an **Auto width** layer that grows
+to fit its longest line, or drag to draw a **Fixed size** text box. **Auto height**
+keeps the chosen width and grows vertically as text wraps. Fixed boxes retain both
+dimensions and show text that flows below their bottom edge.
+
+Text bounds run from the first line’s cap height to the last line’s alphabetic
+baseline. Line spacing is preserved between rows, and accents and descenders
+can extend beyond the box.
+
+Switch modes in Properties. Dragging a side handle or editing **W** gives auto-width
+text a wrapping width. Resizing the height or dragging a corner sets a fixed box.
+These operations preserve the font size. **Enter** adds a line break. Click outside the text or
+press **⌘/Ctrl+Enter** to finish. **Escape** cancels the session. Double-click
+a text layer to edit it again, or press **Enter** with the layer selected.
+Properties lets you change its font size, line height, position, rotation, fill color, and opacity.
+The **Line height** field beside font size sets the distance between baselines in pixels.
+Auto follows the font size at 120%. Type or scrub a pixel value for fixed spacing,
+or clear the field to return to Auto. The first and last lines keep their trimmed edges.
+Creating a layer or editing its contents takes one undo step.
+
+**Duplicate** or **⌘/Ctrl+D** copies the selected layers, including their appearance
 and rotation, and places the copies 20 document units down and right. Copies retain
 their relative stacking order and become the new selection.
 **Delete** (or **Backspace**) removes the selection. Each creation, duplication, or
 deletion is one undo step, and undo restores the previous selection as well.
 
-Click anywhere within a rectangle's bounds or choose it in **Layers** to select it.
+Click within a layer's bounds or choose it in **Layers** to select it.
 **Shift-click** a shape or layer to add it to or remove it from the selection.
 Drag empty canvas to draw a marquee that selects intersecting shapes; **Shift-drag**
 adds those shapes to the existing selection. Marquee selection follows each shape's
@@ -145,7 +165,7 @@ rotated logical bounds, including unfilled interiors. It is independent of camer
 A shared outline surrounds multiple selected shapes. Drag any selected shape to
 move the whole selection, keeping its spacing and each shape's appearance intact.
 Selection changes do not create undo steps; **Escape** during a marquee restores
-the previous selection. Properties and resize/rotation handles appear for one selected shape.
+the previous selection. Properties and transform handles appear for one selected layer.
 
 While moving a selection, edges and centers snap to nearby visible shapes within
 **6 screen pixels**, at every zoom level. Multiple selections snap using their shared
@@ -184,9 +204,10 @@ radius: the inner 12 pixels resize, and the surrounding ring rotates. These area
 stay the same size as the rectangle changes size, orientation, or camera zoom. The nearest
 corner wins when areas overlap; the cursor shows the action before dragging.
 Resize cursors use a black SVG double arrow with a white outline, rotated to the
-exact transformed resize axis. Corner arrows follow the current diagonal as the
-shape changes proportions. The browser draws the cursor with a centered hotspot;
-generated angles are cached in a bounded cache, with native resize cursors as fallbacks.
+handle's orientation. Corner arrows bisect the two adjoining edges. On text boxes
+and rectangles, they stay at 45° or 135° relative to the box as it resizes.
+The browser draws the cursor with a centered hotspot. The editor caches generated
+angles and supplies native resize cursors as fallbacks.
 The rotation cursor uses the same black stroke and white outline.
 Edges have a fixed 6-screen-pixel hit band on either side, outside the corner hit
 regions. Their midpoint handles appear when there is room between the corners.
@@ -344,8 +365,11 @@ with 150 ms to cross gaps. Keyboard focus shows it immediately. The tooltip trie
 the opposite side when its preferred side would run past the canvas edge.
 
 `src/raster-renderer.ts` shares a textured-quad pipeline and a bounded texture
-cache between icons and complete text runs. Text uses Canvas2D's shaping and
-measurement; icon geometry goes directly through `Path2D` and Canvas2D fill/stroke
+cache between icons and complete text runs. UI labels center the space between
+the font’s cap height and alphabetic baseline in each row. The browser measures
+that space with `text-box-trim: trim-both` and `text-box-edge: cap alphabetic`
+and caches it per font. Canvas2D shapes each run and measures its full ink
+coverage. Icon geometry goes through `Path2D` and Canvas2D fill/stroke
 operations. The shader reads alpha coverage and
 applies the current UI color, so hover and selection changes reuse the texture.
 Cache keys include the source, raster size, and backing scale (plus font settings

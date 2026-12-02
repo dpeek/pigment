@@ -27,7 +27,7 @@ export function createKeyboardShortcut(text: string, measureText: MeasureText): 
           stroke: { width: 1, paint: { type: 'solid', color: themeColor('border') } },
         }],
         labels: [{
-          text, font: FONT, x: x + width / 2, y: y + 14,
+          text, font: FONT, x: x + width / 2, y: y + HEIGHT / 2,
           align: 'center', color: themeColor('text'),
         }],
         icons: [],

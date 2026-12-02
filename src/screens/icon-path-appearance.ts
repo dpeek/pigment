@@ -193,7 +193,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
           icons.push({ source: iconCatalog[value === 'mixed' ? 'minus' : 'check'], ...toggle, color: UI_TEXT_COLOR });
         }
         labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', font: FONT,
-          x: toggle.x + size + 8, y: row.y + row.height / 2 + 4,
+          x: toggle.x + size + 8, y: row.y + row.height / 2,
           color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.4 : 1) } });
       }
       return { rectangles, labels, icons, clip: bounds, layers: uiLayers(field.overlay) };

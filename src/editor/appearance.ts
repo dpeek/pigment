@@ -1,6 +1,6 @@
 import type { Color } from '../core/color.ts';
 import type { Paint } from '../core/paint.ts';
-import type { RectNode } from '../scene.ts';
+import type { RectNode, SceneNode } from '../scene.ts';
 import { DEFAULT_DROP_SHADOW } from '../scene.ts';
 import { MAX_PROPERTY_VALUE } from './properties.ts';
 
@@ -23,25 +23,27 @@ function defaultColor(target: AppearanceTarget): Color {
 }
 
 /** Return the retained paint, including while the target is disabled. */
-export function getPaint(node: RectNode, target: AppearanceTarget): Paint | undefined {
+export function getPaint(node: SceneNode, target: AppearanceTarget): Paint | undefined {
+  if (node.type === 'text') return target === 'fill' ? node.fill : undefined;
   if (target === 'shadow') return node.dropShadow && { type: 'solid', color: node.dropShadow.color };
   return target === 'fill' ? node.fill : node.stroke?.paint;
 }
 
-export function isPaintEnabled(node: RectNode, target: AppearanceTarget): boolean {
+export function isPaintEnabled(node: SceneNode, target: AppearanceTarget): boolean {
+  if (node.type === 'text') return target === 'fill' && node.fillEnabled !== false;
   if (target === 'shadow') return !!node.dropShadow && node.dropShadow.enabled !== false;
   return getPaint(node, target) !== undefined
     && (target === 'fill' ? node.fillEnabled : node.strokeEnabled) !== false;
 }
 
-export function getPaintColor(node: RectNode, target: AppearanceTarget, stop: 0 | 1 = 0): Color {
+export function getPaintColor(node: SceneNode, target: AppearanceTarget, stop: 0 | 1 = 0): Color {
   const paint = getPaint(node, target);
   return paint?.type === 'solid' ? paint.color
     : paint?.type === 'linear-gradient' ? paint.colors[stop] : defaultColor(target);
 }
 
 /** The brightest alpha stop is the paint's opacity; stop ratios are retained. */
-export function getPaintOpacity(node: RectNode, target: AppearanceTarget): number {
+export function getPaintOpacity(node: SceneNode, target: AppearanceTarget): number {
   const paint = getPaint(node, target);
   if (!paint) return defaultColor(target).a * 100;
   return (paint.type === 'solid' ? paint.color.a : Math.max(paint.colors[0].a, paint.colors[1].a)) * 100;
@@ -80,8 +82,19 @@ function replacePaint(node: RectNode, target: PaintTarget, paint: Paint): RectNo
 }
 
 /** Immutable appearance changes preserve geometry and inactive paint settings. */
-export function setAppearance(node: RectNode, change: AppearanceChange): RectNode {
+export function setAppearance(node: RectNode, change: AppearanceChange): RectNode;
+export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode;
+export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode {
   if (!isValidAppearanceChange(change)) return node;
+  if (node.type === 'text') {
+    if (!('target' in change) || change.target !== 'fill') return node;
+    if (change.kind === 'enabled') return { ...node, fillEnabled: change.enabled };
+    if (node.fillEnabled === false) return node;
+    const previous = node.fill.color;
+    const color = change.kind === 'opacity' ? { ...previous, a: change.opacity / 100 }
+      : change.kind === 'color' && change.stop === 0 ? change.color : previous;
+    return sameColor(previous, color) ? node : { ...node, fill: { type: 'solid', color: { ...color } } };
+  }
   if (change.kind === 'enabled') {
     if (isPaintEnabled(node, change.target) === change.enabled) return node;
     if (change.target === 'shadow') return {

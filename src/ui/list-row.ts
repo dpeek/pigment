@@ -17,7 +17,7 @@ export function renderListRow(id: string, bounds: Rect, label: string, state: Li
       stroke: state.focused ? { width: 2, paint: { type: 'solid', color: UI_TEXT_COLOR } } : undefined,
     }],
     labels: [{
-      text: label, font: LIST_ROW_FONT, x: bounds.x + 8, y: bounds.y + bounds.height / 2 + 4.5,
+      text: label, font: LIST_ROW_FONT, x: bounds.x + 8, y: bounds.y + bounds.height / 2,
       color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (state.disabled ? 0.4 : 1) },
     }],
     icons: [],

@@ -1,6 +1,6 @@
 import type { Affine2D, Rect } from './core/geometry';
 import type { Color } from './core/color';
-import type { Paint } from './core/paint';
+import type { Paint, SolidPaint } from './core/paint';
 import type { Stroke } from './core/stroke';
 
 /** Offsets and blur are measured in the casting rectangle's local pixels. */
@@ -17,11 +17,14 @@ export const DEFAULT_DROP_SHADOW = {
 } as const satisfies DropShadow;
 
 /** Geometry is in local CSS pixels; the optional transform maps it into the scene. */
-export type RectNode = Rect & {
-  type: 'rect';
+type NodeBounds = Rect & {
   id: string;
   /** Omitted means identity. Transforms act about the local origin. */
   transform?: Affine2D;
+};
+
+export type RectNode = NodeBounds & {
+  type: 'rect';
   /** Local CSS pixels; defaults to 0 and clamps to half the shorter side. */
   cornerRadius?: number;
   /** Omit for an outline without a fill. */
@@ -40,9 +43,27 @@ export type RectNode = Rect & {
   dropShadow?: DropShadow;
 };
 
+export const TEXT_SIZING_MODES = ['auto-width', 'auto-height', 'fixed'] as const;
+export type TextSizing = typeof TEXT_SIZING_MODES[number];
+
+/** Width controls wrapping in auto-height and fixed boxes. Height never clips glyphs. */
+export type TextNode = NodeBounds & {
+  type: 'text';
+  text: string;
+  fontSize: number;
+  /** Baseline spacing in local CSS pixels. Omit for automatic spacing at 120% of the font size. */
+  lineHeight?: number;
+  /** Older point-text layers default to auto-width. */
+  sizing?: TextSizing;
+  fill: SolidPaint;
+  fillEnabled?: boolean;
+};
+
+export type SceneNode = RectNode | TextNode;
+
 export type Scene = {
   /** Drawn as a viewport-sized rectangle before the children. */
   background: Paint;
   /** Painter's order: later children draw over earlier children. */
-  children: RectNode[];
+  children: SceneNode[];
 };

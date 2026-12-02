@@ -33,6 +33,7 @@ test('icon, text and combined content center using supplied measurements and fit
   const text = renderButton({ id: 'text', bounds, text: 'Select' }).labels[0];
   assert.equal(text.font, BUTTON_FONT);
   assert.equal(text.x, bounds.x + bounds.width / 2);
+  assert.equal(text.y, icon.y + icon.height / 2);
   const combined = { ...props, text: 'Select', textWidth: 36 };
   const drawing = renderButton(combined);
   const left = drawing.icons[0].x;

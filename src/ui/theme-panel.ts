@@ -264,7 +264,7 @@ export function createThemePanel(surface: HTMLElement) {
       const current = currentLayout();
       const rectangles: UiOverlay['rectangles'][number][] = [];
       const labels: UiOverlay['labels'][number][] = [{ text: 'Theme', font: '500 13px system-ui, sans-serif', x: current.header.x + 4,
-        y: current.header.y + 21, color: themeColor('text') }];
+        y: current.header.y + current.header.height / 2, color: themeColor('text') }];
       const icons: UiOverlay['icons'][number][] = [];
       const draw = (value: UiOverlay) => { rectangles.push(...value.rectangles); labels.push(...value.labels); icons.push(...value.icons); };
       const state = (id: string) => ({ hovered: hover === id, focused: focused === id && nativeButtons.get(id)?.matches(':focus-visible'), disabled: nativeButtons.get(id)?.disabled });
@@ -280,11 +280,11 @@ export function createThemePanel(surface: HTMLElement) {
           stroke: state(`color-${id}`).focused ? { width: 1, paint: { type: 'solid', color: themeColor('accent') } } : undefined });
         bodyRects.push({ type: 'rect', id: `theme-color-swatch-${id}`, ...row.swatch, cornerRadius: 3,
           fill: { type: 'solid', color }, stroke: { width: 1, paint: { type: 'solid', color: themeColor('border') } } });
-        bodyLabels.push({ text: id, font: '12px system-ui, sans-serif', x: row.label.x, y: row.bounds.y + 15, color: themeColor('text') },
-          { text: `${colorToHex(color)}${color.a < 1 ? ` · ${Math.round(color.a * 100)}%` : ''}`, font: '10px system-ui, sans-serif', x: row.label.x, y: row.bounds.y + 29, color: themeColor('text-muted') });
+        bodyLabels.push({ text: id, font: '12px system-ui, sans-serif', x: row.label.x, y: row.label.y + row.label.height / 4, color: themeColor('text') },
+          { text: `${colorToHex(color)}${color.a < 1 ? ` · ${Math.round(color.a * 100)}%` : ''}`, font: '10px system-ui, sans-serif', x: row.label.x, y: row.label.y + row.label.height * 3 / 4, color: themeColor('text-muted') });
       } else for (let index = 0; index < metricDefinitions.length; index++) {
         const definition = metricDefinitions[index], row = current.rows[index];
-        bodyLabels.push({ text: definition.label, font: '12px system-ui, sans-serif', x: row.bounds.x + 4, y: row.bounds.y + 22, color: themeColor('text') });
+        bodyLabels.push({ text: definition.label, font: '12px system-ui, sans-serif', x: row.bounds.x + 4, y: row.bounds.y + row.bounds.height / 2, color: themeColor('text') });
         layers.push(...uiLayers(fields.get(definition.id)!.overlay));
       }
       body.rectangles = bodyRects; body.labels = bodyLabels;

@@ -317,7 +317,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       const fontSize = Math.max(10, 12 * current.scale);
       const font = `${fontSize}px system-ui, sans-serif`;
       const labels: TextLabel[] = [{ text: title, font: `500 ${font}`, x: current.header.x,
-        y: current.header.y + current.header.height / 2 + fontSize / 3, color: themeColor('text-muted') }];
+        y: current.header.y + current.header.height / 2, color: themeColor('text-muted') }];
       const rectangles: UiRect[] = [];
       const pureHue = hsvToRgb({ h: hsv.h, s: 1, v: 1 });
       const color = currentColor();
@@ -329,7 +329,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         rectangles.push({ type: 'rect', id: `ui-paint-picker-${part}`, ...bounds, cornerRadius: 4,
           fill: { type: 'solid', color: themeColor(selected ? 'accent' : hovered === part ? 'hover' : 'field-background') } });
         if (bounds.width >= 36) labels.push({ text: part === 'solid' ? 'Solid' : 'Linear', font,
-          x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 + fontSize / 3, align: 'center', color: themeColor('text') });
+          x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, align: 'center', color: themeColor('text') });
       }
       if (paint.type === 'linear-gradient' && current.gradient && current.start && current.end) {
         rectangles.push(paintSwatch('ui-paint-picker-gradient', current.gradient, paint, 3));
@@ -344,7 +344,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
           const swatch = { x: bounds.x + (showLabel ? inset : (bounds.width - size) / 2), y: bounds.y + (bounds.height - size) / 2, width: size, height: size };
           rectangles.push(paintSwatch(`ui-paint-picker-${part}-color`, swatch, { type: 'solid', color: paint.colors[stop] }));
           if (showLabel) labels.push({ text: stop === 0 ? 'Start' : 'End', font,
-            x: swatch.x + swatch.width + 8, y: bounds.y + bounds.height / 2 + fontSize / 3, color: themeColor('text') });
+            x: swatch.x + swatch.width + 8, y: bounds.y + bounds.height / 2, color: themeColor('text') });
         }
       }
       rectangles.push({
@@ -381,7 +381,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       const activeSwatch = swatchToken(hovered) ?? swatchToken(focused);
       if (current.swatchLabel.width >= 100) labels.push({
         text: activeSwatch ?? 'Theme colors', font,
-        x: current.swatchLabel.x, y: current.swatchLabel.y + current.swatchLabel.height / 2 + fontSize / 3,
+        x: current.swatchLabel.x, y: current.swatchLabel.y + current.swatchLabel.height / 2,
         color: themeColor('text-muted'),
       });
       for (const { token, bounds } of current.swatches) {
@@ -405,8 +405,8 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         fill: { type: 'solid', color: themeColor(hovered === 'done' ? 'hover' : 'field-background') },
         stroke: focused === 'done' ? { width: 1, paint: { type: 'solid', color: themeColor('accent') } } : undefined });
       labels.push(
-        { text: current.footer.width >= 180 ? `${colorToHex(color)} · ${Math.round(alpha * 100)}%` : colorToHex(color), font, x: current.footer.x, y: current.footer.y + current.footer.height / 2 + fontSize / 3, color: themeColor('text') },
-        { text: 'Done', font, x: current.done.x + current.done.width / 2, y: current.done.y + current.done.height / 2 + fontSize / 3, align: 'center', color: themeColor('text') },
+        { text: current.footer.width >= 180 ? `${colorToHex(color)} · ${Math.round(alpha * 100)}%` : colorToHex(color), font, x: current.footer.x, y: current.footer.y + current.footer.height / 2, color: themeColor('text') },
+        { text: 'Done', font, x: current.done.x + current.done.width / 2, y: current.done.y + current.done.height / 2, align: 'center', color: themeColor('text') },
       );
       return { rectangles: [panel], labels: [], icons: [], layers: [{ rectangles, icons: [], clip: current.panel, labels }] };
     },

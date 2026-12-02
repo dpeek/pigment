@@ -1,9 +1,9 @@
 import { IDENTITY, invert } from '../core/geometry.ts';
 import type { Point, Rect } from '../core/geometry.ts';
-import type { RectNode } from '../scene.ts';
+import type { SceneNode } from '../scene.ts';
 import { getRectCorners } from './geometry.ts';
 
-function nodeCorners(node: RectNode): Point[] | undefined {
+function nodeCorners(node: SceneNode): Point[] | undefined {
   if (!(node.width > 0 && node.height > 0)
     || ![node.x, node.y, node.width, node.height].every(Number.isFinite)
     || !invert(node.transform ?? IDENTITY)) return undefined;
@@ -14,7 +14,7 @@ function nodeCorners(node: RectNode): Point[] | undefined {
 }
 
 /** Combined logical bounds in document coordinates, independent of paint and camera. */
-export function getSelectionBounds(nodes: readonly RectNode[]): Rect | undefined {
+export function getSelectionBounds(nodes: readonly SceneNode[]): Rect | undefined {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const node of nodes) {
     const corners = nodeCorners(node);
@@ -45,7 +45,7 @@ function overlapsOnAxis(corners: readonly Point[], bounds: Rect, axis: Point): b
 }
 
 /** Intersect logical transformed rectangles, including unpainted interiors, in painter order. */
-export function selectNodesInMarquee(nodes: readonly RectNode[], bounds: Rect): string[] {
+export function selectNodesInMarquee(nodes: readonly SceneNode[], bounds: Rect): string[] {
   if (!(bounds.width > 0 && bounds.height > 0)
     || ![bounds.x, bounds.y, bounds.width, bounds.height, bounds.x + bounds.width, bounds.y + bounds.height]
       .every(Number.isFinite)) return [];

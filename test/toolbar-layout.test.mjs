@@ -9,18 +9,18 @@ test('toolbar stays in one nonoverlapping row across narrow and wide viewports',
     for (const hasSelection of [false, true]) {
       const { panel, buttons, iconSize } = layoutToolbar(width, 720, hasSelection);
       const workspace = appWorkspaceBounds(width, 720);
-      assert.equal(buttons.length, hasSelection ? 7 : 5);
+      assert.equal(buttons.length, hasSelection ? 8 : 6);
       assert.equal(panel.x + panel.width / 2, workspace.x + workspace.width / 2);
       assert.ok(panel.x + panel.width <= workspace.x + workspace.width);
       assert.ok(panel.x >= APP_DOCK_WIDTH);
       assert.equal(panel.y + panel.height, 720 - (workspace.width <= 420 ? 8 : 16));
-      assert.ok(panel.width <= (hasSelection ? 274 : 194));
+      assert.ok(panel.width <= (hasSelection ? 310 : 230));
       for (let i = 0; i < buttons.length; i++) {
         const button = buttons[i];
         assert.ok(button.width > 0);
         assert.equal(button.width, button.height);
         assert.ok(iconSize < button.width);
-        if (workspace.width >= 320) {
+        if (workspace.width >= 326) {
           assert.equal(button.width, 32);
           assert.equal(iconSize, 20);
         }
@@ -44,7 +44,7 @@ test('tooltips stay above the toolbar and within both viewport edges', () => {
       const layout = layoutToolbar(width, 720, hasSelection);
       for (const button of layout.buttons) {
         const anchor = { ...button, y: layout.panel.y, height: layout.panel.height };
-        const tooltip = renderTooltip({ anchor, label: button.label }, width, 720, () => 142.5).rectangles[0];
+        const tooltip = renderTooltip({ anchor, label: button.label }, width, 720, () => 142.5, 8.5).rectangles[0];
         assert.ok(tooltip.x >= APP_DOCK_WIDTH + 8);
         assert.ok(tooltip.x + tooltip.width <= width - 8);
         assert.ok(tooltip.y + tooltip.height <= layout.panel.y);
@@ -72,8 +72,8 @@ test('toolbar hit regions match button rectangles and gaps block only the panel'
 test('selection actions disappear from layout and hit testing when selection clears', () => {
   const selected = layoutToolbar(1280, 720, true);
   const empty = layoutToolbar(1280, 720, false);
-  assert.deepEqual(selected.buttons.map((button) => button.action), ['select', 'rectangle', 'duplicate', 'delete', 'undo', 'redo', 'reset']);
-  assert.deepEqual(empty.buttons.map((button) => button.action), ['select', 'rectangle', 'undo', 'redo', 'reset']);
+  assert.deepEqual(selected.buttons.map((button) => button.action), ['select', 'rectangle', 'text', 'duplicate', 'delete', 'undo', 'redo', 'reset']);
+  assert.deepEqual(empty.buttons.map((button) => button.action), ['select', 'rectangle', 'text', 'undo', 'redo', 'reset']);
   for (const button of selected.buttons.filter((button) => ['duplicate', 'delete'].includes(button.action))) {
     const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
     assert.equal(pickToolbarButton(selected, point)?.action, button.action);
@@ -84,8 +84,8 @@ test('selection actions disappear from layout and hit testing when selection cle
 
 test('measured toolbar groups preserve their natural sizes, spacing and nested radii', () => {
   for (const [selected, width, offsets] of [
-    [false, 194, [7, 43, 83, 119, 155]],
-    [true, 274, [7, 43, 87, 123, 163, 199, 235]],
+    [false, 230, [7, 43, 79, 119, 155, 191]],
+    [true, 310, [7, 43, 79, 123, 159, 199, 235, 271]],
   ]) {
     const result = layoutToolbar(1280, 720, selected);
     assert.deepEqual(result.panel, { x: APP_DOCK_WIDTH + (1280 - APP_DOCK_WIDTH - 300 - width) / 2, y: 658, width, height: 46, cornerRadius: 10 });
@@ -109,7 +109,7 @@ test('measured toolbar groups preserve their natural sizes, spacing and nested r
 test('tooltip text and keycap are measured and aligned together, including fractional text widths', () => {
   const button = layoutToolbar(320, 568, true).buttons[0];
   const measure = (text) => text === 'V' ? 16 : 43.25;
-  const drawing = renderTooltip({ anchor: button, label: 'Select', shortcut: 'V' }, 320, 568, measure);
+  const drawing = renderTooltip({ anchor: button, label: 'Select', shortcut: 'V' }, 320, 568, measure, 8.5);
   const [panel] = drawing.rectangles;
   const [shortcut] = drawing.layers[0].rectangles;
   const [label] = drawing.layers[0].labels;
@@ -119,10 +119,10 @@ test('tooltip text and keycap are measured and aligned together, including fract
   assert.equal(label.x, panel.x + 8);
   assert.equal(shortcut.x, label.x + 44 + 8);
   assert.equal(shortcut.x + shortcut.width, panel.x + panel.width - 8);
-  assert.equal(label.y - 4, shortcut.y + shortcut.height / 2);
-  const reset = renderTooltip({ anchor: button, label: 'Reset' }, 320, 568, measure);
+  assert.equal(label.y, shortcut.y + shortcut.height / 2);
+  const reset = renderTooltip({ anchor: button, label: 'Reset' }, 320, 568, measure, 8.5);
   assert.equal(reset.rectangles[0].width, 60);
-  assert.equal(reset.rectangles[0].height, 28);
+  assert.equal(reset.rectangles[0].height, 21, 'cap height plus vertical padding rounds outward');
   assert.deepEqual(reset.layers[0].rectangles, []);
-  assert.equal(reset.layers[0].labels[0].y, reset.rectangles[0].y + 18);
+  assert.equal(reset.layers[0].labels[0].y, reset.rectangles[0].y + reset.rectangles[0].height / 2);
 });

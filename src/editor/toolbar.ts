@@ -4,7 +4,7 @@ import { layoutToolbar, toolbarTooltip } from './toolbar-layout';
 import type { ToolbarAction } from './toolbar-layout';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
-  select: 'editor-select-tool', rectangle: 'editor-rectangle-tool',
+  select: 'editor-select-tool', rectangle: 'editor-rectangle-tool', text: 'editor-text-tool',
   duplicate: 'editor-duplicate', delete: 'editor-delete',
   undo: 'editor-undo', redo: 'editor-redo', reset: 'editor-reset',
 };
@@ -20,7 +20,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
     id: 'ui-toolbar', buttons, defaultAction: 'select',
     layout: () => layoutToolbar(surface.clientWidth, surface.clientHeight, state.hasSelection),
     activate(action) {
-      if (action === 'select' || action === 'rectangle') actions.setTool(action);
+      if (action === 'select' || action === 'rectangle' || action === 'text') actions.setTool(action);
       else if (action === 'delete') actions.deleteSelection();
       else actions[action]();
     },
@@ -30,7 +30,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
       state = next;
       toolbar.update([...buttons.keys()].map((action) => ({
         action, icon: action, ...toolbarTooltip(action, apple),
-        selected: action === 'select' || action === 'rectangle' ? action === state.tool : undefined,
+        selected: action === 'select' || action === 'rectangle' || action === 'text' ? action === state.tool : undefined,
         hidden: (action === 'duplicate' || action === 'delete') && !state.hasSelection,
         disabled: action === 'undo' ? !state.canUndo : action === 'redo' ? !state.canRedo : false,
       })), state.gesture !== null);

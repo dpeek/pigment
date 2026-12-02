@@ -3,7 +3,8 @@ import {
 } from '../core/geometry.ts';
 import type { Point } from '../core/geometry.ts';
 import type { Paint } from '../core/paint.ts';
-import type { RectNode } from '../scene.ts';
+import type { RectNode, SceneNode } from '../scene.ts';
+import { layoutText, sizeTextNode } from '../text-layout.ts';
 
 export type Corner = 'nw' | 'ne' | 'se' | 'sw';
 export type Edge = 'n' | 'e' | 's' | 'w';
@@ -21,7 +22,7 @@ const EDGE_CORNERS: Record<Edge, [Corner, Corner]> = {
 const OPPOSITE: Record<Corner, Corner> = { nw: 'se', ne: 'sw', se: 'nw', sw: 'ne' };
 const MIN_EDGE_LENGTH = 8;
 
-function localCorners(node: RectNode): Record<Corner, Point> {
+function localCorners(node: SceneNode): Record<Corner, Point> {
   return {
     nw: { x: node.x, y: node.y },
     ne: { x: node.x + node.width, y: node.y },
@@ -31,7 +32,7 @@ function localCorners(node: RectNode): Record<Corner, Point> {
 }
 
 /** Logical bounds, without the renderer's antialiasing padding. */
-export function getRectCorners(node: RectNode): Record<Corner, Point> {
+export function getRectCorners(node: SceneNode): Record<Corner, Point> {
   const corners = localCorners(node);
   const transform = node.transform ?? IDENTITY;
   return {
@@ -42,7 +43,7 @@ export function getRectCorners(node: RectNode): Record<Corner, Point> {
   };
 }
 
-export function getRectCenter(node: RectNode): Point {
+export function getRectCenter(node: SceneNode): Point {
   return transformPoint(node.transform ?? IDENTITY, {
     x: node.x + node.width / 2,
     y: node.y + node.height / 2,
@@ -50,7 +51,7 @@ export function getRectCenter(node: RectNode): Point {
 }
 
 /** Midpoints of the logical edges, transformed into document coordinates. */
-export function getRectEdgeCenters(node: RectNode): Record<Edge, Point> {
+export function getRectEdgeCenters(node: SceneNode): Record<Edge, Point> {
   const transform = node.transform ?? IDENTITY;
   const cx = node.x + node.width / 2;
   const cy = node.y + node.height / 2;
@@ -62,8 +63,8 @@ export function getRectEdgeCenters(node: RectNode): Record<Edge, Point> {
   };
 }
 
-/** Exact unoriented resize axis in clockwise degrees, independent of translation. */
-export function getResizeAngle(node: RectNode, handle: Corner | Edge): number {
+/** Clockwise orientation of the double-headed resize cursor, modulo 180 degrees. */
+export function getResizeAngle(node: SceneNode, handle: Corner | Edge): number {
   if (!(node.width > 0 && node.height > 0)
     || !Number.isFinite(node.width) || !Number.isFinite(node.height)) return 0;
   const { a, b, c, d } = node.transform ?? IDENTITY;
@@ -76,32 +77,35 @@ export function getResizeAngle(node: RectNode, handle: Corner | Edge): number {
     dx = c;
     dy = d;
   } else {
-    // Opposite corners share an unoriented diagonal. Using only the linear
-    // transform avoids losing precision when the shape is far from the origin.
-    const height = handle === 'nw' || handle === 'se' ? node.height : -node.height;
-    dx = a * node.width + c * height;
-    dy = b * node.width + d * height;
+    // Bisect the two edge directions at the corner, independent of their lengths.
+    const xScale = Math.hypot(a, b);
+    const yScale = Math.hypot(c, d);
+    if (!xScale || !yScale || !Number.isFinite(xScale) || !Number.isFinite(yScale)) return 0;
+    const sign = handle === 'nw' || handle === 'se' ? 1 : -1;
+    dx = a / xScale + sign * (c / yScale);
+    dy = b / xScale + sign * (d / yScale);
   }
   if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return 0;
   return ((Math.atan2(dy, dx) * 180 / Math.PI) % 180 + 180) % 180;
 }
 
+function screenDistance(a: Point, b: Point, screenScale: number): number {
+  return Math.hypot(a.x - b.x, a.y - b.y) * screenScale;
+}
+
 /**
- * Test document-space corners with a screen-pixel radius. Resize has the inner
- * disk; rotation occupies the surrounding ring. The camera's uniform scale
- * keeps both radii fixed through changes in geometry, orientation, and zoom.
+ * Resolve controls within the screen-space corner disks, including any visible
+ * midpoint on a short text box. The surrounding ring allows rotation.
  */
-export function pickCornerHandle(node: RectNode, scenePoint: Point, screenScale = 1): CornerHandle | undefined {
+function pickNearCorner(node: SceneNode, scenePoint: Point, screenScale: number): CornerHandle | { edge: Edge } | undefined {
   if (!(node.width > 0 && node.height > 0)
-    || !Number.isFinite(screenScale) || screenScale <= 0
-    || !Number.isFinite(scenePoint.x) || !Number.isFinite(scenePoint.y)
-    || !invert(node.transform ?? IDENTITY)) return undefined;
+    || ![node.x, node.y, node.width, node.height, scenePoint.x, scenePoint.y, screenScale].every(Number.isFinite)
+    || screenScale <= 0 || !invert(node.transform ?? IDENTITY)) return undefined;
   const corners = getRectCorners(node);
   let nearest: Corner | undefined;
   let nearestDistance = Infinity;
   for (const corner of CORNERS) {
-    const point = corners[corner];
-    const distance = Math.hypot(scenePoint.x - point.x, scenePoint.y - point.y) * screenScale;
+    const distance = screenDistance(scenePoint, corners[corner], screenScale);
     // Strict comparison preserves nw/ne/se/sw priority for exact ties.
     if (distance < nearestDistance) {
       nearest = corner;
@@ -109,15 +113,40 @@ export function pickCornerHandle(node: RectNode, scenePoint: Point, screenScale 
     }
   }
   if (!nearest || nearestDistance > ROTATE_HIT_RADIUS) return undefined;
+  if (node.type === 'text') {
+    const centers = getRectEdgeCenters(node);
+    let midpoint: Edge | undefined;
+    let bestDistance = nearestDistance;
+    for (const edge of EDGES) {
+      const center = centers[edge];
+      const distance = screenDistance(scenePoint, center, screenScale);
+      if (distance > EDGE_HIT_RADIUS || distance >= bestDistance) continue;
+      // A midpoint too close to a corner has no separate visible handle.
+      if (CORNERS.some((corner) => screenDistance(center, corners[corner], screenScale) <= EDGE_HIT_RADIUS)) continue;
+      midpoint = edge;
+      bestDistance = distance;
+    }
+    if (midpoint) return { edge: midpoint };
+    // The middle of a tiny label must remain available for moving and editing.
+    if (nearestDistance > EDGE_HIT_RADIUS
+      && (nearestDistance > RESIZE_HIT_RADIUS || screenDistance(scenePoint, getRectCenter(node), screenScale) < nearestDistance)
+      && hitTestNode(node, scenePoint)) return undefined;
+  }
   return { kind: nearestDistance <= RESIZE_HIT_RADIUS ? 'resize' : 'rotate', corner: nearest };
 }
 
+export function pickCornerHandle(node: SceneNode, scenePoint: Point, screenScale = 1): CornerHandle | undefined {
+  const handle = pickNearCorner(node, scenePoint, screenScale);
+  return handle && 'corner' in handle ? handle : undefined;
+}
+
 /** Full edge segments get a fixed screen-space band outside the corner controls. */
-export function pickResizeEdge(node: RectNode, scenePoint: Point, screenScale = 1): Edge | undefined {
+export function pickResizeEdge(node: SceneNode, scenePoint: Point, screenScale = 1): Edge | undefined {
   if (!(node.width > 0 && node.height > 0)
     || ![node.x, node.y, node.width, node.height, scenePoint.x, scenePoint.y, screenScale].every(Number.isFinite)
-    || screenScale <= 0 || !invert(node.transform ?? IDENTITY)
-    || pickCornerHandle(node, scenePoint, screenScale)) return undefined;
+    || screenScale <= 0 || !invert(node.transform ?? IDENTITY)) return undefined;
+  const handle = pickNearCorner(node, scenePoint, screenScale);
+  if (handle) return 'edge' in handle ? handle.edge : undefined;
   const corners = getRectCorners(node);
   let nearest: Edge | undefined;
   let nearestDistance = Infinity;
@@ -141,7 +170,7 @@ export function pickResizeEdge(node: RectNode, scenePoint: Point, screenScale = 
 }
 
 /** Hit the full transformed rectangle bounds, independent of its visible paint. */
-export function hitTestNode(node: RectNode, scenePoint: Point): boolean {
+export function hitTestNode(node: SceneNode, scenePoint: Point): boolean {
   if (!(node.width > 0 && node.height > 0)
     || !Number.isFinite(scenePoint.x) || !Number.isFinite(scenePoint.y)) return false;
   const inverse = invert(node.transform ?? IDENTITY);
@@ -151,20 +180,22 @@ export function hitTestNode(node: RectNode, scenePoint: Point): boolean {
   const tolerance = 16 * Number.EPSILON * Math.max(
     1, Math.abs(local.x), Math.abs(local.y), Math.abs(node.x), Math.abs(node.y), node.width, node.height,
   );
-  return Number.isFinite(tolerance)
-    && local.x >= node.x - tolerance && local.x <= node.x + node.width + tolerance
-    && local.y >= node.y - tolerance && local.y <= node.y + node.height + tolerance;
+  if (!Number.isFinite(tolerance)) return false;
+  const x = local.x - node.x, y = local.y - node.y;
+  if (x >= -tolerance && x <= node.width + tolerance && y >= -tolerance && y <= node.height + tolerance) return true;
+  if (node.type !== 'text' || node.fillEnabled === false) return false;
+  return layoutText(node).runs.some(({ ink }) => x >= ink.x && x <= ink.x + ink.width && y >= ink.y && y <= ink.y + ink.height);
 }
 
 /** Later scene children paint on top and get the first opportunity to be selected. */
-export function pickNode(nodes: readonly RectNode[], point: Point): RectNode | undefined {
+export function pickNode(nodes: readonly SceneNode[], point: Point): SceneNode | undefined {
   for (let index = nodes.length - 1; index >= 0; index--) {
     if (hitTestNode(nodes[index], point)) return nodes[index];
   }
   return undefined;
 }
 
-export function translateNode(node: RectNode, delta: Point): RectNode {
+export function translateNode<T extends SceneNode>(node: T, delta: Point): T {
   return {
     ...node,
     transform: compose(translation(delta.x, delta.y), node.transform ?? IDENTITY),
@@ -226,9 +257,14 @@ function resizePaint(paint: Paint, sx: number, sy: number): Paint {
 }
 
 /** Resize local dimensions without moving the origin or stretching borders/radii. */
-export function resizeNodeGeometry(node: RectNode, width: number, height: number): RectNode {
+export function resizeNodeGeometry(node: SceneNode, width: number, height: number, fixHeight = height !== node.height): SceneNode {
   if (![node.width, node.height, width, height].every((value) => Number.isFinite(value) && value > 0)) return node;
   if (width === node.width && height === node.height) return node;
+  if (node.type === 'text') {
+    if (Math.abs(width - node.width) < 1e-9 && Math.abs(height - node.height) < 1e-9) return node;
+    const sizing = fixHeight || node.sizing === 'fixed' ? 'fixed' : 'auto-height';
+    return sizeTextNode({ ...node, sizing, width, height });
+  }
   const sx = width / node.width;
   const sy = height / node.height;
   if (!Number.isFinite(sx) || !Number.isFinite(sy)) return node;
@@ -251,12 +287,12 @@ export function resizeNodeGeometry(node: RectNode, width: number, height: number
  * not jump larger when a handle drag begins.
  */
 export function resizeNode(
-  node: RectNode,
+  node: SceneNode,
   corner: Corner,
   scenePoint: Point,
   lockAspect = false,
   minimumEdgeLength = MIN_EDGE_LENGTH,
-): RectNode {
+): SceneNode {
   const transform = node.transform ?? IDENTITY;
   const inverse = invert(transform);
   const metrics = getNodeMetrics(node);
@@ -288,7 +324,7 @@ export function resizeNode(
   const width = node.width * sx;
   const height = node.height * sy;
   return {
-    ...resizeNodeGeometry(node, width, height),
+    ...resizeNodeGeometry(node, width, height, true),
     x: corner === 'nw' || corner === 'sw' ? anchor.x - width : anchor.x,
     y: corner === 'nw' || corner === 'ne' ? anchor.y - height : anchor.y,
   };
@@ -296,8 +332,8 @@ export function resizeNode(
 
 /** Resize one local axis, keeping the entire opposite edge fixed in the scene. */
 export function resizeNodeEdge(
-  node: RectNode, edge: Edge, scenePoint: Point, minimumEdgeLength = MIN_EDGE_LENGTH,
-): RectNode {
+  node: SceneNode, edge: Edge, scenePoint: Point, minimumEdgeLength = MIN_EDGE_LENGTH,
+): SceneNode {
   const transform = node.transform ?? IDENTITY;
   const inverse = invert(transform);
   if (!inverse || node.width <= 0 || node.height <= 0 || minimumEdgeLength <= 0
@@ -313,19 +349,19 @@ export function resizeNodeEdge(
   const height = horizontal ? node.height : Math.max(minimum, edge === 's' ? point.y - node.y : node.y + node.height - point.y);
   if (!Number.isFinite(width) || !Number.isFinite(height) || (width === node.width && height === node.height)) return node;
   return {
-    ...resizeNodeGeometry(node, width, height),
+    ...resizeNodeGeometry(node, width, height, !horizontal),
     x: edge === 'w' ? node.x + node.width - width : node.x,
     y: edge === 'n' ? node.y + node.height - height : node.y,
   };
 }
 
 /** Rotate around the transformed center, optionally snapping the final x-axis angle. */
-export function rotateNode(
-  node: RectNode,
+export function rotateNode<T extends SceneNode>(
+  node: T,
   startScenePoint: Point,
   currentScenePoint: Point,
   snap = false,
-): RectNode {
+): T {
   const transform = node.transform ?? IDENTITY;
   if (!invert(transform)) return node;
   const center = getRectCenter(node);
@@ -342,7 +378,7 @@ export function rotateNode(
 }
 
 /** Set the clockwise x-axis angle in degrees, preserving scale, shear and center. */
-export function setNodeRotation(node: RectNode, degrees: number): RectNode {
+export function setNodeRotation<T extends SceneNode>(node: T, degrees: number): T {
   if (!Number.isFinite(degrees)) return node;
   const difference = degrees - getNodeMetrics(node).rotation;
   const angle = ((difference % 360) + 540) % 360 - 180;
@@ -351,7 +387,7 @@ export function setNodeRotation(node: RectNode, degrees: number): RectNode {
   return rotateNodeByAngle(node, angle * Math.PI / 180);
 }
 
-function rotateNodeByAngle(node: RectNode, angle: number): RectNode {
+function rotateNodeByAngle<T extends SceneNode>(node: T, angle: number): T {
   const transform = node.transform ?? IDENTITY;
   if (!Number.isFinite(angle) || angle === 0 || !invert(transform)) return node;
   const center = getRectCenter(node);
@@ -363,7 +399,7 @@ function rotateNodeByAngle(node: RectNode, angle: number): RectNode {
 }
 
 /** Rendered local-edge lengths and clockwise x-axis angle in degrees. */
-export function getNodeMetrics(node: RectNode): { width: number; height: number; rotation: number } {
+export function getNodeMetrics(node: SceneNode): { width: number; height: number; rotation: number } {
   const transform = node.transform ?? IDENTITY;
   return {
     width: node.width * Math.hypot(transform.a, transform.b),

@@ -52,7 +52,15 @@ function setup(t) {
   const globals = {
     Element: ElementStub, HTMLElement: ElementStub, HTMLButtonElement: ElementStub,
     window: new EventTarget(), navigator: { platform: 'MacIntel' },
-    OffscreenCanvas: class { getContext() { return { measureText: (text) => ({ width: text.length * 7 }) }; } },
+    OffscreenCanvas: class { getContext() {
+      return { font: '', measureText(text) {
+        const size = parseFloat(this.font) || 14;
+        const width = text.length * size / 2;
+        return { width, fontBoundingBoxAscent: size * 0.8, fontBoundingBoxDescent: size * 0.2,
+          actualBoundingBoxLeft: 0, actualBoundingBoxRight: width,
+          actualBoundingBoxAscent: size * 0.7, actualBoundingBoxDescent: 0 };
+      } };
+    } },
     WheelEvent: { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 },
     document: {
       body, createElement: (tag) => new ElementStub(tag), createElementNS: (_, tag) => new ElementStub(tag),
@@ -61,7 +69,7 @@ function setup(t) {
   };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  for (const id of ['editor-surface', 'editor-layers', 'editor-properties', 'editor-select-tool', 'editor-rectangle-tool',
+  for (const id of ['editor-surface', 'editor-layers', 'editor-properties', 'editor-select-tool', 'editor-rectangle-tool', 'editor-text-tool',
     'editor-duplicate', 'editor-delete', 'editor-undo', 'editor-redo', 'editor-reset']) {
     const node = new ElementStub(id === 'editor-surface' ? 'svg' : id.startsWith('editor-') ? 'button' : 'div');
     node.id = id; body.append(node);
@@ -217,4 +225,270 @@ test('docked native fields and layer selection use the same live stack bounds', 
   pointer('pointerdown', layers.scroll.viewport.x + 15, layers.scroll.viewport.y + 16);
   pointer('pointerup', layers.scroll.viewport.x + 15, layers.scroll.viewport.y + 16);
   assert.equal(surface.dataset.selectedId, editor.scene.children.at(-1).id);
+});
+
+test('point text sizes to explicit lines, preserves native composition and commits each session once', (t) => {
+  const { editor, element, key, pointer, surface } = setup(t);
+  const textarea = () => descendants(surface).find((child) => child.tagName === 'textarea');
+  const type = (value) => { textarea().value = value; emit(textarea(), 'input'); };
+  key('keydown', 't');
+  pointer('pointerdown', 350, 200); pointer('pointerup', 350, 200);
+  assert.equal(document.activeElement, textarea());
+  type('A');
+  emit(textarea(), 'compositionstart');
+  type('A\t字  \n\nB');
+  assert.equal(emit(textarea(), 'keydown', { key: 'Escape' }).defaultPrevented, false);
+  emit(textarea(), 'compositionend');
+  const node = editor.scene.children.at(-1);
+  assert.equal(node.type, 'text');
+  assert.deepEqual([node.x, node.y], [350, 200]);
+  assert.equal(node.width, 7 * node.fontSize / 2, 'tab stop and trailing spaces count towards selection width');
+  assert.equal(node.height, node.fontSize * 0.7 + 2 * (node.fontSize * 1.2));
+  emit(textarea(), 'keydown', { key: 'Enter', ctrlKey: true });
+  assert.equal(textarea(), undefined);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(editor.scene.children.length, 1);
+  assert.equal(element('editor-undo').disabled, true);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.deepEqual(editor.scene.children.at(-1), node);
+
+  emit(surface, 'dblclick', { clientX: 362, clientY: 211, button: 0 });
+  type('temporary');
+  emit(textarea(), 'keydown', { key: 'Escape' });
+  assert.deepEqual(editor.scene.children.at(-1), node);
+  key('keydown', 'Enter');
+  type('Changed');
+  textarea().blur();
+  assert.equal(editor.scene.children.at(-1).text, 'Changed');
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene.children.at(-1), node);
+
+  key('keydown', 'Enter');
+  type('');
+  textarea().blur();
+  assert.equal(editor.scene.children.length, 1);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene.children.at(-1), node, 'clearing an existing layer can be undone');
+  key('keydown', 't');
+  pointer('pointerdown', 500, 400); pointer('pointerup', 500, 400);
+  textarea().blur();
+  assert.equal(editor.scene.children.length, 2);
+  assert.equal(surface.dataset.selectedId, node.id, 'an empty placement restores the previous selection');
+});
+
+test('text inspector edits size and solid fill and restores rectangle controls on selection change', (t) => {
+  const { editor, element, key, pointer, surface } = setup(t);
+  emit(element('editor-text-tool'), 'click');
+  pointer('pointerdown', 350, 200); pointer('pointerup', 350, 200);
+  const input = document.activeElement;
+  input.value = 'Title';
+  emit(input, 'input');
+  emit(input, 'keydown', { key: 'Enter', metaKey: true });
+  const original = editor.scene.children.at(-1);
+  assert.equal(element('editor-property-width').hidden, false);
+  assert.equal(element('editor-property-height').hidden, false);
+  assert.equal(element('editor-text-sizing-auto-width').checked, true);
+  for (const id of ['editor-property-cornerRadius', 'editor-stroke-toggle', 'editor-shadow-paint']) {
+    assert.equal(element(id).hidden, true);
+  }
+  const size = element('editor-property-fontSize');
+  assert.equal(size.hidden, false);
+  size.focus(); size.value = String(original.fontSize * 2); emit(size, 'input'); emit(size, 'keydown', { key: 'Enter' });
+  assert.equal(editor.scene.children.at(-1).width, original.width * 2);
+  assert.equal(editor.scene.children.at(-1).height, original.height * 2);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene.children.at(-1), original);
+  emit(element('editor-fill-paint'), 'click');
+  assert.equal(element('editor-paint-picker-linear').hidden, true);
+  emit(element('editor-color-picker-swatch-accent'), 'click');
+  assert.notDeepEqual(editor.scene.children.at(-1).fill, original.fill);
+  key('keydown', 'Escape');
+  assert.deepEqual(editor.scene.children.at(-1).fill, original.fill);
+  emit(element('editor-fill-toggle'), 'click');
+  assert.equal(editor.scene.children.at(-1).fillEnabled, false);
+
+  pointer('pointerdown', 170, 155, { shiftKey: true }); pointer('pointerup', 170, 155);
+  assert.equal(surface.dataset.selectedCount, '2');
+  key('keydown', 'd', { metaKey: true });
+  assert.deepEqual(editor.scene.children.map((node) => node.type), ['rect', 'text', 'rect', 'text']);
+  assert.equal(editor.scene.children.at(-1).text, 'Title');
+  key('keydown', 'z', { metaKey: true });
+  pointer('pointerdown', 500, 400); pointer('pointerup', 500, 400);
+  pointer('pointerdown', 170, 155); pointer('pointerup', 170, 155);
+  assert.equal(size.hidden, true);
+  assert.equal(element('editor-property-lineHeight').hidden, true);
+  assert.equal(element('editor-property-width').hidden, false);
+  assert.equal(element('editor-stroke-toggle').hidden, false);
+});
+
+test('line height previews, scrubs, and returns to automatic spacing through the text inspector', (t) => {
+  const { editor, element, key, pointer, surface } = setup(t);
+  key('keydown', 't');
+  pointer('pointerdown', 400, 220); pointer('pointerup', 400, 220);
+  const input = document.activeElement;
+  input.value = 'A\n\nB'; emit(input, 'input'); emit(input, 'keydown', { key: 'Enter', ctrlKey: true });
+  const layer = () => editor.scene.children.at(-1);
+  const original = layer();
+  const field = element('editor-property-lineHeight');
+  const font = element('editor-property-fontSize');
+  const draft = (field, value) => { field.focus(); field.value = value; emit(field, 'input'); };
+  const commit = (field) => emit(field, 'keydown', { key: 'Enter' });
+  assert.equal(field.placeholder, 'Auto');
+  draft(field, '32.5px');
+  assert.deepEqual([layer().lineHeight, layer().height, layer().width], [32.5, original.fontSize * 0.7 + 65, original.width]);
+  commit(field);
+  assert.equal(field.value, '33');
+  assert.ok(editor.overlay.layers.some((layer) => layer.labels.some(({ text }) => text === '33 px')));
+  field.focus();
+  assert.equal(field.value, '33');
+  field.blur();
+  assert.equal(layer().lineHeight, 32.5);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(layer(), original);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  draft(field, '-2');
+  assert.equal(field.attributes.get('aria-invalid'), 'true');
+  emit(field, 'keydown', { key: 'Escape' });
+  assert.equal(layer().lineHeight, 32.5);
+  draft(font, '36'); commit(font);
+  assert.equal(layer().height, 36 * 0.7 + 65);
+  draft(field, ''); commit(field);
+  assert.equal(layer().lineHeight, undefined);
+  assert.equal(layer().height, 36 * 0.7 + 2 * (36 * 1.2));
+
+  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 2, 'text');
+  const { label } = layout.fields.find(({ property }) => property === 'lineHeight');
+  const x = label.x + label.width / 2, y = label.y + label.height / 2;
+  pointer('pointerdown', x, y); pointer('pointermove', x + 5, y); pointer('pointerup', x + 8, y);
+  assert.equal(layer().lineHeight, 51.2, 'scrubbing starts at the resolved automatic spacing');
+  assert.equal(field.value, '51');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(layer().lineHeight, undefined);
+  draft(field, '43.2'); commit(field);
+  assert.equal(layer().lineHeight, 43.2, 'an explicit value can match the current automatic spacing');
+  draft(field, 'Auto'); commit(field);
+  assert.equal(layer().lineHeight, undefined);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(layer().lineHeight, 43.2, 'the spacing mode is undoable even when the box dimensions match');
+
+  const width = element('editor-property-width'), height = element('editor-property-height');
+  draft(width, '100'); commit(width);
+  draft(height, '8'); commit(height);
+  draft(field, '4'); commit(field);
+  assert.deepEqual([layer().height, layer().sizing], [8, 'fixed']);
+  key('keydown', 'Enter');
+  assert.equal(document.activeElement.style.lineHeight, '4px');
+  const box = descendants(surface).find((child) => child.tagName === 'foreignObject');
+  assert.ok(Number(box.attributes.get('y')) + Number(box.attributes.get('height')) >= 36 * 0.7 + 8,
+    'the native editor covers the last baseline even when the glyphs overlap');
+});
+
+test('picking and dragging zoomed text respects a rectangle above it', (t) => {
+  const { editor, key, pointer, surface, wheel } = setup(t);
+  key('keydown', 't');
+  pointer('pointerdown', 150, 130); pointer('pointerup', 150, 130);
+  const input = document.activeElement;
+  input.value = 'Layer order'; emit(input, 'input'); emit(input, 'keydown', { key: 'Enter', ctrlKey: true });
+  const textId = editor.scene.children.at(-1).id;
+  key('keydown', 'r');
+  pointer('pointerdown', 215, 110); pointer('pointerup', 300, 195);
+  const topId = editor.scene.children.at(-1).id;
+  key('keydown', 'Escape');
+  wheel(150, 130, { ctrlKey: true, deltaY: -220 });
+  const position = (x, y) => [editor.camera.x + x * editor.camera.zoom, editor.camera.y + y * editor.camera.zoom];
+  pointer('pointerdown', ...position(240, 145)); pointer('pointerup', ...position(240, 145));
+  assert.equal(surface.dataset.selectedId, topId);
+  key('keydown', 'Escape');
+  const text = editor.scene.children[1];
+  const middleY = text.y + text.height / 2;
+  pointer('pointerdown', ...position(170, middleY)); pointer('pointerup', ...position(170, middleY));
+  assert.equal(surface.dataset.selectedId, textId);
+  pointer('pointerdown', ...position(170, middleY));
+  pointer('pointerup', ...position(195, middleY + 20), { altKey: true });
+  const transform = editor.scene.children[1].transform;
+  assert.ok(Math.abs(transform.tx - 25) < 1e-9 && Math.abs(transform.ty - 20) < 1e-9);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(editor.scene.children[1].transform, undefined);
+});
+
+test('dragging the text tool previews a fixed box and groups placement and typing in history', (t) => {
+  const { editor, element, key, pointer, surface } = setup(t);
+  const last = () => editor.scene.children.at(-1);
+  key('keydown', 't');
+  pointer('pointerdown', 600, 400);
+  pointer('pointermove', 480, 378);
+  assert.deepEqual([last().sizing, last().x, last().y, last().width, last().height], ['fixed', 480, 378, 120, 22]);
+  assert.equal(descendants(surface).some((child) => child.tagName === 'textarea'), false);
+  key('keydown', 'Escape');
+  assert.equal(editor.scene.children.length, 1);
+  assert.equal(element('editor-undo').disabled, true);
+
+  key('keydown', 't');
+  pointer('pointerdown', 600, 400); pointer('pointerup', 480, 378);
+  const input = document.activeElement;
+  assert.equal(input.tagName, 'textarea');
+  assert.equal(input.wrap, 'soft');
+  input.value = 'One\nTwo\nThree'; emit(input, 'input');
+  const box = descendants(surface).find((child) => child.tagName === 'foreignObject');
+  assert.equal(Number(box.attributes.get('width')), 120);
+  assert.ok(Number(box.attributes.get('height')) >= 3 * 28.8);
+  emit(input, 'keydown', { key: 'Enter', metaKey: true });
+  assert.deepEqual([last().width, last().height], [120, 22]);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(editor.scene.children.length, 1);
+  assert.equal(element('editor-undo').disabled, true);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(last().text, 'One\nTwo\nThree');
+  assert.equal(last().sizing, 'fixed');
+  key('keydown', 'Escape');
+  pointer('pointerdown', 490, 450); pointer('pointerup', 490, 450);
+  assert.equal(surface.dataset.selectedId, last().id, 'visible overflow can be selected outside the box');
+
+  key('keydown', 't');
+  pointer('pointerdown', 700, 220); pointer('pointerup', 640, 190);
+  document.activeElement.blur();
+  assert.deepEqual([last().sizing, last().width, last().height, last().text], ['fixed', 60, 30, '']);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(editor.scene.children.length, 2, 'an intentionally drawn empty box is one undo step');
+});
+
+test('handles, sizing buttons and dimension fields share text box modes and undo', (t) => {
+  const { editor, element, key, pointer, surface } = setup(t);
+  const last = () => editor.scene.children.at(-1);
+  key('keydown', 't');
+  pointer('pointerdown', 400, 160); pointer('pointerup', 401, 160);
+  const input = document.activeElement;
+  input.value = 'Box'; emit(input, 'input'); emit(input, 'keydown', { key: 'Enter', ctrlKey: true });
+  const original = last();
+  assert.equal(original.sizing, 'auto-width');
+  const mid = original.y + original.height / 2;
+  const right = original.x + original.width;
+  pointer('pointermove', right, mid, { buttons: 0 });
+  const widthCursor = surface.style.cursor;
+  pointer('pointermove', right + 2, mid, { buttons: 0 });
+  assert.equal(surface.style.cursor, widthCursor, 'both halves of the visible side handle resize the width');
+  pointer('pointerdown', right + 2, mid); pointer('pointerup', 502, mid, { altKey: true });
+  assert.deepEqual([last().sizing, last().width, last().height], ['auto-height', 100, original.height]);
+  assert.equal(element('editor-text-sizing-auto-height').checked, true);
+  const choose = (mode) => {
+    const { bounds } = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 2, 'text').sizing.find((item) => item.mode === mode);
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+    pointer('pointerdown', x, y); pointer('pointerup', x, y);
+  };
+  choose('fixed');
+  assert.equal(last().sizing, 'fixed');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(last().sizing, 'auto-height', 'a mode change is undoable even with identical dimensions');
+  const height = element('editor-property-height');
+  height.focus(); height.value = '14'; emit(height, 'input'); emit(height, 'keydown', { key: 'Enter' });
+  assert.deepEqual([last().sizing, last().width, last().height], ['fixed', 100, 14]);
+  pointer('pointerdown', 400, 160); pointer('pointerup', 380, 150, { altKey: true });
+  assert.deepEqual([last().x, last().y, last().width, last().height, last().fontSize], [380, 150, 120, 24, original.fontSize]);
+  choose('auto-height');
+  assert.deepEqual([last().width, last().height], [120, original.height]);
+  choose('auto-width');
+  assert.deepEqual([last().width, last().height], [original.width, original.height]);
+  const width = element('editor-property-width');
+  width.focus(); width.value = '145'; emit(width, 'input'); emit(width, 'keydown', { key: 'Enter' });
+  assert.deepEqual([last().sizing, last().width, last().fontSize], ['auto-height', 145, original.fontSize]);
 });

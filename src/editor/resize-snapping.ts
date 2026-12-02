@@ -2,7 +2,7 @@ import { IDENTITY, invert, transformPoint } from '../core/geometry.ts';
 import type { Point, Rect } from '../core/geometry.ts';
 import { SNAP_DISTANCE, SNAP_REACH } from '../core/snapping.ts';
 import type { SnapGuide } from '../core/snapping.ts';
-import type { RectNode } from '../scene.ts';
+import type { SceneNode } from '../scene.ts';
 import { getRectCorners, getRectEdgeCenters, resizeNode, resizeNodeEdge } from './geometry.ts';
 import type { Corner, Edge } from './geometry.ts';
 import { getSelectionBounds } from './selection.ts';
@@ -22,7 +22,7 @@ function validBounds(bounds: Rect | undefined): bounds is Rect {
     && [bounds.x, bounds.y, bounds.width, bounds.height, bounds.x + bounds.width, bounds.y + bounds.height].every(Number.isFinite);
 }
 
-function features(node: RectNode, handle: Corner | Edge): Point[] {
+function features(node: SceneNode, handle: Corner | Edge): Point[] {
   const corners = getRectCorners(node);
   return isEdge(handle)
     ? [corners[EDGE_CORNERS[handle][0]], getRectEdgeCenters(node)[handle], corners[EDGE_CORNERS[handle][1]]]
@@ -47,9 +47,9 @@ function compare(a: Candidate, b: Candidate): number {
 
 /** Snap moving resize features while preserving the handle's allowed degrees of freedom. */
 export function snapResize(
-  original: RectNode, handle: Corner | Edge, scenePoint: Point, targets: readonly Rect[],
+  original: SceneNode, handle: Corner | Edge, scenePoint: Point, targets: readonly Rect[],
   zoom: number, lockAspect = false, minimumEdgeLength = 8 / zoom,
-): { node: RectNode; guides: SnapGuide[] } {
+): { node: SceneNode; guides: SnapGuide[] } {
   const resize = (point: Point) => isEdge(handle)
     ? resizeNodeEdge(original, handle, point, minimumEdgeLength)
     : resizeNode(original, handle, point, lockAspect, minimumEdgeLength);
@@ -72,8 +72,8 @@ export function snapResize(
     const local = transformPoint(inverse, scenePoint);
     const horizontal = handle === 'e' || handle === 'w';
     point = transformPoint(transform, {
-      x: horizontal ? local.x : original.x + original.width / 2,
-      y: horizontal ? original.y + original.height / 2 : local.y,
+      x: horizontal ? local.x : baseline.x + baseline.width / 2,
+      y: horizontal ? baseline.y + baseline.height / 2 : local.y,
     });
     direction = horizontal ? { x: transform.a, y: transform.b } : { x: transform.c, y: transform.d };
   } else if (lockAspect) {
@@ -121,11 +121,11 @@ export function snapResize(
     }
   }
   candidates.sort(compare);
-  const matches = (node: RectNode, candidate: Candidate) => {
+  const matches = (node: SceneNode, candidate: Candidate) => {
     const value = features(node, handle)[candidate.feature][candidate.axis];
     return Number.isFinite(value) && Math.abs(value - candidate.position) <= EPSILON / zoom;
   };
-  const propose = (choices: readonly Candidate[]): RectNode | undefined => {
+  const propose = (choices: readonly Candidate[]): SceneNode | undefined => {
     const correction = choices.reduce((sum, candidate) => ({ x: sum.x + candidate.correction.x, y: sum.y + candidate.correction.y }), { x: 0, y: 0 });
     const next = resize({ x: point.x + correction.x, y: point.y + correction.y });
     if (!validBounds(getSelectionBounds([next])) || !choices.every((candidate) => matches(next, candidate))) return undefined;
@@ -136,7 +136,7 @@ export function snapResize(
     return next;
   };
 
-  let node: RectNode | undefined;
+  let node: SceneNode | undefined;
   // Free corners can satisfy one line on each axis. Try the nearest pair, then
   // feasible individual lines; one bad min-size constraint cannot veto the other.
   const nearestX = candidates.find((candidate) => candidate.axis === 'x');

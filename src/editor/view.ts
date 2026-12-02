@@ -3,16 +3,18 @@ import { appContentBounds, appSidebarBounds } from '../app-layout';
 import { worldToScreen } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { SnapGuide } from '../core/snapping';
-import type { RectNode, Scene } from '../scene';
+import type { Scene, SceneNode, TextSizing } from '../scene';
 import { uiLayers } from '../ui';
 import type { UiOverlay } from '../ui';
 import { getNodeMetrics, getRectCorners, getRectEdgeCenters, pickResizeEdge } from './geometry';
 import type { Corner, Edge } from './geometry';
 import { createToolbar } from './toolbar';
 import { containsPoint } from './toolbar-layout';
+import type { EditorTool } from './toolbar-layout';
 import { createLayersPanel } from './layers-panel';
 import { createPropertiesInspector } from './properties-inspector';
-import type { RectProperty } from './properties';
+import type { NodeProperty, PropertyValue } from './properties';
+import { openTextInput } from './text-input';
 import type { AppearanceChange } from './appearance';
 import { getSelectionBounds } from './selection';
 import { createArrangementPanel } from './arrangement-panel';
@@ -20,15 +22,18 @@ import type { ArrangementAction } from './arrangement';
 
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
-  setTool(tool: 'select' | 'rectangle'): void;
+  setTool(tool: EditorTool): void;
   duplicate(): void;
   deleteSelection(): void;
   arrange(action: ArrangementAction): void;
   undo(): void;
   redo(): void;
   reset(): void;
-  beginPropertyEdit(property: RectProperty): boolean;
-  previewPropertyEdit(value: number): void;
+  previewText(text: string): void;
+  endTextEdit(commit: boolean): void;
+  setTextSizing(sizing: TextSizing): void;
+  beginPropertyEdit(property: NodeProperty): boolean;
+  previewPropertyEdit(value: PropertyValue): void;
   endPropertyEdit(commit: boolean): void;
   beginAppearanceEdit(): number | null;
   previewAppearanceEdit(change: AppearanceChange): void;
@@ -40,11 +45,12 @@ export type EditorViewState = {
   canRedo: boolean;
   hasSelection: boolean;
   selectionCount: number;
-  tool: 'select' | 'rectangle';
+  tool: EditorTool;
   gesture: 'move' | 'resize' | 'rotate' | 'draw' | 'pan' | 'marquee' | null;
   marquee?: Rect;
   snapGuides?: readonly SnapGuide[];
   propertyEditId?: number;
+  editingTextId?: string;
 };
 
 export type EditorView = {
@@ -85,7 +91,8 @@ export function createEditorView(actions: EditorActions): EditorView {
   const arrangement = createArrangementPanel(surface, actions, () => layerCount);
   const controls = [toolbar, properties, arrangement, layers];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
-  let propertyNode: RectNode | undefined;
+  let propertyNode: SceneNode | undefined;
+  let textInput: ReturnType<typeof openTextInput> | undefined;
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
   let active = true;
@@ -300,6 +307,13 @@ export function createEditorView(actions: EditorActions): EditorView {
       propertyDisabled = !active || state.gesture !== null || state.tool !== 'select';
       propertyEditId = state.propertyEditId;
       updateProperties();
+      if (node?.type === 'text' && node.id === state.editingTextId) {
+        if (textInput) textInput.position(node, camera);
+        else textInput = openTextInput(surface, node, camera, actions.previewText, actions.endTextEdit);
+      } else if (textInput) {
+        textInput.close();
+        textInput = undefined;
+      }
       selection.setAttribute('visibility', nodes.length ? 'visible' : 'hidden');
       for (const [id, outline] of nodeOutlines) {
         if (liveIds.has(id)) continue;
@@ -329,7 +343,7 @@ export function createEditorView(actions: EditorActions): EditorView {
       marquee.setAttribute('visibility', state.marquee ? 'visible' : 'hidden');
       if (state.marquee) positionRect(marquee, state.marquee, camera);
       for (const handle of handles.values()) {
-        handle.setAttribute('visibility', !node || state.tool === 'rectangle' || state.gesture === 'marquee' ? 'hidden' : 'visible');
+        handle.setAttribute('visibility', node && state.tool === 'select' && state.gesture !== 'marquee' ? 'visible' : 'hidden');
       }
       if (!node) {
         delete surface.dataset.width;
@@ -351,7 +365,7 @@ export function createEditorView(actions: EditorActions): EditorView {
         const handle = handles.get(edge)!;
         move(handle, worldToScreen(camera, edgeCenters[edge]));
         // On small shapes, don't draw a midpoint control inside a corner's hit region.
-        handle.setAttribute('visibility', state.tool !== 'rectangle' && state.gesture !== 'marquee'
+        handle.setAttribute('visibility', state.tool === 'select' && state.gesture !== 'marquee'
           && pickResizeEdge(node, edgeCenters[edge], camera.zoom) === edge ? 'visible' : 'hidden');
       }
 
@@ -361,6 +375,7 @@ export function createEditorView(actions: EditorActions): EditorView {
       surface.dataset.rotation = String(size.rotation);
     },
     destroy() {
+      textInput?.close();
       pointerOwner = undefined;
       toolbar.destroy();
       properties.destroy();

@@ -3,23 +3,30 @@ import { box, column, findLayout, layout, measureLayout, row } from '../core/lay
 import type { LayoutNode, LayoutResult } from '../core/layout.ts';
 import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
-import { RECT_PROPERTIES } from './properties.ts';
-import type { RectProperty } from './properties.ts';
+import { TEXT_SIZING_MODES } from '../scene.ts';
+import type { SceneNode } from '../scene.ts';
+import { RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
+import type { NodeProperty } from './properties.ts';
 import type { AppearanceTarget, ShadowDimension } from './appearance.ts';
 import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 
 const FIELD_HEIGHT = 32;
 const GAP = 8;
-const propertyBox = (property: RectProperty) => box(`property-${property}`, { width: 'fill', height: FIELD_HEIGHT });
-const geometry = column([
-  row([propertyBox('x'), propertyBox('y')], { width: 'fill', gap: GAP }),
-  row([propertyBox('width'), propertyBox('height')], { width: 'fill', gap: GAP }),
-  propertyBox('rotation'),
-  propertyBox('cornerRadius'),
-], { id: 'geometry', width: 'fill', gap: GAP, padding: { bottom: GAP } });
+const propertyBox = (property: NodeProperty) => box(`property-${property}`, { width: 'fill', height: FIELD_HEIGHT });
+function geometry(type: SceneNode['type']): LayoutNode {
+  return column([
+    row([propertyBox('x'), propertyBox('y')], { width: 'fill', gap: GAP }),
+    row([propertyBox('width'), propertyBox('height')], { width: 'fill', gap: GAP }),
+    ...(type === 'text' ? [row(TEXT_SIZING_MODES.map((mode) =>
+      box(`sizing-${mode}`, { width: 'fill', height: FIELD_HEIGHT })), { width: 'fill', gap: 4 })] : []),
+    propertyBox('rotation'),
+    type === 'text' ? row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP })
+      : propertyBox('cornerRadius'),
+  ], { id: 'geometry', width: 'fill', gap: GAP, padding: { bottom: GAP } });
+}
 
-export type PropertyFieldLayout = NumericFieldLayout & { property: RectProperty };
+export type PropertyFieldLayout = NumericFieldLayout & { property: NodeProperty };
 export type PaintSectionLayout = {
   bounds: Rect;
   title: Rect;
@@ -31,8 +38,8 @@ export type PaintControlsLayout = {
   bounds: Rect;
   sections: {
     fill: PaintSectionLayout;
-    stroke: PaintSectionLayout & { strokeWidth: NumericFieldLayout };
-    shadow: PaintSectionLayout & Record<ShadowDimension, NumericFieldLayout>;
+    stroke?: PaintSectionLayout & { strokeWidth: NumericFieldLayout };
+    shadow?: PaintSectionLayout & Record<ShadowDimension, NumericFieldLayout>;
   };
 };
 
@@ -53,22 +60,23 @@ function paintSection(target: AppearanceTarget, extraRows: LayoutNode[] = []): L
   ], { id: target, width: 'fill', padding: { bottom: GAP } });
 }
 
-function propertiesContent(): LayoutNode {
+function propertiesContent(type: SceneNode['type']): LayoutNode {
+  const sections = [paintSection('fill')];
+  if (type === 'rect') sections.push(
+    paintSection('stroke', [fieldBox('stroke-width')]),
+    paintSection('shadow', [
+      row([fieldBox('shadow-offset-x'), fieldBox('shadow-offset-y')], { width: 'fill', gap: GAP }),
+      fieldBox('shadow-blur'),
+    ]),
+  );
   return column([
-    geometry,
-    column([
-      paintSection('fill'),
-      paintSection('stroke', [fieldBox('stroke-width')]),
-      paintSection('shadow', [
-        row([fieldBox('shadow-offset-x'), fieldBox('shadow-offset-y')], { width: 'fill', gap: GAP }),
-        fieldBox('shadow-blur'),
-      ]),
-    ], { id: 'appearance', width: 'fill' }),
+    geometry(type),
+    column(sections, { id: 'appearance', width: 'fill' }),
   ], { width: 'fill' });
 }
 
-function propertyFields(result: LayoutResult): PropertyFieldLayout[] {
-  return RECT_PROPERTIES.map((property) => ({
+function propertyFields(result: LayoutResult, type: SceneNode['type']): PropertyFieldLayout[] {
+  return (type === 'text' ? TEXT_PROPERTIES : RECT_PROPERTIES).map((property) => ({
     property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds),
   }));
 }
@@ -84,9 +92,9 @@ function paintBounds(result: LayoutResult, target: AppearanceTarget): PaintSecti
 
 /** Panel anchoring and scrolling wrap the pure content layout. */
 export function layoutPropertiesPanel(
-  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3,
+  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, type: SceneNode['type'] = 'rect',
 ) {
-  const tree = propertiesContent();
+  const tree = propertiesContent(type);
   const contentHeight = measureLayout(tree).height;
   const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight)).detail;
   const viewport = layoutTopPanelBody(panel);
@@ -97,16 +105,17 @@ export function layoutPropertiesPanel(
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
   const appearance: PaintControlsLayout = {
     bounds: findLayout(content, 'appearance').bounds,
-    sections: {
-      fill: paintBounds(content, 'fill'),
-      stroke: { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') },
-      shadow: { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') },
-    },
+    sections: { fill: paintBounds(content, 'fill') },
   };
-  return { panel, fields: propertyFields(content), appearance, clip, scroll };
+  if (type === 'rect') {
+    appearance.sections.stroke = { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') };
+    appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };
+  }
+  const sizing = type === 'text' ? TEXT_SIZING_MODES.map((mode) => ({ mode, bounds: findLayout(content, `sizing-${mode}`).bounds })) : [];
+  return { panel, fields: propertyFields(content, type), sizing, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */
 export function layoutProperties(bounds: Rect): PropertyFieldLayout[] {
-  return propertyFields(layout(geometry, bounds));
+  return propertyFields(layout(geometry('rect'), bounds), 'rect');
 }
