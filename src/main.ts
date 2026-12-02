@@ -1,5 +1,6 @@
 import './style.css';
 import { scene } from './example-scene';
+import { createLiquidGlassScene } from './liquid-glass-scene';
 import { createRenderer } from './renderer';
 import { createEditor } from './editor/editor';
 import { createIconCatalog } from './screens/icon-catalog';
@@ -53,11 +54,16 @@ async function start(): Promise<void> {
     cancelAnimationFrame(frameId);
   }
 
+  const params = new URLSearchParams(location.search);
+  const paths = params.get('paths');
   const renderer = await createRenderer(canvas, (error) => {
     stop();
     showError(error);
-  });
-  const editor = createEditor(canvas, scene);
+  }, { pathBackend: paths === 'canvas' || paths === 'slug' || paths === 'slug-direct' ? paths : undefined,
+    gpuTiming: params.get('gpuTiming') === '1' });
+  document.body.dataset.pathBackend = renderer.getStats().pathBackend;
+  const editor = createEditor(canvas, params.get('demo') === 'glass'
+    ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene);
   const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }));
   const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }));
   const components = createComponentsScreen(componentsScreen);

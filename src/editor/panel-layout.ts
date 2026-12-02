@@ -5,6 +5,7 @@ import { appSidebarBounds, SIDEBAR_GAP, SIDEBAR_PADDING } from '../app-layout.ts
 export const LAYER_ROW_HEIGHT = 32;
 export const LAYER_ROW_GAP = 2;
 export const LAYER_ROW_STRIDE = LAYER_ROW_HEIGHT + LAYER_ROW_GAP;
+export const LAYER_ORDER_HEIGHT = 36;
 
 /** Shared fixed heading, padded body, and bottom inset for sidebar panels. */
 function panelContent(contentHeight: number, headerHeight = 32, inset = 8) {
@@ -34,9 +35,12 @@ export function layoutEditorPanels(
   const insetY = Math.min(SIDEBAR_PADDING, sidebar.height / 2);
   const availableHeight = Math.max(0, sidebar.height - insetY * 2);
   const contentHeight = Math.max(0, layerCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
-  const desiredLayersHeight = measureTopPanelHeight(Math.min(224, Math.max(LAYER_ROW_HEIGHT, contentHeight)));
-  // Short windows keep room for at least one detail control; each panel scrolls independently.
-  const layersHeight = Math.min(desiredLayersHeight, availableHeight, Math.max(72, Math.floor(availableHeight * 0.4)));
+  const desiredLayersHeight = measureTopPanelHeight(LAYER_ORDER_HEIGHT + Math.min(224, Math.max(LAYER_ROW_HEIGHT, contentHeight)));
+  // A detail row and its trailing content inset must fit, including the last row
+  // at maximum scroll; each panel still scrolls independently on short windows.
+  const roomForDetail = Math.max(measureTopPanelHeight(LAYER_ORDER_HEIGHT), availableHeight - SIDEBAR_GAP - measureTopPanelHeight(40));
+  const layersHeight = Math.min(desiredLayersHeight, availableHeight, roomForDetail,
+    Math.max(72 + LAYER_ORDER_HEIGHT, Math.floor(availableHeight * 0.4)));
   const gap = Math.min(SIDEBAR_GAP, Math.max(0, availableHeight - layersHeight));
   const common = { x: sidebar.x + insetX, width: Math.max(0, sidebar.width - insetX * 2) };
   return {

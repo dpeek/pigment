@@ -4,11 +4,19 @@ import type { Paint } from '../core/paint';
 import type { UiRect } from '../ui';
 
 export function paintSwatch(id: string, bounds: Rect, paint: Paint, cornerRadius = 2, tint?: Color): UiRect {
+  // A compact material preview keeps glass identifiable without refracting the inspector.
+  const fill: Paint = paint.type === 'liquid-glass' ? {
+    type: 'linear-gradient', start: { x: 0, y: 0 }, end: { x: bounds.width, y: bounds.height },
+    colors: [
+      { r: 0.8 + paint.color.r * 0.2, g: 0.8 + paint.color.g * 0.2, b: 0.8 + paint.color.b * 0.2, a: paint.color.a },
+      { r: 0.25 + paint.color.r * 0.3, g: 0.25 + paint.color.g * 0.3, b: 0.25 + paint.color.b * 0.3, a: paint.color.a },
+    ],
+  } : paint.type === 'linear-gradient'
+    ? { ...paint, start: { x: 0, y: 0 }, end: { x: bounds.width, y: 0 } } : paint;
   return {
     type: 'rect', id, ...bounds, cornerRadius,
     checkerboard: { cellSize: Math.max(3, Math.min(6, bounds.height / 2)), light: 0.65, dark: 0.35 },
-    fill: paint.type === 'linear-gradient'
-      ? { ...paint, start: { x: 0, y: 0 }, end: { x: bounds.width, y: 0 } } : paint,
+    fill,
     // A full-width inset stroke applies the disabled tint inside the same antialiased edge.
     stroke: tint && { width: Math.min(bounds.width, bounds.height) / 2, paint: { type: 'solid', color: tint } },
   };

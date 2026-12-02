@@ -17,7 +17,7 @@ export type TextLabel = {
   transform?: Affine2D;
 };
 
-/** A monochrome vector source, tinted from its rasterized alpha coverage. */
+/** A monochrome vector source, tinted once from its combined path coverage. */
 export type UiIcon = {
   source: IconSource;
   x: number;

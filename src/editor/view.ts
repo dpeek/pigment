@@ -20,13 +20,21 @@ import type { AppearanceChange } from './appearance';
 import { getSelectionBounds } from './selection';
 import { createArrangementPanel } from './arrangement-panel';
 import type { ArrangementAction } from './arrangement';
+import type { OrderingAction } from './ordering';
+import { selectionRoots } from './scene-tree';
 
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
+  selectLayers(ids: readonly string[]): void;
   setTool(tool: EditorTool): void;
   duplicate(): void;
+  frameSelection(): void;
+  unframeSelection(): void;
   deleteSelection(): void;
   arrange(action: ArrangementAction): void;
+  order(action: OrderingAction): void;
+  reorder(ids: readonly string[], insertionIndex: number): void;
+  moveLayers(ids: readonly string[], parentId: string | null, insertionIndex: number): boolean;
   undo(): void;
   redo(): void;
   reset(): void;
@@ -47,6 +55,9 @@ export type EditorViewState = {
   canRedo: boolean;
   hasSelection: boolean;
   selectionCount: number;
+  canFrameSelection?: boolean;
+  canUnframeSelection?: boolean;
+  ordering?: Partial<Record<OrderingAction, boolean>>;
   tool: EditorTool;
   gesture: 'move' | 'resize' | 'rotate' | 'draw' | 'pan' | 'marquee' | null;
   marquee?: Rect;
@@ -59,6 +70,8 @@ export type EditorView = {
   surface: SVGSVGElement;
   readonly overlay: UiOverlay;
   readonly hasUiPointer: boolean;
+  readonly isLayerDragging: boolean;
+  cancelLayerDrag(): boolean;
   setUiOccluders(overlay: UiOverlay, external: readonly Rect[]): void;
   hitUi(point: Point): boolean;
   handleUiPointer(event: PointerEvent): boolean;
@@ -88,9 +101,8 @@ export function createEditorView(actions: EditorActions): EditorView {
   const surface = document.querySelector<SVGSVGElement>('#editor-surface')!;
   const toolbar = createToolbar(surface, actions);
   const layers = createLayersPanel(surface, actions);
-  let layerCount = 0;
-  const properties = createPropertiesInspector(surface, actions, () => layerCount);
-  const arrangement = createArrangementPanel(surface, actions, () => layerCount);
+  const properties = createPropertiesInspector(surface, actions, () => layers.visibleRowCount);
+  const arrangement = createArrangementPanel(surface, actions, () => layers.visibleRowCount);
   const controls = [toolbar, properties, arrangement, layers];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
   let propertyNode: SceneNode | undefined;
@@ -206,7 +218,8 @@ export function createEditorView(actions: EditorActions): EditorView {
     const width = surface.clientWidth;
     const height = surface.clientHeight;
     const occluders = [...external, ...uiLayers(overlay).flatMap((layer) => layer.rectangles)
-      .filter((rect) => ['ui-toolbar', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel'].includes(rect.id))];
+      .filter((rect) => ['ui-toolbar', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel'].includes(rect.id)
+        || rect.id.endsWith('-select-popup'))];
     const size = `${width},${height};${occluders.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`;
     if (size === clipSize) return;
     clipSize = size;
@@ -230,12 +243,18 @@ export function createEditorView(actions: EditorActions): EditorView {
     // Shared GPU chrome must also hide SVG selection graphics above the canvas.
     setUiOccluders: updateClip,
     get hasUiPointer() { return pointerOwner !== undefined; },
+    get isLayerDragging() { return layers.isDragging; },
+    cancelLayerDrag() {
+      const canceled = layers.cancelDrag();
+      if (canceled && pointerOwner?.control === layers) pointerOwner = undefined;
+      return canceled;
+    },
     get overlay() {
       if (!active) return { rectangles: [], labels: [], icons: [] };
       updateProperties();
       return {
         rectangles: [], labels: [], icons: [],
-        layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay)],
+        layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay), ...properties.popupLayers],
       };
     },
     hitUi: (point) => controls.some((control) => control.hit(point)) || hitSidebar(point),
@@ -250,7 +269,8 @@ export function createEditorView(actions: EditorActions): EditorView {
         if (event.type !== 'pointerup') return true;
         // A release over another panel should immediately adopt its hover/cursor.
       }
-      for (const control of controls) {
+      const ordered = properties.hitPopup(pointFromEvent(event)) ? [properties, toolbar, arrangement, layers] : controls;
+      for (const control of ordered) {
         if (!control.handlePointer(event)) continue;
         for (const other of controls) if (other !== control) other.clearHover();
         if (event.type === 'pointerdown') pointerOwner = { control, pointerId: event.pointerId };
@@ -271,6 +291,7 @@ export function createEditorView(actions: EditorActions): EditorView {
       const point = pointFromEvent(event);
       // A captured UI press never moves the document camera. Pinch/modified
       // wheel over controls also stays local rather than zooming the browser.
+      if (!pointerOwner && properties.hitPopup(point)) return properties.handleWheel(event);
       if (pointerOwner || toolbar.hit(point)
         || ((event.ctrlKey || event.metaKey) && layers.hit(point))) {
         event.preventDefault();
@@ -282,17 +303,15 @@ export function createEditorView(actions: EditorActions): EditorView {
     },
     clearUiHover() { for (const control of controls) control.clearHover(); },
     update(scene, selectedIds, state, camera) {
-      layerCount = scene.children.length;
       active = state.active !== false;
       if (!active) pointerOwner = undefined;
       const controlState = active ? state : {
         ...state, gesture: 'pan' as const, hasSelection: false, selectionCount: 0,
       };
       toolbar.update(controlState);
-      arrangement.update(controlState);
       layers.update(scene, selectedIds, controlState);
-      const selectionIds = new Set(selectedIds);
-      const nodes = scene.children.filter((candidate) => selectionIds.has(candidate.id));
+      arrangement.update(controlState);
+      const nodes = selectionRoots(scene, selectedIds).map(({ world }) => world);
       const liveIds = new Set(nodes.map((candidate) => candidate.id));
       const node = nodes.length === 1 ? nodes[0] : undefined;
       surface.dataset.selectedId = node?.id ?? '';

@@ -205,10 +205,11 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
         buttons.push({ id: `editor-${target}-toggle`, target, kind: 'toggle', bounds: toggleBounds,
           visible: !!node && fieldFitsClip(toggleBounds, clip), disabled,
           label: `${enabled ? 'Disable' : 'Enable'} ${title.toLowerCase()}` });
-        const gradient = node && getPaint(node, target)?.type === 'linear-gradient';
+        const paintType = node && getPaint(node, target)?.type;
+        const paintName = paintType === 'linear-gradient' ? 'linear gradient' : paintType === 'liquid-glass' ? 'liquid glass' : 'solid';
         buttons.push({ id: `editor-${target}-paint`, target, kind: 'paint', bounds: section.input,
           visible: !!node && section.input.width >= 40 && fieldFitsClip(section.input, clip),
-          disabled: disabled || !enabled, label: target === 'shadow' ? 'Drop shadow color' : `${title} paint, ${gradient ? 'linear gradient' : 'solid'}` });
+          disabled: disabled || !enabled, label: target === 'shadow' ? 'Drop shadow color' : `${title} paint, ${paintName}` });
       }
       for (const [id, element] of semanticButtons) {
         const button = buttons.find((candidate) => candidate.id === id);
@@ -298,7 +299,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
           rectangles.push(paintSwatch(`${button.id}-color`, box, paint, 2, tint));
           if (showLabel) {
             const text = button.target === 'shadow' ? colorToHex(getPaintColor(node, 'shadow'))
-              : paint.type === 'linear-gradient' ? 'Linear' : 'Solid';
+              : paint.type === 'linear-gradient' ? 'Linear' : paint.type === 'liquid-glass' ? 'Glass' : 'Solid';
             labels.push({ text, x: x + 36, y: y + height / 2, font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
           }
         }

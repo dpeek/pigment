@@ -1,5 +1,6 @@
 import { undoGraphic } from './undo';
 import { selectGraphic } from './select';
+import { frameGraphic, unframeGraphic } from './frame';
 import { rectangleGraphic } from './rectangle';
 import { textGraphic } from './text';
 import { lineHeightGraphic } from './line-height';
@@ -21,6 +22,7 @@ import { alignCenterYGraphic } from './arrange-align-center-y';
 import { alignBottomGraphic } from './arrange-align-bottom';
 import { distributeXGraphic } from './arrange-distribute-x';
 import { distributeYGraphic } from './arrange-distribute-y';
+import { bringForwardGraphic, sendBackwardGraphic, bringToFrontGraphic, sendToBackGraphic } from './layer-ordering';
 import { editorGraphic } from './editor';
 import { iconsGraphic } from './icons';
 import { snapGraphic } from './snap';
@@ -37,7 +39,8 @@ const path = (graphic: VectorGraphic): IconSource => ({ kind: 'path', graphic })
 
 /** Lower-kebab-case semantic IDs are shared by the catalog, components, and layouts. */
 const sources = {
-  select: path(selectGraphic), rectangle: path(rectangleGraphic), text: path(textGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
+  select: path(selectGraphic), rectangle: path(rectangleGraphic), frame: path(frameGraphic), unframe: path(unframeGraphic),
+  text: path(textGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
   undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
   rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
   'line-height': path(lineHeightGraphic),
@@ -45,6 +48,8 @@ const sources = {
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),
   'distribute-x': path(distributeXGraphic), 'distribute-y': path(distributeYGraphic),
+  'bring-forward': path(bringForwardGraphic), 'send-backward': path(sendBackwardGraphic),
+  'bring-to-front': path(bringToFrontGraphic), 'send-to-back': path(sendToBackGraphic),
   editor: path(editorGraphic), icons: path(iconsGraphic),
   snap: path(snapGraphic),
   'handles-free': path(handlesFreeGraphic), 'handles-aligned': path(handlesAlignedGraphic),

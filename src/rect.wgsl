@@ -49,6 +49,11 @@ struct VertexOutput {
   @location(7) @interpolate(flat) strokeGradient: vec4f,
   @location(8) @interpolate(flat) blurAndOpacity: vec2f,
   @location(9) @interpolate(flat) checkerboard: vec3f,
+  @location(10) @interpolate(flat) basis: vec4f,
+  @location(11) @interpolate(flat) fillGlass: vec3f,
+  @location(12) @interpolate(flat) strokeGlass: vec3f,
+  @location(13) @interpolate(flat) fillOptics: vec4f,
+  @location(14) @interpolate(flat) strokeOptics: vec4f,
 }
 
 @vertex
@@ -66,6 +71,10 @@ fn vertexMain(
   @location(9) strokeGradient: vec4f,
   @location(10) blurAndOpacity: vec2f,
   @location(11) checkerboard: vec3f,
+  @location(12) fillGlass: vec3f,
+  @location(13) strokeGlass: vec3f,
+  @location(14) fillOptics: vec4f,
+  @location(15) strokeOptics: vec4f,
 ) -> VertexOutput {
   var output: VertexOutput;
   output.color0 = color0;
@@ -77,6 +86,11 @@ fn vertexMain(
   output.strokeGradient = strokeGradient;
   output.blurAndOpacity = blurAndOpacity;
   output.checkerboard = checkerboard;
+  output.basis = basis;
+  output.fillGlass = fillGlass;
+  output.strokeGlass = strokeGlass;
+  output.fillOptics = fillOptics;
+  output.strokeOptics = strokeOptics;
 
   let quad = paddedQuad(rect, basis, blurAndOpacity.x);
   if (!quad.drawable) {
@@ -134,8 +148,7 @@ fn checkerShade(point: vec2f, size: vec2f, pixelSize: vec2f, checker: vec3f) -> 
   return mix(checker.z, checker.y, lightFraction);
 }
 
-@fragment
-fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+fn rectangleColor(input: VertexOutput, fill: vec4f, stroke: vec4f) -> vec4f {
   let outerDistance = roundedRectDistance(input.paintPoint, input.shape.xy, input.shape.z);
   let innerDistance = insetRoundedRectDistance(
     input.paintPoint, input.shape.xy, input.shape.z, input.shape.w,
@@ -153,8 +166,6 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   if (blurWidth > 0.0) {
     coverage = smoothstep(vec2f(0), vec2f(1), coverage);
   }
-  let fill = sampleLinearGradient(input.paintPoint, input.gradient.xy, input.gradient.zw, input.color0, input.color1);
-  let stroke = sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
   let dither = canvasDither(input.position.xy);
   if (blurWidth > 0.0) {
     let outerFade = coverage.x > 0.0 && coverage.x < 1.0;
@@ -174,5 +185,12 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   }
   let displayStroke = ditherPaint(stroke, input.strokeColor0, input.strokeColor1, dither);
   return compositeStroke(displayFill, displayStroke, coverage.x, coverage.y) * input.blurAndOpacity.y;
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+  let fill = sampleLinearGradient(input.paintPoint, input.gradient.xy, input.gradient.zw, input.color0, input.color1);
+  let stroke = sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
+  return rectangleColor(input, fill, stroke);
 }
 

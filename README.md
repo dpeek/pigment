@@ -6,10 +6,41 @@ The editor supports rectangles, text, and icons from the shared catalogue.
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
 
+Open `/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
+card, pill, or orb across the colorful artwork to see the background bend through it.
+Choose **Glass** in a rectangle's Fill or Stroke picker to apply the same paint to
+your own shapes. The color controls its tint; opacity fades the whole effect.
+The demo uses actual scene pixels behind each shape, with a clear center, a broad
+bend and narrow rolled bevel, RGB dispersion, and white surface reflections.
+The optics take inspiration from [liquidGL](https://github.com/naughtyduk/liquidGL);
+see [the source attribution and MIT notice](docs/licenses/liquidGL.txt).
+It is a visual experiment, not a physical
+glass simulation. A glass stroke samples preceding layers, including the shape's
+shadow, before its own fill is drawn. Text and icons retain solid paints.
+
+The scene API also accepts `{ type: 'liquid-glass', color, refraction: 12, blur: 1.5 }`.
+Refraction and blur are measured in local CSS pixels; omitting them uses those defaults.
+Optional paint settings tune the lens without adding inspector controls:
+
+| Setting | Default | Range | Effect |
+| --- | --- | --- | --- |
+| `bevelWidth` | `0.18` | `0.02–0.5` | Fraction of the shorter side occupied by the bevel |
+| `magnification` | `1` | `1–2` | Enlargement around the shape center |
+| `dispersion` | `0.035` | `0–0.25` | Color separation along the refraction vector |
+| `specular` | `1` | `0–2` | White reflections and edge highlights; zero disables lighting |
+
+White tint preserves the backdrop; colored tints dye transmission before highlights.
+The blur uses the same stable disk filter for each dispersed color channel and follows
+the shape's full transform. Lighting is fixed, so identical frames stay identical.
+Each glass shape snapshots the full canvas behind it and starts another render pass;
+this demo favors correct overlapping layers over performance with hundreds of lenses.
+Reloading restores the demo, and **Reset** restores its initial scene through the usual
+undo history. Leave off `?demo=glass` to open the original example.
+
 Use the **Editor / Icons / Components** icon buttons in the left dock to switch screens; hover
 to see their labels or use Up/Down while focused to switch. **Icons** shows the
 shared icon catalog in a responsive grid, with semantic names below each icon.
-It uses the same WebGPU renderer, browser-rasterized vector icons, and text as the editor.
+It uses the same WebGPU renderer, direct vector icons, and browser-rendered text as the editor.
 All icons are stored as editable path data. Each card shows one icon and its
 lower-kebab-case ID, such as `corner-radius` or `align-center-x`. Components and
 layouts reference these same IDs, checked by the `IconId` type and resolved through
@@ -166,7 +197,9 @@ their relative stacking order and become the new selection.
 deletion is one undo step, and undo restores the previous selection as well.
 
 Click within a layer's bounds or choose it in **Layers** to select it.
-**Shift-click** a shape or layer to add it to or remove it from the selection.
+**Shift-click** a canvas shape to add it to or remove it from the selection.
+In **Layers**, **Shift-click** selects the range from the last clicked row, and
+**⌘/Ctrl-click** adds or removes individual layers.
 Drag empty canvas to draw a marquee that selects intersecting shapes; **Shift-drag**
 adds those shapes to the existing selection. Marquee selection follows each shape's
 rotated logical bounds, including unfilled interiors. It is independent of camera zoom.
@@ -295,17 +328,19 @@ offsets, and blur. The default is black at 32% opacity, 4 units down, with 12
 units of blur. Offsets and blur use the shape's local units and follow its
 transform and canvas zoom. Switching the shadow off retains its settings.
 
-Click the Fill or Stroke paint input to open the shared WebGPU paint editor. **Solid** and **Linear**
-switch paint type. Linear shows a gradient preview and **Start** / **End** stop selectors;
+Click the Fill or Stroke paint input to open the shared WebGPU paint editor. **Solid**, **Linear**,
+and **Glass** switch paint type. Linear shows a gradient preview and **Start** / **End** stop selectors;
 the selected stop uses the same inline saturation/brightness, hue, and opacity controls
 as a solid paint. Editing one stop preserves the other and the gradient's coordinates.
 Keyboard focus exposes buttons and native range controls for the same actions.
 
-Each shape remembers its last solid and linear paints separately for Fill and Stroke.
-Switching back restores those settings, including gradient direction and stop alpha.
-On the first switch, Solid uses the gradient's first stop; Linear makes a horizontal
-fade from the solid color to transparent. Remembered gradient endpoints resize with
-the shape, and duplicates own copies of both modes. Mode memory lives in the document
+Each shape remembers its previous paint separately for Fill and Stroke. Switching
+directly back restores those settings, including gradient direction and stop alpha;
+visiting a third mode replaces the older remembered paint. On the first switch,
+Solid and Glass use the current color or gradient's first stop; Linear makes a
+horizontal fade from that color to transparent. Glass uses the color as a subtle
+tint and alpha as the whole effect's opacity. Remembered gradient endpoints resize
+with the shape, and duplicates own copies of both paints. Mode memory lives in the document
 alongside the active paint and participates in undo; reloading still resets the example.
 
 **Done**, **Enter**, or clicking outside commits the entire paint editor session as
@@ -323,6 +358,14 @@ input occupies the value's screen bounds only during editing, providing caret,
 selection, clipboard, and IME composition. The GPU value is hidden during that time.
 Idle inputs remain visually hidden semantic controls for keyboard accessibility;
 active drafts are separate from numeric document state.
+
+`src/ui/select.ts` is a reusable WebGPU select for string values and labels, with
+optional icons and a placeholder. Its owner supplies options and `onChange`, updates
+the value and field bounds, and paints `popupLayers` above other controls. The icon
+catalogue selector is a small adapter over this component. A semantic combobox and
+listbox provide one tab stop; arrows, Home/End, Page Up/Down and typing navigate the
+menu, Enter or Space accepts, and Escape cancels. The popup scrolls independently
+and closes on outside clicks, focus loss, or changes to its owning selection.
 
 The panels use a small, pure layout engine in `src/core/layout.ts`. Properties'
 geometry and paint sections are rows and columns of named boxes, with padding, gaps, and
@@ -360,8 +403,8 @@ The editor owns a cloned scene, while the active tool, selection, pointer gestur
 stay outside scene nodes. SVG draws the editor handles above the WebGPU canvas;
 the actual shapes, toolbar, layers, properties, and arrangement panels render in WebGPU. The toolbar is a separate
 screen-space UI drawing list, using the same rectangle pipeline for its panel and
-button states. Its monochrome icons live in `src/icons/` and rasterize with Canvas2D
-at the canvas's backing resolution from plain vector data. Duplicate and Delete
+button states. Its monochrome icons live in `src/icons/` and render directly in
+the final WebGPU target from plain vector data. Duplicate and Delete
 appear in the toolbar only while at least one shape is
 selected. Hover and keyboard-focus tooltips display the action names and their
 keyboard shortcuts, using Command on macOS and Control elsewhere. Reset has no
@@ -372,25 +415,28 @@ button for 400 ms opens it. Moving across nearby buttons updates it immediately,
 with 150 ms to cross gaps. Keyboard focus shows it immediately. The tooltip tries
 the opposite side when its preferred side would run past the canvas edge.
 
-`src/raster-renderer.ts` shares a textured-quad pipeline and a bounded texture
-cache between icons and complete text runs. UI labels center the space between
+`src/raster-renderer.ts` routes icons to direct Slug rendering and draws complete
+text runs through a textured-quad pipeline with a bounded texture cache. UI labels center the space between
 the font’s cap height and alphabetic baseline in each row. The browser measures
 that space with `text-box-trim: trim-both` and `text-box-edge: cap alphabetic`
-and caches it per font. Canvas2D shapes each run and measures its full ink
-coverage. Icon geometry goes through `Path2D` and Canvas2D fill/stroke
-operations. The shader reads alpha coverage and
-applies the current UI color, so hover and selection changes reuse the texture.
-Cache keys include the source, raster size, and backing scale (plus font settings
-for text), with text entries invalidated when fonts load. Icons require no SVG
-assets, image decoding, or temporary object URLs.
+and caches it per font. Canvas2D shapes each text run and measures its full ink
+coverage. The text shader reads cached alpha coverage and applies the current UI
+color, so hover and selection changes reuse the texture. Text cache keys include
+the source, raster size, backing scale and font settings; entries are invalidated
+when fonts load. Direct icons retain prepared curve geometry and evaluate
+coverage, tint and opacity in the final render pass. The optional Canvas2D and
+Slug mask backends instead cache icon coverage textures for comparison. Icons
+require no SVG assets, image decoding, or temporary object URLs.
 
 `src/core/path.ts` defines a small, renderer-independent vector format: `move`,
 `line`, `cubic`, and `close` commands, grouped into shapes with optional fill rules
 and centered strokes. A graphic has a local viewBox; its source retains the Bézier
-control points. `src/path-raster.ts` is the browser adapter, with no SVG serialization,
-image decoding, tessellation, or GPU resources in the path data. Geometry and stroke
-edits change a canonical content key and regenerate coverage; placement and tint do
-not. The icon's viewBox maps into its requested size and clips at the viewport.
+control points. `src/core/slug-path.ts` prepares geometry for the Slug backends;
+`src/path-raster.ts` is the optional browser adapter. The path data contains no SVG
+serialization, image decoding, tessellation, or GPU resources. Geometry and stroke
+edits change a canonical content key and rebuild prepared geometry or cached masks;
+placement and tint reuse those resources. The icon's viewBox maps into its
+requested size and clips at the viewport.
 The icon `.ts` files preserve the originals' separate strokes and contours, with
 circular arcs approximated by cubic segments of at most 90 degrees. Small authoring
 helpers in `src/icons/path-helpers.ts` expand circles and rounded rectangles into
@@ -399,14 +445,61 @@ Pure point editing, handle constraints, segment insertion, hit testing, and dele
 live in `src/core/path-edit.ts`, `path-handles.ts`, `path-segments.ts`, `path-hit.ts`,
 and `path-delete.ts`. `path-pen.ts` builds new contours, and `path-appearance.ts`
 edits their paint settings. Handle modes belong to the endpoint of a path command and
-travel with its geometry. History includes modes in its edit key; raster coverage
-keys exclude them, so a constraint-only change reuses the same texture.
+travel with its geometry. History includes modes in its edit key; rendering cache
+keys exclude them, so a constraint-only change reuses prepared geometry or masks.
 
-The layers panel lists frontmost shapes first. Click a row to select its shape, or
-Shift-click to toggle it in the selection;
-scroll the list or drag its scrollbar when it overflows. Its heading stays fixed
+The layers panel lists frontmost shapes first. Click a row to select its shape.
+**Frame selection** in the toolbar, or **⌘/Ctrl+Alt+G**, wraps selected siblings
+in a transparent frame without changing their canvas positions. The frame takes
+the frontmost selected layer's stacking position, and its children retain their
+relative order. Expand or collapse frames with their disclosure arrows; keyboard
+Left/Right collapses, expands, or navigates between parents and children.
+Double-click a frame on the canvas to edit inside it, or select a child in Layers.
+New shapes are created in the frame being edited. **Escape** returns to its parent.
+Moving or rotating a frame carries its contents; resizing changes only its fixed
+bounds. Children remain visible outside those bounds. Duplicate creates a complete
+independent subtree, and delete, undo, and redo operate on the whole subtree.
+**Unframe selection** in the toolbar, or **⌘/Ctrl+Shift+G**, removes selected frames
+and promotes their children into each frame's exact stacking position. Canvas
+position, size, rotation, and shear stay unchanged, and the promoted children become
+selected. Multiple frames can be removed in one undo step; other selected layers
+remain selected. If both a frame and its descendant are selected, only the outer
+frame is removed, preserving nested frames for another Unframe action. Empty frames
+are removed without creating replacement layers.
+
+**Shift-click** selects every row between the anchor and the clicked row, including
+both ends, using the currently visible tree rows. Repeated Shift-clicks extend or
+shrink the range from the same anchor.
+**⌘/Ctrl-click** toggles an individual row and sets a new anchor;
+**⌘/Ctrl+Shift-click** adds a range to the existing selection.
+Scroll the list or drag its scrollbar when it overflows. Its heading stays fixed
 while rows and text clip to the list's viewport. Keyboard focus
 can move through rows with the arrow keys, Home, and End; Enter or Space selects.
+The Arrange controls beneath the Layers heading change stacking order:
+**⌘/Ctrl+]** brings the selection forward one step, and **⌘/Ctrl+[** sends it backward.
+Add **Shift** to bring it to the front or send it to the back. Multiple selected layers
+keep their relative order; each selected run moves past one neighboring layer for a
+single step. Ordering preserves geometry and selection and takes one undo step.
+Commands disable when they cannot change the order. Framing and the Arrange commands
+require selected layers to share a parent; selected descendants of a selected frame
+travel with that frame and are not transformed a second time.
+Drag a layer row to reorder it at the insertion line. Dragging a selected row moves
+the entire selection together in its existing stacking order; dragging an unselected
+row moves just that layer. Hold near the top or bottom of the list to scroll while
+dragging. The canvas keeps its current order until release, and the drop takes one
+undo step. **Escape**, **Undo** during the drag, or releasing outside the list cancels
+the move without changing the document or selection.
+
+Drop onto the middle of a frame row to move layers inside it, above its existing
+contents. The frame highlights and the drag badge names the destination. Drop near
+the top or bottom of a frame row to place layers before or after its whole subtree.
+Between rows, the insertion line shows the destination hierarchy level; move left
+at a shared boundary to move layers out to a parent or the scene root. A collapsed
+destination expands after a successful drop. Selected layers can come from different
+parents and move together in their existing painter order. Reparenting preserves
+the complete canvas transform, including rotation, scale, and shear. Frames carry
+all their descendants, and drops into their own descendants are rejected. Each drop
+is one undo step, restoring hierarchy, selection, and editing scope together.
 Panel, list-row, and scroll-container helpers live in `src/ui/`, and scrolling stays
 outside the document and undo history.
 
@@ -464,7 +557,7 @@ when packing GPU buffers. The shared WGSL affine helper is used by both the vert
 shader and a compute-based comparison test; numerical agreement is checked with
 an explicit tolerance, not assumed to be bit-for-bit identical.
 
-Paints can be solid or two-stop linear gradients:
+Paints can be solid, two-stop linear gradients, or liquid glass (described above):
 
 ```ts
 fill: {
@@ -491,12 +584,13 @@ uses the existing numeric render-target channel space; this is not linear-light
 color interpolation, and gamma/color-space conversion is not implemented yet.
 
 The renderer represents solid paints with identical stops and a zero-length axis.
-Both paint variants use the same pipeline and the same sampling helper.
+Solids and gradients use the same pipeline and sampling helper. Glass uses a
+separate fragment entry point with the preceding scene as a sampled texture.
 The fragment shader reduces visible bands in gradients and soft shadows with
 ordered dithering. An 8×8 pattern of physical pixels mixes neighboring color
 levels to approximate intermediate shades. The pattern stays fixed between frames.
 
-Rectangles can also have an inset stroke, using either paint type:
+Rectangles can also have an inset stroke, using any paint type:
 
 ```ts
 stroke: {
@@ -516,8 +610,8 @@ Omit `fill` for an outline with a transparent center. A stroke paints over any f
 beneath it, so translucent strokes reveal the fill. The shader partitions the outer
 coverage between the interior and border before combining their colors, avoiding a
 seam or doubled opacity at the outer antialiased edge. Omit both paints for an invisible
-node that remains selectable through its bounds or the layer list. Borders add no
-triangles or draw calls.
+node that remains selectable through its bounds or the layer list. Solid and gradient
+borders add no triangles or draw calls.
 
 ```sh
 npm run check   # TypeScript checks
@@ -533,6 +627,33 @@ use explicit pixel widths; they do not test rasterizer derivatives or exact pixe
 The same page also checks rendered gradient and shadow pixels, their local average
 color, and consistency across frames.
 
+Icons use **Slug direct rendering** by default, preparing paths in TypeScript and
+evaluating coverage with WGSL in the final WebGPU render target. Open `/#icons`
+for the catalogue. Compound icons combine coverage before applying tint and
+opacity once, avoiding per-icon mask textures and their resolution cap, including
+under rotation and shear. For comparison, `/?paths=canvas` selects Canvas2D masks,
+`/?paths=slug` selects Slug masks, and `/?paths=slug-direct` explicitly selects the
+default. Ordinary editor/UI text still uses browser layout and rasterization in
+all three modes.
+
+Open `/test/slug.html` for the three-way fixture deck, zoom/rotation/opacity controls,
+magnified edges, shaped Inter glyphs, correctness checks and bounded CPU/GPU benchmarks.
+GPU timings use optional asynchronous timestamp queries and explicitly report
+unavailability; they sum render-pass execution, excluding transfers and presentation.
+Its **Benchmark fixed-size strokes** button isolates 100 unique 72px strokes that
+fit the caches. `npm run bench:slug-strokes` measures pure geometry preparation
+separately, without GPU packing or rendering.
+Coverage and Slug geometry use byte-budget LRU caches (32 MiB and 16 MiB by
+default), protecting the submitted frame's working set before evicting inactive
+resources. Renderer statistics expose retained/accounted bytes, evictions and
+transient work; the GPU checks include 1,000-path reuse and low-budget pressure.
+Use `?dpr=1` or `?dpr=2` on that page to compare fixed backing scales. Its font
+specimen uses `text-shaper` and bundled font bytes, without DOM text measurement.
+The general GPU verification page also runs the Slug correctness checks at both
+backing scales. See [the POC report](docs/slug-poc.md) for scope, measurements and
+remaining work; [Slug attribution](docs/licenses/slug.txt) and the font's
+[OFL license](public/fonts/Inter-OFL.txt) accompany the sources.
+
 - `src/core/geometry.ts` — Points, rectangles, affine transforms and inverses, bounds, and intersections.
 - `src/core/camera.ts` — Document/screen conversion, panning, and anchored zoom.
 - `src/core/layout.ts` — Pure row/column measurement and arrangement into named rectangles.
@@ -543,6 +664,7 @@ color, and consistency across frames.
 - `src/core/stroke.ts` — Inset stroke data, inner distance, coverage partition, and compositing.
 - `src/scene.ts` — `Scene` and `RectNode` types.
 - `src/example-scene.ts` — Editable example content.
+- `src/liquid-glass-scene.ts` — Editable liquid-glass demo, opened with `?demo=glass`.
 - `src/editor/geometry.ts` — Pure picking and gesture transforms.
 - `src/editor/resize-snapping.ts` — Constraint-aware corner and edge resize snapping.
 - `src/editor/selection.ts` — Combined selection bounds and transformed marquee intersections.
@@ -552,6 +674,8 @@ color, and consistency across frames.
 - `src/editor/editor.ts` — Pointer/keyboard interactions, editable scene, and undo history.
 - `src/editor/view.ts` — SVG selection handles, UI composition, and input routing.
 - `src/editor/layers-panel.ts` — GPU layer picker and scrolling.
+- `src/editor/scene-tree.ts` — Hierarchy traversal, world transforms, framing, and subtree edits.
+- `src/editor/layer-drop.ts` — Frame nesting and hierarchy-aware insertion targets.
 - `src/editor/layers-layout.ts` — Panel layout, visible layer ranges, and row hit testing.
 - `src/editor/panel-layout.ts` — Top-panel anchoring and shared heading/body layout.
 - `src/editor/toolbar-layout.ts` — Measured action groups, shortcut labels, and toolbar hit testing.
@@ -562,6 +686,8 @@ color, and consistency across frames.
 - `src/editor/paint-controls.ts` — Fill, stroke, and drop shadow controls and their shared color picker.
 - `src/ui/color-picker.ts` — GPU Solid/Linear paint editor with native keyboard semantics.
 - `src/ui/color-picker-layout.ts` — Measured paint popup content, anchoring, and control bounds.
+- `src/ui/select.ts` — Generic GPU select, keyboard navigation, scrolling, and combobox semantics.
+- `src/ui/select-layout.ts` — Anchored select popup placement, visible rows, and hit testing.
 - `src/ui/tooltip.ts` — App-wide tooltip timing, positioning, and drawing.
 - `src/ui/numeric-field.ts` — GPU numeric fields, native text editing, and label scrubbing.
 - `src/ui.ts` — Ordered UI drawing layers with optional clipping.
@@ -569,6 +695,7 @@ color, and consistency across frames.
 - `src/rect.wgsl` — Padded rectangle quads, antialiased coverage, and paint sampling.
 - `src/shaders/affine.wgsl` — Shared GPU implementation of the affine calculation.
 - `src/shaders/paint.wgsl` — Shared GPU gradient projection and color interpolation.
+- `src/shaders/glass.wgsl` — Backdrop refraction, softening, and glass edge lighting.
 - `src/shaders/shapes.wgsl` — Shared GPU rounded-shape distance and coverage.
 - `src/shaders/stroke.wgsl` — Shared GPU inset geometry, coverage, and compositing.
 - `src/main.ts` — Startup, frame loop, and errors.

@@ -35,7 +35,7 @@ fn vertexMain(
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-  // The browser supplies text or SVG coverage; the caller supplies its color.
+  // Browser text/reference paths or Slug supply coverage; tint is applied once per graphic.
   let alpha = textureSample(maskTexture, maskSampler, input.uv).a * input.color.a;
   return vec4f(input.color.rgb * alpha, alpha);
 }

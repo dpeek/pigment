@@ -18,7 +18,26 @@ export type LinearGradientPaint = {
   colors: readonly [Color, Color];
 };
 
-export type Paint = SolidPaint | LinearGradientPaint;
+/** Backdrop lens for rectangle paints. Alpha controls the entire glass effect. */
+export type LiquidGlassPaint = {
+  type: 'liquid-glass';
+  /** RGB supplies a subtle tint; alpha is the effect opacity. */
+  color: Color;
+  /** Refraction distance in local CSS pixels; defaults to 12. */
+  refraction?: number;
+  /** Backdrop blur radius in local CSS pixels; defaults to 1.5. */
+  blur?: number;
+  /** Bevel width as a fraction of the shorter side; defaults to 0.18 (0.02–0.5). */
+  bevelWidth?: number;
+  /** Centered lens magnification; defaults to 1 (1–2). */
+  magnification?: number;
+  /** RGB dispersion along the refraction vector; defaults to 0.035 (0–0.25). */
+  dispersion?: number;
+  /** White surface reflections and edge glints; defaults to 1 (0–2). */
+  specular?: number;
+};
+
+export type Paint = SolidPaint | LinearGradientPaint | LiquidGlassPaint;
 
 /** Project onto the gradient axis and clamp; a zero-length axis selects stop 0. */
 export function gradientPosition(point: Point, start: Point, end: Point): number {
@@ -30,10 +49,11 @@ export function gradientPosition(point: Point, start: Point, end: Point): number
   return Math.max(0, Math.min(1, projection));
 }
 
-/** Evaluate a paint in local coordinates, returning premultiplied RGBA. */
+/** Evaluate a paint locally. Glass falls back to its tint without a rendered backdrop. */
 export function samplePaint(paint: Paint, point: Point): PremultipliedColor {
   switch (paint.type) {
-    case 'solid': return premultiply(paint.color);
+    case 'solid':
+    case 'liquid-glass': return premultiply(paint.color);
     case 'linear-gradient':
       return interpolateColors(paint.colors[0], paint.colors[1], gradientPosition(point, paint.start, paint.end));
   }

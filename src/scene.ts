@@ -17,7 +17,7 @@ export const DEFAULT_DROP_SHADOW = {
   offsetX: 0, offsetY: 4, blur: 12, color: { r: 0, g: 0, b: 0, a: 0.32 },
 } as const satisfies DropShadow;
 
-/** Geometry is in local CSS pixels; the optional transform maps it into the scene. */
+/** Geometry is in local CSS pixels; the optional transform maps it into its parent. */
 type NodeBounds = Rect & {
   id: string;
   /** Omitted means identity. Transforms act about the local origin. */
@@ -30,7 +30,7 @@ export type RectNode = NodeBounds & {
   cornerRadius?: number;
   /** Omit for an outline without a fill. */
   fill?: Paint;
-  /** Last settings for the inactive paint mode; retained across Solid/Linear switches. */
+  /** Last inactive paint; switching back restores its settings. */
   fillAlternate?: Paint;
   /** False hides the fill while retaining its paint for later re-enabling. */
   fillEnabled?: boolean;
@@ -68,7 +68,18 @@ export type IconNode = NodeBounds & {
   fillEnabled?: boolean;
 };
 
-export type SceneNode = RectNode | TextNode | IconNode;
+/**
+ * Transparent, fixed bounds around a subtree. Children inherit only the frame's
+ * transform: changing its x/y/width/height resizes the bounds without moving or
+ * scaling their contents. Frames do not clip overflowing children.
+ */
+export type FrameNode = NodeBounds & {
+  type: 'frame';
+  /** Painter's order within this frame. */
+  children: SceneNode[];
+};
+
+export type SceneNode = RectNode | TextNode | IconNode | FrameNode;
 
 export type Scene = {
   /** Drawn as a viewport-sized rectangle before the children. */

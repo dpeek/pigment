@@ -38,7 +38,7 @@ export type PaintSectionLayout = {
 export type PaintControlsLayout = {
   bounds: Rect;
   sections: {
-    fill: PaintSectionLayout;
+    fill?: PaintSectionLayout;
     stroke?: PaintSectionLayout & { strokeWidth: NumericFieldLayout };
     shadow?: PaintSectionLayout & Record<ShadowDimension, NumericFieldLayout>;
   };
@@ -62,7 +62,7 @@ function paintSection(target: AppearanceTarget, extraRows: LayoutNode[] = []): L
 }
 
 function propertiesContent(type: SceneNode['type']): LayoutNode {
-  const sections = [paintSection('fill')];
+  const sections = type === 'frame' ? [] : [paintSection('fill')];
   if (type === 'rect') sections.push(
     paintSection('stroke', [fieldBox('stroke-width')]),
     paintSection('shadow', [
@@ -107,7 +107,7 @@ export function layoutPropertiesPanel(
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
   const appearance: PaintControlsLayout = {
     bounds: findLayout(content, 'appearance').bounds,
-    sections: { fill: paintBounds(content, 'fill') },
+    sections: type === 'frame' ? {} : { fill: paintBounds(content, 'fill') },
   };
   if (type === 'rect') {
     appearance.sections.stroke = { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') };

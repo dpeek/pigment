@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pigment · Slug comparison</title>
+    <style>
+      :root { color-scheme: dark; font: 14px/1.5 system-ui, sans-serif; background: #10151d; color: #e3eaf4; }
+      body { margin: 0 auto; padding: 24px; max-width: 1440px; }
+      h1 { margin: 0; font-size: 24px; } h2 { font-size: 16px; margin: 0; }
+      p { color: #aebbd0; max-width: 100ch; }
+      a { color: #a3c9ff; } code { font-size: 12px; }
+      .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin: 18px 0; padding: 14px; background: #192231; border-radius: 8px; }
+      label { display: inline-flex; align-items: center; gap: 8px; }
+      input[type=range] { width: 120px; } output { min-width: 42px; font-variant-numeric: tabular-nums; }
+      button, select { color: inherit; background: #25364d; border: 1px solid #49617e; border-radius: 5px; padding: 7px 10px; }
+      button:disabled { opacity: .5; } button { cursor: pointer; }
+      .comparison { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+      figure { margin: 0; min-width: 0; } figcaption { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; }
+      canvas { display: block; width: 100%; height: 480px; border: 1px solid #3d4d62; border-radius: 6px; touch-action: none; cursor: grab; }
+      .zoomed { height: 160px; image-rendering: pixelated; cursor: default; }
+      .legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding-left: 22px; }
+      .legend li { padding: 6px; } .legend small { display: block; color: #aebbd0; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: #192231; border-radius: 6px; font-size: 12px; max-height: 420px; overflow: auto; }
+      #status[data-error=true] { color: #ff9d9d; } .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+      #font-specimen { min-height: 20px; }
+      @media (max-width: 850px) { .comparison, .stats { grid-template-columns: 1fr; } .legend { grid-template-columns: 1fr 1fr; } }
+    </style>
+  </head>
+  <body data-status="loading">
+    <h1>Canvas2D / Slug masks / Slug direct</h1>
+    <p>All three panes use Pigment’s WebGPU renderer. Canvas2D and Slug masks cache icon coverage textures; Slug direct evaluates paths in the final render pass. Rectangles retain their existing shaders. Drag any pane to pan. Click a fixture to inspect its edges below. Open the catalogue with <a href="/?paths=slug#icons">Slug masks</a> or <a href="/?paths=slug-direct#icons">Slug direct</a>.</p>
+    <div class="controls">
+      <label>Zoom <input id="zoom" type="range" min="10" max="800" value="100" /><output id="zoom-value">100%</output></label>
+      <label>Rotation <input id="rotation" type="range" min="-180" max="180" value="0" /><output id="rotation-value">0°</output></label>
+      <label>Opacity <input id="opacity" type="range" min="5" max="100" value="50" /><output id="opacity-value">50%</output></label>
+      <button id="reset">Reset view</button>
+      <button id="verify">Run correctness checks</button>
+    </div>
+    <p id="status" role="status">Loading three backends and the bundled Inter specimen…</p>
+    <p>Backing scale: <a href="/test/slug.html?dpr=1">DPR 1</a> · <a href="/test/slug.html?dpr=2">DPR 2</a> · <a href="/test/slug.html">Display default</a>. Correctness checks exercise both DPR 1 and 2.</p>
+    <div class="comparison">
+      <figure><figcaption><h2>Canvas2D reference</h2><span id="reference-time"></span></figcaption><canvas id="reference" aria-label="Canvas2D reference fixtures"></canvas></figure>
+      <figure><figcaption><h2>Slug masks</h2><span id="slug-time"></span></figcaption><canvas id="slug" aria-label="Slug mask vector fixtures"></canvas></figure>
+      <figure><figcaption><h2>Slug direct</h2><span id="direct-time"></span></figcaption><canvas id="direct" aria-label="Slug direct vector fixtures"></canvas></figure>
+    </div>
+    <p id="font-specimen">The bottom row will render Inter glyph outlines through each backend. Text editing and paragraph layout are outside this POC.</p>
+    <ol id="legend" class="legend"></ol>
+    <div class="comparison">
+      <figure><figcaption><h2>Reference edge detail</h2></figcaption><canvas id="reference-detail" class="zoomed"></canvas></figure>
+      <figure><figcaption><h2>Slug mask edge detail</h2></figcaption><canvas id="slug-detail" class="zoomed"></canvas></figure>
+      <figure><figcaption><h2>Slug direct edge detail</h2></figcaption><canvas id="direct-detail" class="zoomed"></canvas></figure>
+    </div>
+    <div class="controls">
+      <label>Instances <select id="instances"><option selected>100</option><option>1000</option></select></label>
+      <button id="benchmark">Run benchmark</button>
+      <span>640 × 480 for every backend: cold setup, cached transforms, unique paths, edits and zoom.</span>
+    </div>
+    <pre id="bench-results">No benchmark run. CPU submission and GPU timestamp measurements are reported separately. Unsupported GPU timing is shown explicitly.</pre>
+    <div class="controls">
+      <button id="stroke-benchmark">Benchmark fixed-size strokes</button>
+      <span>100 unique 72px stroked shapes, three cold trials per backend; independent of the instance selector.</span>
+    </div>
+    <pre id="stroke-bench-results">No fixed-size stroke benchmark run. This separates Slug geometry preparation, mask encoding and cached-frame CPU costs.</pre>
+    <div class="stats"><pre id="reference-stats"></pre><pre id="slug-stats"></pre><pre id="direct-stats"></pre></div>
+    <p>Inter font © The Inter Project Authors, <a href="/fonts/Inter-OFL.txt">SIL Open Font License 1.1</a>. Font shaping uses text-shaper; neither Slug specimen uses Canvas2D to generate glyph coverage. Editor text outside this outline specimen remains browser-rendered. Canvas2D readback is used for the magnified comparison and correctness checks.</p>
+    <script type="module" src="/test/slug.ts"></script>
+  </body>
+</html>

@@ -13,7 +13,7 @@ import type { ColorTokenId } from '../theme';
 
 type Slider = 'h' | 's' | 'v' | 'a';
 type Press = { pointerId: number; part: ColorPickerPart };
-type Choice = 'solid' | 'linear' | 'start' | 'end';
+type Choice = 'solid' | 'linear' | 'glass' | 'start' | 'end';
 export type PaintPickerChange =
   | { kind: 'paintMode'; mode: Paint['type'] }
   | { kind: 'color'; stop: 0 | 1; color: Color };
@@ -69,7 +69,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     return token && isColorTokenId(token) ? token : undefined;
   }
 
-  function selectedColor(): Color { return paint.type === 'solid' ? paint.color : paint.colors[activeStop]; }
+  function selectedColor(): Color { return paint.type !== 'linear-gradient' ? paint.color : paint.colors[activeStop]; }
 
   function loadColor(): void {
     const color = selectedColor();
@@ -85,6 +85,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       button.hidden = !visible;
       button.disabled = !opened || !visible;
       const active = key === 'solid' ? paint.type === 'solid' : key === 'linear' ? paint.type === 'linear-gradient'
+        : key === 'glass' ? paint.type === 'liquid-glass'
         : paint.type === 'linear-gradient' && activeStop === (key === 'start' ? 0 : 1);
       button.setAttribute('aria-pressed', String(active));
     }
@@ -100,7 +101,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
 
   function preview(): void {
     updateSliders();
-    const next = options.change({ kind: 'color', stop: paint.type === 'solid' ? 0 : activeStop, color: currentColor() });
+    const next = options.change({ kind: 'color', stop: paint.type !== 'linear-gradient' ? 0 : activeStop, color: currentColor() });
     if (!opened) return;
     // Keep the HSV draft while dragging, including hue at zero saturation/brightness.
     paint = next;
@@ -113,7 +114,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       if (paint.type !== 'linear-gradient') return;
       activeStop = choice === 'start' ? 0 : 1;
     } else {
-      const mode = choice === 'solid' ? 'solid' : 'linear-gradient';
+      const mode = choice === 'solid' ? 'solid' : choice === 'glass' ? 'liquid-glass' : 'linear-gradient';
       if (paint.type === mode) return;
       const next = options.change({ kind: 'paintMode', mode });
       if (!opened) return;
@@ -126,7 +127,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
 
   function activateSwatch(token: ColorTokenId): void {
     if (!opened) return;
-    const next = options.change({ kind: 'color', stop: paint.type === 'solid' ? 0 : activeStop, color: { ...themeColor(token) } });
+    const next = options.change({ kind: 'color', stop: paint.type !== 'linear-gradient' ? 0 : activeStop, color: { ...themeColor(token) } });
     if (!opened) return;
     paint = next;
     loadColor();
@@ -159,7 +160,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     options.close(commit);
   }
 
-  for (const [key, label] of [['solid', 'Solid paint'], ['linear', 'Linear gradient paint'], ['start', 'Start stop (0%)'], ['end', 'End stop (100%)']] as const) {
+  for (const [key, label] of [['solid', 'Solid paint'], ['linear', 'Linear gradient paint'], ['glass', 'Liquid glass paint'], ['start', 'Start stop (0%)'], ['end', 'End stop (100%)']] as const) {
     if (options.solidOnly) continue;
     const button = document.createElement('button');
     button.type = 'button';
@@ -252,7 +253,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       anchor = nextAnchor;
       title = nextTitle;
       solidOnly = !!options.solidOnly || mode === 'color';
-      paint = solidOnly && nextPaint.type === 'linear-gradient' ? { type: 'solid', color: { ...nextPaint.colors[0] } } : nextPaint;
+      paint = solidOnly ? { type: 'solid', color: { ...(nextPaint.type === 'linear-gradient' ? nextPaint.colors[0] : nextPaint.color) } } : nextPaint;
       activeStop = 0;
       opened = true;
       semantic.hidden = false;
@@ -262,7 +263,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       doneButton.disabled = false;
       loadColor();
       updateChoices();
-      (solidOnly ? sliders.get('h') : choices.get(paint.type === 'solid' ? 'solid' : 'linear'))!.focus({ preventScroll: true });
+      (solidOnly ? sliders.get('h') : choices.get(paint.type === 'solid' ? 'solid' : paint.type === 'liquid-glass' ? 'glass' : 'linear'))!.focus({ preventScroll: true });
     },
     reposition(nextAnchor: Rect): void { anchor = nextAnchor; },
     close,
@@ -276,7 +277,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       const inside = hovered !== undefined;
       if (inside || pressed) surface.style.cursor = (pressed?.part ?? hovered) === 'sv' ? 'crosshair'
         : ['hue', 'alpha'].includes(pressed?.part ?? hovered ?? '') ? 'ew-resize'
-          : swatchToken(hovered) || ['solid', 'linear', 'start', 'end', 'done'].includes(hovered ?? '') ? 'pointer' : 'default';
+          : swatchToken(hovered) || ['solid', 'linear', 'glass', 'start', 'end', 'done'].includes(hovered ?? '') ? 'pointer' : 'default';
       if (event.type === 'pointerdown') {
         if (!inside) return false;
         if (event.isPrimary && event.button === 0) {
@@ -300,7 +301,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         apply(part, point);
         release();
         if (shouldActivate && part === 'done') requestClose(true);
-        else if (shouldActivate && (part === 'solid' || part === 'linear' || part === 'start' || part === 'end')) activateChoice(part);
+        else if (shouldActivate && (part === 'solid' || part === 'linear' || part === 'glass' || part === 'start' || part === 'end')) activateChoice(part);
         else if (shouldActivate && swatchToken(part)) activateSwatch(swatchToken(part)!);
         return true;
       }
@@ -322,13 +323,13 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       const pureHue = hsvToRgb({ h: hsv.h, s: 1, v: 1 });
       const color = currentColor();
 
-      for (const part of ['solid', 'linear'] as const) {
+      for (const part of ['solid', 'linear', 'glass'] as const) {
         const bounds = current[part];
         if (!bounds) continue;
-        const selected = paint.type === (part === 'solid' ? 'solid' : 'linear-gradient');
+        const selected = paint.type === (part === 'solid' ? 'solid' : part === 'glass' ? 'liquid-glass' : 'linear-gradient');
         rectangles.push({ type: 'rect', id: `ui-paint-picker-${part}`, ...bounds, cornerRadius: 4,
           fill: { type: 'solid', color: themeColor(selected ? 'accent' : hovered === part ? 'hover' : 'field-background') } });
-        if (bounds.width >= 36) labels.push({ text: part === 'solid' ? 'Solid' : 'Linear', font,
+        if (bounds.width >= 36) labels.push({ text: part === 'solid' ? 'Solid' : part === 'glass' ? 'Glass' : 'Linear', font,
           x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, align: 'center', color: themeColor('text') });
       }
       if (paint.type === 'linear-gradient' && current.gradient && current.start && current.end) {
@@ -396,7 +397,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       }
       const focusBounds = focused === 'h' ? current.hue : focused === 'a' ? current.alpha
         : focused === 's' || focused === 'v' ? current.sv
-          : focused === 'solid' || focused === 'linear' || focused === 'start' || focused === 'end' ? current[focused]
+          : focused === 'solid' || focused === 'linear' || focused === 'glass' || focused === 'start' || focused === 'end' ? current[focused]
             : current.swatches.find(({ token }) => token === swatchToken(focused))?.bounds;
       if (focusBounds) rectangles.push({ type: 'rect', id: 'ui-color-picker-focus', x: focusBounds.x - 2, y: focusBounds.y - 2,
         width: focusBounds.width + 4, height: focusBounds.height + 4, cornerRadius: 4,

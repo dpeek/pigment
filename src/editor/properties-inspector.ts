@@ -66,10 +66,7 @@ export function createPropertiesInspector(
     end: actions.endPropertyEdit,
   })]));
   const paints = createPaintControls(surface, actions);
-  const iconSelector = createIconSelector(surface, actions.setIcon);
-  iconSelector.select.addEventListener('pointerdown', (event) => {
-    if (!paints.hitPopup(pointFromEvent(event))) event.stopPropagation();
-  }, { signal: events.signal });
+  const iconSelector = createIconSelector(surface, actions.setIcon, () => paints.closePicker(true));
 
   function getLayout() {
     return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), node?.type);
@@ -82,7 +79,7 @@ export function createPropertiesInspector(
     const displayedNode = visible ? node : undefined;
     const icon = displayedNode?.type === 'icon' ? displayedNode.iconId : undefined;
     const selectorBounds = icon && current.iconSelector && fieldFitsClip(current.iconSelector, current.clip) ? current.iconSelector : undefined;
-    iconSelector.update(icon, selectorBounds, disabled);
+    iconSelector.update(icon, selectorBounds, disabled, displayedNode?.id);
     sizingRegions = displayedNode?.type === 'text' ? current.sizing.filter(({ bounds }) => fieldFitsClip(bounds, current.clip)) : [];
     sizingGroup.hidden = sizingRegions.length === 0;
     for (const [mode, input] of sizingInputs) {
@@ -96,7 +93,7 @@ export function createPropertiesInspector(
       field.update(displayedNode && layout ? getNodeProperty(displayedNode, property) : 0,
         layout, current.clip, disabled, displayedNode?.id, automatic ? 'Auto' : undefined);
     }
-    paints.update(displayedNode, current.appearance, current.clip, current.panel, disabled, editId);
+    paints.update(displayedNode?.type === 'frame' ? undefined : displayedNode, current.appearance, current.clip, current.panel, disabled, editId);
     return current;
   }
 
@@ -127,10 +124,13 @@ export function createPropertiesInspector(
       semanticPanel.hidden = !visible || !node;
       refresh();
     },
-    hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point)); },
-    clearHover(): void { hoveredMode = undefined; for (const field of fields.values()) field.clearHover(); paints.clearHover(); },
+    hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point) || iconSelector.hitPopup(point)); },
+    hitPopup: (point: Point) => iconSelector.hitPopup(point),
+    get popupLayers(): UiLayer[] { return iconSelector.popupLayers; },
+    clearHover(): void { hoveredMode = undefined; for (const field of fields.values()) field.clearHover(); paints.clearHover(); iconSelector.clearHover(); },
     handlePointer(event: PointerEvent): boolean {
       const point = pointFromEvent(event);
+      if (iconSelector.pointerId !== undefined || iconSelector.hitPopup(point)) return iconSelector.handlePointer(event);
       hoveredMode = sizingRegions.find(({ bounds }) => containsFieldPoint(bounds, point))?.mode;
       if (panelPress) {
         if (event.pointerId !== panelPress.pointerId) return true;
@@ -147,13 +147,14 @@ export function createPropertiesInspector(
       if (paints.pointerId !== undefined || paints.hitPopup(point)) return paints.handlePointer(event);
       const owner = [...fields.values()].find((field) => field.pointerId !== undefined);
       if (owner) return owner.handlePointer(event);
+      if (iconSelector.handlePointer(event)) return true;
       for (const field of fields.values()) {
         if (!field.handlePointer(event)) continue;
         for (const other of fields.values()) if (other !== field) other.clearHover();
         paints.clearHover();
         return true;
       }
-      if (paints.handlePointer(event)) return true;
+      if (paints.handlePointer(event)) { if (paints.popupOpen) iconSelector.close(); return true; }
       const inside = node !== undefined && containsFieldPoint(bounds, point);
       if (inside) {
         surface.style.cursor = hoveredMode && !disabled ? 'pointer' : 'default';
@@ -174,11 +175,13 @@ export function createPropertiesInspector(
       return inside;
     },
     handleWheel(event: WheelEvent): boolean {
+      if (iconSelector.handleWheel(event)) return true;
       const point = pointFromEvent(event);
       if (!node || !containsFieldPoint(bounds, point) && !paints.hitPopup(point)) return false;
       event.preventDefault();
       if (paints.hitPopup(point) || disabled || event.ctrlKey || event.metaKey) return true;
       paints.closePicker(true);
+      iconSelector.close();
       const { scroll } = getLayout();
       const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 40
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.viewport.height : 1);

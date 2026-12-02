@@ -4,8 +4,8 @@ import { colorPickerPosition, layoutColorPicker, pickColorPickerPart } from '../
 import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
 import { colorTokenIds } from '../src/theme.ts';
 
-test('both paint modes fit beside their owner or inside compact viewports above the toolbar', () => {
-  for (const mode of ['solid', 'linear-gradient']) {
+test('all paint modes fit beside their owner or inside compact viewports above the toolbar', () => {
+  for (const mode of ['solid', 'linear-gradient', 'liquid-glass']) {
   for (const [width, height] of [[320, 568], [556, 805], [1280, 720], [320, 240]]) {
     const margin = width - APP_DOCK_WIDTH <= 420 ? 8 : 16;
     const anchor = { x: width - margin - 220, y: height - 40, width: 220, height: 32 };
@@ -13,7 +13,7 @@ test('both paint modes fit beside their owner or inside compact viewports above 
     const panel = layout.panel;
     assert.ok(panel.x >= APP_DOCK_WIDTH + margin && panel.x + panel.width <= width - margin);
     assert.ok(panel.y >= margin && panel.y + panel.height <= height - margin - 54);
-    for (const part of ['solid', 'linear', ...(mode === 'linear-gradient' ? ['start', 'end'] : []), 'sv', 'hue', 'alpha', 'done']) {
+    for (const part of ['solid', 'linear', 'glass', ...(mode === 'linear-gradient' ? ['start', 'end'] : []), 'sv', 'hue', 'alpha', 'done']) {
       const bounds = layout[part];
       assert.ok(bounds.x >= panel.x && bounds.y >= panel.y);
       assert.ok(bounds.width > 0 && bounds.height > 0);
@@ -50,8 +50,9 @@ test('solid paint lays out mode choices above the existing color controls', () =
     panel: { x: 788, y: 236, width: 244, height: 374 },
     scale: 1,
     header: { x: 800, y: 236, width: 220, height: 32 },
-    solid: { x: 800, y: 268, width: 108, height: 28 },
-    linear: { x: 912, y: 268, width: 108, height: 28 },
+    solid: { x: 800, y: 268, width: 212 / 3, height: 28 },
+    linear: { x: 874.6666666666666, y: 268, width: 212 / 3, height: 28 },
+    glass: { x: 949.3333333333334, y: 268, width: 212 / 3, height: 28 },
     sv: { x: 800, y: 306, width: 220, height: 156 },
     hue: { x: 800, y: 472, width: 220, height: 16 },
     alpha: { x: 800, y: 498, width: 220, height: 16 },
@@ -79,7 +80,7 @@ test('linear paint adds a gradient preview and independent stop hit regions in t
 });
 
 test('short paint editors preserve separation and shrink their color area before other controls', () => {
-  for (const mode of ['solid', 'linear-gradient']) {
+  for (const mode of ['solid', 'linear-gradient', 'liquid-glass']) {
   for (const viewportHeight of [240, 250, 300, 500]) {
     const result = layoutColorPicker(320, viewportHeight, { x: 164, y: 214, width: 148, height: 20 }, mode);
     const scale = result.scale;
@@ -109,7 +110,7 @@ test('short paint editors preserve separation and shrink their color area before
 });
 
 test('narrow picker footers keep Done inside the available width', () => {
-  for (const mode of ['solid', 'linear-gradient']) {
+  for (const mode of ['solid', 'linear-gradient', 'liquid-glass']) {
   for (const viewportWidth of [48, 72, 120, 240]) {
     const result = layoutColorPicker(viewportWidth, 568, { x: 8, y: 40, width: viewportWidth - 16, height: 20 }, mode);
     assert.ok(result.done.x >= result.footer.x);
@@ -125,11 +126,12 @@ test('narrow picker footers keep Done inside the available width', () => {
 });
 
 test('solid-only pickers omit modes and stops while retaining every color and theme control', () => {
-  for (const mode of ['solid', 'linear-gradient']) {
+  for (const mode of ['solid', 'linear-gradient', 'liquid-glass']) {
     for (const [width, height] of [[1280, 720], [320, 240], [120, 200]]) {
       const result = layoutColorPicker(width, height, { x: width - 40, y: 40, width: 20, height: 20 }, mode, { solidOnly: true });
       assert.equal(result.solid, undefined);
       assert.equal(result.linear, undefined);
+      assert.equal(result.glass, undefined);
       assert.equal(result.gradient, undefined);
       assert.equal(result.start, undefined);
       assert.equal(result.end, undefined);

@@ -4,6 +4,7 @@ import { register } from 'node:module';
 import { useEditorView } from './editor-view-stub.mjs';
 import { rotation, transformPoint } from '../src/core/geometry.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
+import { resolveScene, findNode } from '../src/editor/scene-tree.ts';
 
 const editorUrl = new URL('../src/editor/editor.ts', import.meta.url).href;
 register(new URL('./editor-test-loader.mjs', import.meta.url));
@@ -68,7 +69,8 @@ function fixture(t, scene = initialScene) {
   const surface = new SurfaceStub();
   const view = {
     surface, overlay: { rectangles: [], labels: [], icons: [] },
-    blockPointer: false, blockWheel: false, hasUiPointer: false,
+    blockPointer: false, blockWheel: false, hasUiPointer: false, isLayerDragging: false,
+    cancelLayerDrag() { const dragging = this.isLayerDragging; this.isLayerDragging = false; return dragging; },
     setUiOccluders() {},
     hitUi: () => false,
     handleUiPointer() { return this.blockPointer; },
@@ -1102,7 +1104,7 @@ function assertTranslation(before, after, dx, dy) {
   }
 }
 
-test('Shift-click toggles canvas and layer selection without creating document history', (t) => {
+test('Shift-click on the canvas and explicit toggles preserve selection without document history', (t) => {
   const { editor, view, pointer } = fixture(t, multiScene);
   pointer('pointerdown', 150, 150);
   pointer('pointerup', 150, 150);
@@ -1428,6 +1430,220 @@ test('arrangement finishes a pending single property edit without adding an unde
   assert.deepEqual(editor.scene, multiScene);
   assertSelection(view, ['a']);
   assert.equal(view.state.canUndo, false);
+});
+
+const orderingScene = {
+  background: initialScene.background,
+  children: [
+    ...multiScene.children,
+    { type: 'rect', id: 'd', x: 700, y: 350, width: 70, height: 60 },
+    { type: 'rect', id: 'e', x: 800, y: 500, width: 40, height: 90 },
+  ],
+};
+const orderingActions = ['bring-forward', 'send-backward', 'bring-to-front', 'send-to-back'];
+const sceneOrder = (editor) => editor.scene.children.map((node) => node.id);
+
+test('ordering a disjoint selection preserves its layers and camera in one undo step per command', (t) => {
+  const { editor, view, key, wheel } = fixture(t, orderingScene);
+  view.actions.select('d');
+  view.actions.select('b', true);
+  wheel(400, 300, { deltaX: 25, deltaY: 35 });
+  const camera = { ...editor.camera };
+  for (const [action, expected] of [
+    ['bring-forward', ['a', 'c', 'b', 'e', 'd']],
+    ['send-backward', ['b', 'a', 'd', 'c', 'e']],
+    ['bring-to-front', ['a', 'c', 'e', 'b', 'd']],
+    ['send-to-back', ['b', 'd', 'a', 'c', 'e']],
+  ]) {
+    const originals = new Map(editor.scene.children.map((node) => [node.id, node]));
+    const selection = [...view.selectedIds];
+    assert.equal(view.state.ordering[action], true);
+    view.actions.order(action);
+    assert.deepEqual(sceneOrder(editor), expected);
+    assert.deepEqual(view.selectedIds, selection, 'ordering does not change the active selection');
+    for (const node of editor.scene.children) assert.equal(node, originals.get(node.id), 'geometry and appearance stay untouched');
+    assert.deepEqual(editor.camera, camera);
+    assert.equal(view.state.canUndo, true);
+    key('keydown', 'z', { ctrlKey: true });
+    assert.deepEqual(editor.scene, orderingScene);
+    assertSelection(view, ['b', 'd']);
+    assert.equal(view.state.canUndo, false, 'one undo restores the entire operation');
+    key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+    assert.deepEqual(sceneOrder(editor), expected);
+    assertSelection(view, ['b', 'd']);
+    assert.deepEqual(editor.camera, camera);
+    key('keydown', 'z', { ctrlKey: true });
+  }
+});
+
+test('one-step ordering moves a contiguous selection together and disables completed directions', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  view.actions.select('b');
+  view.actions.select('c', true);
+  view.actions.order('bring-forward');
+  assert.deepEqual(sceneOrder(editor), ['a', 'd', 'b', 'c', 'e']);
+  view.actions.order('bring-forward');
+  assert.deepEqual(sceneOrder(editor), ['a', 'd', 'e', 'b', 'c']);
+  assert.equal(view.state.ordering['bring-forward'], false);
+  assert.equal(view.state.ordering['bring-to-front'], false);
+  assert.equal(view.state.ordering['send-backward'], true);
+  assert.equal(view.state.ordering['send-to-back'], true);
+  view.actions.order('bring-forward');
+  view.actions.order('bring-to-front');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(sceneOrder(editor), ['a', 'd', 'b', 'c', 'e'], 'boundary no-ops add no history');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, orderingScene);
+  view.actions.order('send-backward');
+  assert.deepEqual(sceneOrder(editor), ['b', 'c', 'a', 'd', 'e']);
+  assert.equal(view.state.ordering['send-backward'], false);
+  assert.equal(view.state.ordering['send-to-back'], false);
+});
+
+test('empty, all-selected, and boundary ordering no-ops preserve history and redo', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  for (const action of orderingActions) {
+    assert.equal(view.state.ordering[action], false);
+    view.actions.order(action);
+  }
+  view.actions.select('a');
+  view.actions.order('bring-to-front');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(view.state.canRedo, true);
+  view.actions.order('send-backward');
+  view.actions.order('send-to-back');
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.state.canRedo, true, 'boundary commands do not discard redo');
+  for (const id of ['b', 'c', 'd', 'e']) view.actions.select(id, true);
+  for (const action of orderingActions) {
+    assert.equal(view.state.ordering[action], false);
+    view.actions.order(action);
+  }
+  assert.deepEqual(editor.scene, orderingScene);
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.state.canRedo, true);
+});
+
+test('ordering shortcuts handle both platform modifiers and shifted bracket keys', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  view.actions.select('c');
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    for (const [value, code, shiftKey, expected] of [
+      [']', 'BracketRight', false, ['a', 'b', 'd', 'c', 'e']],
+      ['[', 'BracketLeft', false, ['a', 'c', 'b', 'd', 'e']],
+      ['}', 'BracketRight', true, ['a', 'b', 'd', 'e', 'c']],
+      ['{', 'BracketLeft', true, ['c', 'a', 'b', 'd', 'e']],
+    ]) {
+      assert.equal(key('keydown', value, { code, shiftKey, [modifier]: true }).defaultPrevented, true);
+      assert.deepEqual(sceneOrder(editor), expected);
+      assertSelection(view, ['c']);
+      key('keydown', 'z', { [modifier]: true });
+      assert.deepEqual(editor.scene, orderingScene);
+      assert.equal(view.state.canUndo, false);
+    }
+  }
+});
+
+test('ordering shortcuts respect text, native controls, composition, and prior event handling', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  view.actions.select('c');
+  for (const selector of ['input', 'textarea', 'select', '[role="combobox"]', '[role="listbox"]', '#theme-panel']) {
+    const target = new HTMLElementStub();
+    target.closest = (query) => query.split(',').map((part) => part.trim()).includes(selector) ? target : null;
+    assert.equal(key('keydown', ']', { ctrlKey: true, target }).defaultPrevented, false, selector);
+    assert.deepEqual(editor.scene, orderingScene);
+  }
+  const editable = new HTMLElementStub();
+  editable.isContentEditable = true;
+  for (const properties of [
+    { target: editable }, { isComposing: true }, { defaultPrevented: true }, { altKey: true }, { ctrlKey: false },
+  ]) {
+    key('keydown', ']', { ctrlKey: true, ...properties });
+    assert.deepEqual(editor.scene, orderingScene);
+  }
+  assert.equal(view.state.canUndo, false);
+});
+
+test('ordering cannot interrupt gestures or act in an inactive editor or drawing tool', (t) => {
+  const { editor, view, pointer, key } = fixture(t, multiScene);
+  view.actions.select('a');
+  pointer('pointerdown', 150, 150);
+  pointer('pointermove', 170, 160);
+  const moving = structuredClone(editor.scene);
+  view.actions.order('bring-to-front');
+  key('keydown', ']', { ctrlKey: true });
+  assert.deepEqual(editor.scene, moving);
+  assert.equal(view.state.gesture, 'move');
+  key('keydown', 'Escape');
+  key('keydown', ' ');
+  pointer('pointerdown', 500, 300);
+  pointer('pointermove', 520, 320);
+  view.actions.order('bring-to-front');
+  assert.deepEqual(editor.scene, multiScene);
+  assert.equal(view.state.gesture, 'pan');
+  key('keydown', 'Escape');
+  key('keyup', ' ');
+  pointer('pointerdown', 50, 50);
+  pointer('pointermove', 450, 250);
+  view.actions.order('bring-to-front');
+  assert.deepEqual(editor.scene, multiScene);
+  assert.equal(view.state.gesture, 'marquee');
+  key('keydown', 'Escape');
+  view.actions.setTool('rectangle');
+  view.actions.order('bring-to-front');
+  key('keydown', ']', { metaKey: true });
+  assert.deepEqual(editor.scene, multiScene);
+  view.actions.setTool('select');
+  editor.setActive(false);
+  view.actions.order('bring-to-front');
+  key('keydown', ']', { ctrlKey: true });
+  assert.deepEqual(editor.scene, multiScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('a layer drop commits its original-array boundary and dragged selection in one undo step', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  view.actions.select('a');
+  const originals = new Map(editor.scene.children.map((node) => [node.id, node]));
+  view.actions.reorder(['d', 'b'], 3);
+  assert.deepEqual(sceneOrder(editor), ['a', 'c', 'b', 'd', 'e']);
+  assert.deepEqual(view.selectedIds, ['d', 'b']);
+  for (const node of editor.scene.children) assert.equal(node, originals.get(node.id));
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene, orderingScene);
+  assert.deepEqual(view.selectedIds, ['a'], 'undo restores the selection before the drop');
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.deepEqual(sceneOrder(editor), ['a', 'c', 'b', 'd', 'e']);
+  assertSelection(view, ['b', 'd']);
+});
+
+test('invalid and unchanged drops leave history and redo intact, and active drags own Undo', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  view.actions.select('c');
+  view.actions.order('bring-to-front');
+  key('keydown', 'z', { ctrlKey: true });
+  for (const index of [-1, 6, 1.5, NaN, Infinity]) view.actions.reorder(['a'], index);
+  view.actions.reorder([], 2);
+  view.actions.reorder(['missing'], 2);
+  assert.deepEqual(view.selectedIds, ['c']);
+  view.actions.reorder(['a'], 1);
+  assert.deepEqual(view.selectedIds, ['a'], 'a valid no-op drop still selects its dragged layer');
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.state.canRedo, true);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  const before = structuredClone(editor.scene);
+  view.isLayerDragging = true;
+  view.actions.reorder(['a'], 5);
+  view.actions.order('send-to-back');
+  view.actions.deleteSelection();
+  view.actions.duplicate();
+  assert.deepEqual(editor.scene, before);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(view.isLayerDragging, false);
+  assert.deepEqual(editor.scene, before, 'Undo first cancels the drag without changing document history');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, orderingScene);
 });
 
 const snappingScene = {
@@ -1838,4 +2054,516 @@ test('deactivating commits a property edit once and rejects late previews', (t) 
   key('keydown', 'z', { ctrlKey: true });
   assert.deepEqual(editor.scene, initialScene);
   assert.equal(view.state.canUndo, false);
+});
+
+const nestedScene = {
+  background: initialScene.background,
+  children: [{ type: 'frame', id: 'frame', x: 0, y: 0, width: 300, height: 200,
+    transform: { a: 0, b: 1, c: -1, d: 0, tx: 500, ty: 100 },
+    children: [
+      { type: 'rect', id: 'child-a', x: 20, y: 30, width: 80, height: 60 },
+      { type: 'rect', id: 'child-b', x: 150, y: 40, width: 60, height: 40 },
+    ],
+  }],
+};
+const resolved = (editor, id) => resolveScene(editor.scene).find((entry) => entry.node.id === id).world;
+function assertCornersNear(actual, expected) {
+  for (const corner of ['nw', 'ne', 'se', 'sw']) {
+    for (const axis of ['x', 'y']) assert.ok(Math.abs(actual[corner][axis] - expected[corner][axis]) < 1e-8,
+      `${corner}.${axis}: ${actual[corner][axis]} != ${expected[corner][axis]}`);
+  }
+}
+
+test('Frame selection preserves selected canvas geometry and is one undoable structural edit', (t) => {
+  const { editor, view, key } = fixture(t, orderingScene);
+  view.actions.selectLayers(['d', 'b']);
+  const before = structuredClone(editor.scene);
+  const corners = new Map(['b', 'd'].map((id) => [id, getRectCorners(resolved(editor, id))]));
+  assert.equal(view.state.canFrameSelection, true);
+  key('keydown', 'g', { metaKey: true, altKey: true });
+  const frame = editor.scene.children.find((node) => node.type === 'frame');
+  assert.ok(frame);
+  assert.deepEqual(frame.children.map((node) => node.id), ['b', 'd']);
+  assert.deepEqual(editor.scene.children.map((node) => node.id), ['a', 'c', frame.id, 'e']);
+  assert.deepEqual(view.selectedIds, [frame.id]);
+  for (const [id, expected] of corners) assertCornersNear(getRectCorners(resolved(editor, id)), expected);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene, before);
+  assert.deepEqual(new Set(view.selectedIds), new Set(['b', 'd']));
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(editor.scene.children[2].type, 'frame');
+});
+
+test('frame movement and rotation carry descendants once even when both are selected', (t) => {
+  const { editor, view, key } = fixture(t, nestedScene);
+  const original = getRectCorners(resolved(editor, 'child-a'));
+  view.actions.selectLayers(['frame', 'child-a']);
+  key('keydown', 'ArrowRight', { shiftKey: true });
+  const translated = getRectCorners(resolved(editor, 'child-a'));
+  assert.equal(translated.nw.x, original.nw.x + 10);
+  assert.equal(translated.nw.y, original.nw.y);
+  assert.deepEqual(findNode(editor.scene, 'child-a'), nestedScene.children[0].children[0]);
+  view.actions.select('frame');
+  view.actions.beginPropertyEdit('rotation');
+  view.actions.previewPropertyEdit(180);
+  view.actions.endPropertyEdit(true);
+  assert.deepEqual(findNode(editor.scene, 'child-a'), nestedScene.children[0].children[0]);
+  assert.notDeepEqual(getRectCorners(resolved(editor, 'child-a')), translated);
+  key('keydown', 'z', { ctrlKey: true });
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), translated);
+});
+
+test('child edits convert world-space movement into a rotated parent and undo correctly', (t) => {
+  const { editor, view, key } = fixture(t, nestedScene);
+  view.actions.select('child-a');
+  key('keydown', 'ArrowRight', { shiftKey: true });
+  const child = findNode(editor.scene, 'child-a');
+  assert.equal(child.transform.tx, 0);
+  assert.equal(child.transform.ty, -10);
+  assert.equal(getRectCorners(resolved(editor, 'child-a')).nw.x, 480);
+  assert.deepEqual(editor.scene.children[0].transform, nestedScene.children[0].transform);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, nestedScene);
+  view.actions.beginPropertyEdit('x');
+  view.actions.previewPropertyEdit(600);
+  view.actions.endPropertyEdit(true);
+  assert.equal(getRectCorners(resolved(editor, 'child-a')).nw.x, 600);
+  assert.equal(getRectCorners(resolved(editor, 'child-a')).nw.y, 120);
+});
+
+test('frame edge resizing changes bounds without moving or scaling its children', (t) => {
+  const { editor, view, pointer } = fixture(t, nestedScene);
+  view.actions.select('frame');
+  const before = getRectCorners(resolved(editor, 'child-a'));
+  // The north edge is vertical on this rotated frame; move it 20 document units left.
+  pointer('pointerdown', 500, 250);
+  pointer('pointermove', 480, 250, { altKey: true });
+  pointer('pointerup', 480, 250, { altKey: true });
+  assert.equal(editor.scene.children[0].y, 20);
+  assert.equal(editor.scene.children[0].height, 180);
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), before);
+  assert.deepEqual(findNode(editor.scene, 'child-a'), nestedScene.children[0].children[0]);
+});
+
+test('duplicating a frame creates independent descendant IDs and deletion removes its whole subtree', (t) => {
+  const { editor, view, key } = fixture(t, nestedScene);
+  view.actions.selectLayers(['frame', 'child-a']);
+  view.actions.duplicate();
+  assert.equal(editor.scene.children.length, 2);
+  const copy = editor.scene.children[1];
+  const entries = resolveScene(editor.scene);
+  assert.equal(new Set(entries.map(({ node }) => node.id)).size, entries.length);
+  assert.equal(copy.children.length, 2);
+  assert.notEqual(copy.children[0].id, 'child-a');
+  assert.equal(getRectCorners(resolved(editor, copy.children[0].id)).nw.x, 490);
+  assert.equal(getRectCorners(resolved(editor, copy.children[0].id)).nw.y, 140);
+  assert.deepEqual(view.selectedIds, [copy.id]);
+  view.actions.deleteSelection();
+  assert.deepEqual(editor.scene, nestedScene);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(editor.scene.children.length, 2);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, nestedScene);
+});
+
+test('duplicate and ordering keep selected children in their existing parent', (t) => {
+  const { editor, view } = fixture(t, nestedScene);
+  view.actions.select('child-a');
+  view.actions.order('bring-to-front');
+  assert.deepEqual(editor.scene.children[0].children.map((node) => node.id), ['child-b', 'child-a']);
+  view.actions.reorder(['child-a'], 0);
+  assert.deepEqual(editor.scene.children[0].children.map((node) => node.id), ['child-a', 'child-b']);
+  view.actions.duplicate();
+  assert.equal(editor.scene.children.length, 1);
+  const copy = editor.scene.children[0].children[2];
+  assert.equal(getRectCorners(resolved(editor, copy.id)).nw.x, 490);
+  assert.equal(getRectCorners(resolved(editor, copy.id)).nw.y, 140);
+});
+
+test('double-click enters a frame, canvas editing targets children, and Escape selects its parent', (t) => {
+  const { editor, view, surface, pointer, key } = fixture(t, nestedScene);
+  pointer('pointerdown', 440, 160);
+  pointer('pointerup', 440, 160);
+  assert.equal(view.selectedId, 'frame');
+  emit(surface, 'dblclick', { button: 0, clientX: 440, clientY: 160 });
+  assert.equal(view.selectedId, 'child-a');
+  pointer('pointerdown', 440, 160);
+  pointer('pointermove', 450, 160, { altKey: true });
+  pointer('pointerup', 450, 160, { altKey: true });
+  assert.equal(getRectCorners(resolved(editor, 'child-a')).nw.x, 480);
+  assert.deepEqual(editor.scene.children[0].transform, nestedScene.children[0].transform);
+  key('keydown', 'Escape');
+  assert.equal(view.selectedId, 'frame');
+  key('keydown', 'Escape');
+  assert.deepEqual(view.selectedIds, []);
+});
+
+test('new shapes inside an entered frame keep their drawn document coordinates', (t) => {
+  const { editor, view, key, drag } = fixture(t, nestedScene);
+  view.actions.select('child-a'); // Selecting a nested layer enters its parent's editing scope.
+  key('keydown', 'r');
+  drag([350, 330], [410, 370]);
+  assert.equal(editor.scene.children.length, 1);
+  const created = editor.scene.children[0].children[2];
+  assert.deepEqual(getRectCorners(resolved(editor, created.id)), {
+    nw: { x: 350, y: 330 }, ne: { x: 410, y: 330 },
+    se: { x: 410, y: 370 }, sw: { x: 350, y: 370 },
+  });
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, nestedScene);
+});
+
+test('mixed-parent framing and reordering are no-ops and do not consume history', (t) => {
+  const scene = structuredClone(nestedScene);
+  scene.children.push({ type: 'rect', id: 'outside', x: 10, y: 10, width: 30, height: 30 });
+  const { editor, view } = fixture(t, scene);
+  view.actions.selectLayers(['child-a', 'outside']);
+  assert.equal(view.state.canFrameSelection, false);
+  view.actions.frameSelection();
+  view.actions.reorder(['child-a', 'outside'], 0);
+  view.actions.order('bring-to-front');
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('framing nested siblings preserves world transforms through a rotated ancestor', (t) => {
+  const { editor, view } = fixture(t, nestedScene);
+  view.actions.selectLayers(['child-a', 'child-b']);
+  const before = getRectCorners(resolved(editor, 'child-a'));
+  view.actions.frameSelection();
+  assert.equal(editor.scene.children.length, 1);
+  const inner = editor.scene.children[0].children[0];
+  assert.equal(inner.type, 'frame');
+  assert.equal(inner.children.length, 2);
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), before);
+});
+
+const scopeScene = {
+  background: initialScene.background,
+  children: [
+    { type: 'frame', id: 'scope-frame', x: 0, y: 0, width: 300, height: 300,
+      children: [{ type: 'rect', id: 'scope-child', x: 100, y: 100, width: 100, height: 100 }] },
+    { type: 'rect', id: 'scope-outside', x: 600, y: 500, width: 100, height: 100 },
+  ],
+};
+
+test('mixed-parent layer selections use the same canvas scope in either selection order', (t) => {
+  const { view, pointer } = fixture(t, scopeScene);
+  for (const selection of [['scope-child', 'scope-outside'], ['scope-outside', 'scope-child']]) {
+    view.actions.select(selection[0]);
+    view.actions.select(selection[1], true);
+    pointer('pointerdown', 650, 550);
+    pointer('pointerup', 650, 550);
+    assert.deepEqual(new Set(view.selectedIds), new Set(selection), 'clicking the selected root layer retains the selection');
+  }
+});
+
+test('mixed nested selections use their nearest common ancestor as the canvas scope', (t) => {
+  const scene = {
+    background: initialScene.background,
+    children: [{ type: 'frame', id: 'outer-scope', x: 0, y: 0, width: 500, height: 500,
+      children: [
+        { type: 'frame', id: 'inner-scope', x: 50, y: 50, width: 200, height: 200,
+          children: [{ type: 'rect', id: 'inner-child', x: 100, y: 100, width: 100, height: 100 }] },
+        { type: 'rect', id: 'outer-child', x: 350, y: 350, width: 80, height: 80 },
+      ] }],
+  };
+  const { view, pointer } = fixture(t, scene);
+  for (const selection of [['inner-child', 'outer-child'], ['outer-child', 'inner-child']]) {
+    view.actions.select(selection[0]);
+    view.actions.select(selection[1], true);
+    pointer('pointerdown', 150, 150);
+    pointer('pointerup', 150, 150);
+    assert.deepEqual(view.selectedIds, ['inner-scope']);
+  }
+});
+
+test('undo restores an entered frame with an empty selection and redo restores the later root scope', (t) => {
+  const { editor, view, surface, pointer, key, drag } = fixture(t, scopeScene);
+  emit(surface, 'dblclick', { button: 0, clientX: 250, clientY: 250 });
+  assert.deepEqual(view.selectedIds, []);
+  key('keydown', 'r');
+  drag([220, 220], [260, 260]);
+  assert.equal(editor.scene.children[0].children.length, 2);
+  view.actions.select('scope-outside');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, scopeScene);
+  assert.deepEqual(view.selectedIds, []);
+  pointer('pointerdown', 150, 150);
+  pointer('pointerup', 150, 150);
+  assert.deepEqual(view.selectedIds, ['scope-child']);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  assert.deepEqual(view.selectedIds, ['scope-outside']);
+  pointer('pointerdown', 150, 150);
+  pointer('pointerup', 150, 150);
+  assert.deepEqual(view.selectedIds, ['scope-frame']);
+});
+
+test('cancelling a drawing restores empty selection inside the entered frame', (t) => {
+  const { editor, view, surface, pointer, key } = fixture(t, scopeScene);
+  emit(surface, 'dblclick', { button: 0, clientX: 250, clientY: 250 });
+  key('keydown', 'r');
+  pointer('pointerdown', 220, 220);
+  pointer('pointermove', 260, 260);
+  key('keydown', 'Escape');
+  assert.deepEqual(editor.scene, scopeScene);
+  assert.deepEqual(view.selectedIds, []);
+  assert.equal(view.state.canUndo, false);
+  pointer('pointerdown', 150, 150);
+  pointer('pointerup', 150, 150);
+  assert.deepEqual(view.selectedIds, ['scope-child']);
+});
+
+test('duplication and drawing under a singular frame leave document, selection, and history untouched', (t) => {
+  const scene = structuredClone(scopeScene);
+  scene.children[0].transform = { a: 0, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const { editor, view, drag, key, surface } = fixture(t, scene);
+  view.actions.select('scope-child');
+  view.actions.duplicate();
+  assert.deepEqual(editor.scene, scene);
+  assert.deepEqual(view.selectedIds, ['scope-child']);
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'r');
+  drag([220, 220], [260, 260]);
+  assert.deepEqual(editor.scene, scene);
+  assert.deepEqual(view.selectedIds, ['scope-child']);
+  assert.equal(view.state.canUndo, false);
+  assert.equal(surface.hasPointerCapture(1), false);
+});
+
+const reparentScene = {
+  background: initialScene.background,
+  children: [
+    ...structuredClone(nestedScene.children),
+    { type: 'rect', id: 'loose', x: 600, y: 500, width: 70, height: 50 },
+    { type: 'frame', id: 'destination', x: 0, y: 0, width: 200, height: 150,
+      transform: { a: 1.2, b: 0.3, c: 0.4, d: 0.9, tx: 50, ty: 400 },
+      children: [{ type: 'rect', id: 'destination-child', x: 20, y: 20, width: 30, height: 40 }],
+    },
+  ],
+};
+
+test('a parent-changing drop preserves world geometry, selects its roots, and undoes in one step', (t) => {
+  const { editor, view, key } = fixture(t, reparentScene);
+  view.actions.select('loose');
+  const before = structuredClone(editor.scene);
+  const corners = getRectCorners(resolved(editor, 'child-a'));
+  assert.equal(view.actions.moveLayers(['child-a'], 'destination', 1), true);
+  assert.deepEqual(findNode(editor.scene, 'frame').children.map((node) => node.id), ['child-b']);
+  assert.deepEqual(findNode(editor.scene, 'destination').children.map((node) => node.id), ['destination-child', 'child-a']);
+  assert.deepEqual(view.selectedIds, ['child-a']);
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), corners);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene, before);
+  assert.deepEqual(view.selectedIds, ['loose']);
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.deepEqual(view.selectedIds, ['child-a']);
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), corners);
+  key('keydown', 'ArrowRight');
+  const moved = getRectCorners(resolved(editor, 'child-a'));
+  for (const corner of Object.keys(corners)) assert.ok(Math.abs(moved[corner].x - corners[corner].x - 1) < 1e-8);
+});
+
+test('moving a frame and a selected descendant across parents carries the subtree exactly once', (t) => {
+  const { editor, view, key } = fixture(t, reparentScene);
+  const before = structuredClone(editor.scene);
+  const corners = getRectCorners(resolved(editor, 'child-a'));
+  view.actions.selectLayers(['child-a', 'frame', 'loose']);
+  assert.equal(view.actions.moveLayers(['child-a', 'frame', 'loose'], 'destination', 0), true);
+  assert.deepEqual(editor.scene.children.map((node) => node.id), ['destination']);
+  assert.deepEqual(findNode(editor.scene, 'destination').children.map((node) => node.id), ['frame', 'loose', 'destination-child']);
+  assert.deepEqual(view.selectedIds, ['frame', 'loose']);
+  assert.deepEqual(findNode(editor.scene, 'frame').children, nestedScene.children[0].children);
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), corners);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, before);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('dropping out of a frame restores root editing scope and undo restores the nested scope', (t) => {
+  const { editor, view, key, pointer } = fixture(t, reparentScene);
+  view.actions.select('child-a');
+  const corners = getRectCorners(resolved(editor, 'child-a'));
+  assert.equal(view.actions.moveLayers(['child-a'], null, 3), true);
+  assert.equal(editor.scene.children.at(-1).id, 'child-a');
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), corners);
+  pointer('pointerdown', 630, 520);
+  pointer('pointerup', 630, 520);
+  assert.equal(view.selectedId, 'loose', 'root siblings are now canvas targets');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(view.selectedId, 'child-a');
+  pointer('pointerdown', 440, 280);
+  pointer('pointerup', 440, 280);
+  assert.equal(view.selectedId, 'child-b', 'undo restores the source parent editing scope');
+});
+
+test('invalid parent drops preserve selection and redo while valid unchanged drops add no history', (t) => {
+  const { editor, view, key } = fixture(t, reparentScene);
+  view.actions.select('loose');
+  view.actions.moveLayers(['loose'], 'destination', 1);
+  key('keydown', 'z', { ctrlKey: true });
+  const before = structuredClone(editor.scene);
+  const invalid = [
+    [['frame'], 'frame', 0],
+    [['frame'], 'child-a', 0],
+    [['loose'], 'missing', 0],
+    [['missing'], null, 0],
+    [['child-a'], 'destination', 2],
+    [['child-a'], 'destination', -1],
+    [['child-a'], 'destination', NaN],
+  ];
+  for (const args of invalid) {
+    assert.equal(view.actions.moveLayers(...args), false);
+    assert.deepEqual(editor.scene, before);
+    assert.deepEqual(view.selectedIds, ['loose']);
+    assert.equal(view.state.canUndo, false);
+    assert.equal(view.state.canRedo, true);
+  }
+  assert.equal(view.actions.moveLayers(['loose'], null, 2), true);
+  assert.deepEqual(editor.scene, before);
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.state.canRedo, true);
+});
+
+test('parent drops cannot interrupt canvas or layer gestures or mutate an inactive editor', (t) => {
+  const { editor, view, key, pointer } = fixture(t, reparentScene);
+  const before = structuredClone(editor.scene);
+  pointer('pointerdown', 630, 520);
+  assert.equal(view.state.gesture, 'move');
+  assert.equal(view.actions.moveLayers(['child-a'], 'destination', 0), false);
+  key('keydown', 'Escape');
+  view.isLayerDragging = true;
+  assert.equal(view.actions.moveLayers(['child-a'], 'destination', 0), false);
+  view.isLayerDragging = false;
+  view.actions.setTool('rectangle');
+  assert.equal(view.actions.moveLayers(['child-a'], 'destination', 0), false);
+  view.actions.setTool('select');
+  editor.setActive(false);
+  assert.equal(view.actions.moveLayers(['child-a'], 'destination', 0), false);
+  assert.deepEqual(editor.scene, before);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('unframe preserves transformed children and stacking position in one undoable action', (t) => {
+  const { editor, view, key } = fixture(t, reparentScene);
+  view.actions.select('frame');
+  const before = structuredClone(editor.scene);
+  const corners = new Map(['child-a', 'child-b'].map((id) => [id, getRectCorners(resolved(editor, id))]));
+  assert.equal(view.state.canUnframeSelection, true);
+  assert.equal(key('keydown', 'G', { metaKey: true, shiftKey: true }).defaultPrevented, true);
+  assert.deepEqual(editor.scene.children.map((node) => node.id), ['child-a', 'child-b', 'loose', 'destination']);
+  assert.deepEqual(view.selectedIds, ['child-a', 'child-b']);
+  for (const [id, expected] of corners) assertCornersNear(getRectCorners(resolved(editor, id)), expected);
+  assert.equal(view.state.canUnframeSelection, false);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene, before);
+  assert.deepEqual(view.selectedIds, ['frame']);
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.deepEqual(view.selectedIds, ['child-a', 'child-b']);
+  assert.equal(findNode(editor.scene, 'frame'), undefined);
+});
+
+test('unframing multiple frames preserves mixed nonframe selection and changes history once', (t) => {
+  const { editor, view, key } = fixture(t, reparentScene);
+  view.actions.selectLayers(['destination', 'loose', 'frame', 'child-a']);
+  const ids = ['child-a', 'child-b', 'loose', 'destination-child'];
+  const before = new Map(ids.map((id) => [id, getRectCorners(resolved(editor, id))]));
+  view.actions.unframeSelection();
+  assert.deepEqual(editor.scene.children.map((node) => node.id), ids);
+  assert.deepEqual(view.selectedIds, ids);
+  for (const [id, corners] of before) assertCornersNear(getRectCorners(resolved(editor, id)), corners);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, reparentScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('unframe dissolves only the selected outer frame and repeated shortcuts do not dissolve its promoted frame', (t) => {
+  const inner = structuredClone(nestedScene.children[0]);
+  const scene = { background: initialScene.background, children: [
+    { type: 'frame', id: 'outer', x: 0, y: 0, width: 700, height: 600, children: [inner] },
+  ] };
+  const { editor, view, key } = fixture(t, scene);
+  view.actions.selectLayers(['outer', 'frame', 'child-a']);
+  key('keydown', 'g', { ctrlKey: true, shiftKey: true });
+  assert.deepEqual(editor.scene.children.map((node) => node.id), ['frame']);
+  assert.deepEqual(view.selectedIds, ['frame']);
+  key('keydown', 'g', { ctrlKey: true, shiftKey: true, repeat: true });
+  assert.equal(editor.scene.children[0].type, 'frame');
+  assert.equal(view.state.canUnframeSelection, true);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('empty frame removal is undoable and invalid unframe selections leave redo intact', (t) => {
+  const empty = { type: 'frame', id: 'empty', x: 100, y: 100, width: 100, height: 100, children: [] };
+  const scene = { background: initialScene.background, children: [empty, ...initialScene.children] };
+  const { editor, view, key } = fixture(t, scene);
+  view.actions.select('empty');
+  view.actions.unframeSelection();
+  assert.deepEqual(editor.scene.children, initialScene.children);
+  assert.deepEqual(view.selectedIds, []);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, scene);
+  assert.deepEqual(view.selectedIds, ['empty']);
+  view.actions.select('shape');
+  assert.equal(view.state.canUnframeSelection, false);
+  view.actions.unframeSelection();
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.state.canRedo, true);
+});
+
+test('unframe shortcuts leave native inputs and in-progress interactions alone', (t) => {
+  const { editor, view, key, pointer } = fixture(t, nestedScene);
+  view.actions.select('frame');
+  for (const selector of ['input', 'textarea', 'select', '[role="combobox"]', '[role="listbox"]', '#theme-panel']) {
+    const target = new HTMLElementStub();
+    target.closest = (query) => query.split(',').map((part) => part.trim()).includes(selector) ? target : null;
+    assert.equal(key('keydown', 'G', { metaKey: true, shiftKey: true, target }).defaultPrevented, false, selector);
+    assert.deepEqual(editor.scene, nestedScene);
+  }
+  for (const properties of [{ isComposing: true }, { defaultPrevented: true }, { altKey: true }, { metaKey: false }]) {
+    key('keydown', 'G', { metaKey: true, shiftKey: true, ...properties });
+    assert.deepEqual(editor.scene, nestedScene);
+  }
+  pointer('pointerdown', 440, 160);
+  assert.equal(view.state.gesture, 'move');
+  view.actions.unframeSelection();
+  assert.deepEqual(editor.scene, nestedScene);
+  key('keydown', 'Escape');
+  view.isLayerDragging = true;
+  key('keydown', 'G', { metaKey: true, shiftKey: true });
+  assert.deepEqual(editor.scene, nestedScene);
+  view.isLayerDragging = false;
+  view.actions.setTool('rectangle');
+  view.actions.unframeSelection();
+  assert.deepEqual(editor.scene, nestedScene);
+  view.actions.setTool('select');
+  editor.setActive(false);
+  view.actions.unframeSelection();
+  assert.deepEqual(editor.scene, nestedScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('unframing inside an ancestor keeps editing there and undo restores the original selection', (t) => {
+  const scene = { background: initialScene.background, children: [
+    { type: 'frame', id: 'outer', x: 0, y: 0, width: 800, height: 700,
+      children: [...structuredClone(nestedScene.children), { type: 'rect', id: 'sibling', x: 650, y: 450, width: 80, height: 80 }] },
+  ] };
+  const { editor, view, key, pointer } = fixture(t, scene);
+  view.actions.select('frame');
+  view.actions.unframeSelection();
+  assert.deepEqual(findNode(editor.scene, 'outer').children.map((node) => node.id), ['child-a', 'child-b', 'sibling']);
+  pointer('pointerdown', 680, 480);
+  pointer('pointerup', 680, 480);
+  assert.equal(view.selectedId, 'sibling', 'the enclosing frame remains the canvas editing scope');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, scene);
+  assert.deepEqual(view.selectedIds, ['frame']);
+  key('keydown', 'Escape');
+  assert.deepEqual(view.selectedIds, ['outer']);
 });

@@ -6,13 +6,14 @@ import { appContentBounds } from '../app-layout.ts';
 import { colorTokenIds } from '../theme.ts';
 import type { ColorTokenId } from '../theme.ts';
 
-export type ColorPickerPart = 'solid' | 'linear' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel' | `swatch:${ColorTokenId}`;
+export type ColorPickerPart = 'solid' | 'linear' | 'glass' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel' | `swatch:${ColorTokenId}`;
 export type ColorPickerLayoutOptions = { solidOnly?: boolean };
 export type ColorPickerLayout = {
   panel: Rect;
   header: Rect;
   solid?: Rect;
   linear?: Rect;
+  glass?: Rect;
   gradient?: Rect;
   start?: Rect;
   end?: Rect;
@@ -33,6 +34,7 @@ function pickerContent(mode: Paint['type'], scale: number, padding: number, done
       ...(!solidOnly ? [row([
         box('solid', { width: 'fill', height: 28 * scale }),
         box('linear', { width: 'fill', height: 28 * scale }),
+        box('glass', { width: 'fill', height: 28 * scale }),
       ], { width: 'fill', gap: swatchGap })] : []),
       ...(!solidOnly && mode === 'linear-gradient' ? [column([
         box('gradient', { width: 'fill', height: 18 * scale }),
@@ -79,7 +81,7 @@ export function layoutColorPicker(viewportWidth: number, viewportHeight: number,
   const bounds = (id: string) => findLayout(content, id).bounds;
   return {
     panel, scale, header: bounds('header'),
-    ...(!solidOnly ? { solid: bounds('solid'), linear: bounds('linear') } : {}),
+    ...(!solidOnly ? { solid: bounds('solid'), linear: bounds('linear'), glass: bounds('glass') } : {}),
     ...(!solidOnly && mode === 'linear-gradient' ? { gradient: bounds('gradient'), start: bounds('start'), end: bounds('end') } : {}),
     sv: bounds('sv'), hue: bounds('hue'), alpha: bounds('alpha'), footer: bounds('footer'), done: bounds('done'),
     swatchLabel: bounds('swatch-label'), swatches: colorTokenIds.map((token) => ({ token, bounds: bounds(`swatch:${token}`) })),
@@ -88,7 +90,7 @@ export function layoutColorPicker(viewportWidth: number, viewportHeight: number,
 
 export function pickColorPickerPart(layout: ColorPickerLayout, point: Point): ColorPickerPart | undefined {
   if (!containsFieldPoint(layout.panel, point)) return undefined;
-  for (const part of ['solid', 'linear', 'start', 'end', 'sv', 'hue', 'alpha', 'done'] as const) {
+  for (const part of ['solid', 'linear', 'glass', 'start', 'end', 'sv', 'hue', 'alpha', 'done'] as const) {
     const bounds = layout[part];
     if (bounds && containsFieldPoint(bounds, point)) return part;
   }

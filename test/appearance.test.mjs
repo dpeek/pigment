@@ -12,6 +12,17 @@ const node = {
   fill: gradient, stroke: { width: 4, paint: { type: 'solid', color: colors[1] } },
 };
 
+test('transparent frames have no appearance targets and reject paint edits', () => {
+  const frame = { type: 'frame', id: 'frame', x: 0, y: 0, width: 200, height: 100, children: [node] };
+  for (const target of ['fill', 'stroke', 'shadow']) {
+    assert.equal(getPaint(frame, target), undefined);
+    assert.equal(isPaintEnabled(frame, target), false);
+    assert.equal(setAppearance(frame, { kind: 'enabled', target, enabled: true }), frame);
+    assert.equal(setAppearance(frame, { kind: 'color', target, stop: 0, color: colors[0] }), frame);
+  }
+  assert.equal(setAppearance(frame, { kind: 'strokeWidth', width: 5 }), frame);
+});
+
 function freeze(value) {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -205,4 +216,38 @@ test('retained gradients follow geometry resizing and duplication owns both pain
   assert.deepEqual(duplicate.strokeAlternate, resized.strokeAlternate);
   assert.notEqual(duplicate.fillAlternate, resized.fillAlternate);
   assert.notEqual(duplicate.strokeAlternate.colors[0], resized.strokeAlternate.colors[0]);
+});
+
+test('glass edits preserve optical settings, geometry and the previous paint for fill and stroke', () => {
+  for (const target of ['fill', 'stroke']) {
+    const original = freeze(structuredClone(node));
+    const glass = setAppearance(original, { kind: 'paintMode', target, mode: 'liquid-glass' });
+    assert.equal(getPaint(glass, target).type, 'liquid-glass');
+    assert.deepEqual(getPaintColor(glass, target), getPaintColor(original, target));
+    const restored = setAppearance(glass, { kind: 'paintMode', target, mode: getPaint(original, target).type });
+    assert.equal(getPaint(restored, target), getPaint(original, target));
+    assert.equal(getPaint(setAppearance(restored, { kind: 'paintMode', target, mode: 'liquid-glass' }), target), getPaint(glass, target));
+  }
+  const paint = { type: 'liquid-glass', color: colors[0], refraction: 18, blur: 3 };
+  const original = freeze({ ...structuredClone(node), fill: paint });
+  const tint = { r: 0.9, g: 0.7, b: 0.5, a: 0.4 };
+  const edited = setAppearance(original, { kind: 'color', target: 'fill', stop: 0, color: tint });
+  assert.deepEqual(edited.fill, { ...paint, color: tint });
+  assert.equal(setAppearance(original, { kind: 'color', target: 'fill', stop: 1, color: tint }), original);
+  assert.equal(getPaintOpacity(edited, 'fill'), 40);
+  const transparent = setAppearance(edited, { kind: 'opacity', target: 'fill', opacity: 0 });
+  assert.deepEqual(transparent.fill, { ...paint, color: { ...tint, a: 0 } });
+  const resized = resizeNodeGeometry(transparent, 400, 200);
+  assert.equal(resized.fill, transparent.fill, 'lens distances stay in local CSS pixels during a resize');
+  assert.notEqual(duplicateRectNode(resized, 'glass-copy').fill.color, resized.fill.color);
+  const disabled = setAppearance(original, { kind: 'enabled', target: 'fill', enabled: false });
+  assert.equal(setAppearance(disabled, { kind: 'color', target: 'fill', stop: 0, color: tint }), disabled);
+});
+
+test('glass mode is unavailable to text, icons and drop shadows', () => {
+  for (const type of ['text', 'icon']) {
+    const original = { ...node, type, fill: { type: 'solid', color: colors[0] } };
+    assert.equal(setAppearance(original, { kind: 'paintMode', target: 'fill', mode: 'liquid-glass' }), original);
+  }
+  assert.equal(isValidAppearanceChange({ kind: 'paintMode', target: 'shadow', mode: 'liquid-glass' }), false);
 });

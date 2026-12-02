@@ -5,8 +5,11 @@ import { paintVectorGraphic } from './path-raster';
 import { IDENTITY, transformPoint } from './core/geometry';
 import type { Affine2D } from './core/geometry';
 import { clearFontMetrics, measureFontBox } from './text-metrics';
+import { createSlugRenderer } from './slug-renderer';
+import type { SlugGeometryRequest, SlugRendererStats } from './slug-renderer';
+import { ResourceCache } from './core/resource-cache';
+import type { GpuTimer } from './gpu-timer';
 
-const CACHE_LIMIT = 128;
 // Enlarged editable icons can be megabytes each; entry count alone is not a memory bound.
 const CACHE_BYTE_LIMIT = 32 * 1024 * 1024;
 // A large text run still fits in the cache with space for padding and other layers.
@@ -29,8 +32,36 @@ type RasterizedImage = {
 };
 
 type RasterItem = { key: string; scaleX: number; scaleY: number } & (
-  { kind: 'text'; value: TextLabel } | { kind: 'icon'; value: UiIcon }
+  { kind: 'text'; value: TextLabel }
+  | { kind: 'icon'; value: UiIcon; sourceKey: string; pixelWidth: number; pixelHeight: number }
 );
+
+export type PathBackend = 'canvas' | 'slug' | 'slug-direct';
+export type RasterCacheOptions = {
+  /** Retained coverage payload, keys and estimated entry metadata. Zero disables retention. */
+  rasterCacheBytes?: number;
+  /** Retained Slug geometry payload, keys and estimated entry metadata. */
+  slugGeometryCacheBytes?: number;
+};
+export type RasterStats = {
+  /** Per-frame counters. Uploads count source pixels and instance bytes, not GPU-only writes. */
+  cacheHits: number;
+  cacheMisses: number;
+  iconMasks: number;
+  textMasks: number;
+  uploadedBytes: number;
+  preparationMs: number;
+  /** GPU coverage payload only; accounted bytes also include cache keys and metadata. */
+  cachedBytes: number;
+  cacheAccountedBytes: number;
+  cacheBudgetBytes: number;
+  cacheEntries: number;
+  /** Cumulative pressure-driven evictions; excludes explicit invalidation. */
+  cacheEvictions: number;
+  /** Masks kept alive for this frame but not retained for later frames. */
+  transientBytes: number;
+  transientMasks: number;
+};
 
 /** Document assets reuse coverage across camera zooms within the same resolution bucket. */
 function rasterScale(t: Affine2D | undefined, scaleX: number, scaleY: number) {
@@ -46,16 +77,37 @@ export type RasterRenderer = {
   prepare(layers: readonly UiLayer[], scaleX: number, scaleY: number): void;
   /** Draw a prepared layer; its caller owns the scissor and painter order. */
   render(pass: GPURenderPassEncoder, layerIndex: number): void;
+  getStats(): { raster: RasterStats; slug?: SlugRendererStats };
   destroy(): void;
 };
 
-/** Browser-rasterized text and editable paths share a tinted coverage cache. */
+/** Browser text and cached paths share coverage; direct paths draw in the final pass. */
 export async function createRasterRenderer(
   device: GPUDevice, format: GPUTextureFormat, viewportBuffer: GPUBuffer,
+  pathBackend: PathBackend = 'slug-direct',
+  options: RasterCacheOptions = {},
+  timer?: GpuTimer,
 ): Promise<RasterRenderer> {
-  const canvas = new OffscreenCanvas(1, 1);
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Canvas2D is unavailable for rasterizing text and icons.');
+  const cacheBudgetBytes = options.rasterCacheBytes ?? CACHE_BYTE_LIMIT;
+  const cache = new ResourceCache<RasterizedImage>(cacheBudgetBytes, (raster) => raster.texture.destroy());
+  const direct = pathBackend === 'slug-direct';
+  const slug = pathBackend !== 'canvas' ? await createSlugRenderer(device, options.slugGeometryCacheBytes, {
+    directTarget: direct ? { format, viewportBuffer } : undefined, timer,
+  }) : undefined;
+  // A paths-only Slug scene never constructs a browser rasterizer.
+  let canvas: OffscreenCanvas | undefined;
+  let context: OffscreenCanvasRenderingContext2D | undefined;
+  function browserContext(): OffscreenCanvasRenderingContext2D {
+    if (!context) {
+      canvas = new OffscreenCanvas(1, 1);
+      context = canvas.getContext('2d') ?? undefined;
+      if (!context) throw new Error('Canvas2D is unavailable for browser text and reference paths.');
+    }
+    return context;
+  }
+  const stats: RasterStats = { cacheHits: 0, cacheMisses: 0, iconMasks: 0, textMasks: 0,
+    uploadedBytes: 0, preparationMs: 0, cachedBytes: 0, cacheAccountedBytes: 0,
+    cacheBudgetBytes, cacheEntries: 0, cacheEvictions: 0, transientBytes: 0, transientMasks: 0 };
   const module = device.createShaderModule({ label: 'Cached raster shader', code: shader });
   const sourceOver: GPUBlendComponent = {
     operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha',
@@ -90,8 +142,6 @@ export async function createRasterRenderer(
     addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
   });
 
-  const cache = new Map<string, RasterizedImage>();
-  let cachedBytes = 0;
   let transient: RasterizedImage[] = [];
   let frame: RasterizedImage[] = [];
   let ranges: { start: number; count: number }[] = [];
@@ -106,12 +156,8 @@ export async function createRasterRenderer(
   fonts?.addEventListener('loadingerror', invalidateFonts);
 
   function clearCache(textOnly = false): void {
-    for (const [key, raster] of cache) {
-      if (textOnly && raster.kind !== 'text') continue;
-      raster.texture.destroy();
-      cachedBytes -= raster.bytes;
-      cache.delete(key);
-    }
+    if (textOnly) cache.clear((raster) => raster.kind === 'text');
+    else cache.clear();
   }
 
   function resizeCanvas(width: number, height: number): void {
@@ -120,8 +166,9 @@ export async function createRasterRenderer(
       throw new Error('Raster asset exceeds the maximum GPU texture size.');
     }
     // Resizing clears the bitmap and resets the drawing state between producers.
-    canvas.width = width;
-    canvas.height = height;
+    browserContext();
+    canvas!.width = width;
+    canvas!.height = height;
   }
 
   function rasterize(item: RasterItem): RasterizedImage {
@@ -129,7 +176,11 @@ export async function createRasterRenderer(
     let advance = 0;
     let left: number;
     let top: number;
+    let texture: GPUTexture | undefined;
+    let textureWidth = 0, textureHeight = 0;
     if (item.kind === 'text') {
+      stats.textMasks++;
+      browserContext();
       const label = item.value;
       context!.font = label.font;
       context!.textAlign = 'left';
@@ -159,29 +210,42 @@ export async function createRasterRenderer(
       context!.setTransform(scaleX, 0, 0, scaleY, -left, -top);
       context!.fillText(label.text, 0, 0);
     } else {
+      stats.iconMasks++;
       const icon = item.value;
-      // Large document views retain their local dimensions when their texture reaches the limit.
-      const limit = Math.min(device.limits.maxTextureDimension2D, icon.transform ? MAX_DOCUMENT_ICON_SIDE : Infinity) - 2 * PADDING;
-      scaleX = Math.min(scaleX, limit / icon.width);
-      scaleY = Math.min(scaleY, limit / icon.height);
-      const pixelWidth = icon.width * scaleX;
-      const pixelHeight = icon.height * scaleY;
+      const { pixelWidth, pixelHeight } = item;
       left = top = -PADDING;
-      resizeCanvas(Math.ceil(pixelWidth) + PADDING * 2, Math.ceil(pixelHeight) + PADDING * 2);
-      paintVectorGraphic(context!, icon.source.graphic,
-        { x: PADDING, y: PADDING, width: pixelWidth, height: pixelHeight });
+      textureWidth = Math.ceil(pixelWidth) + PADDING * 2;
+      textureHeight = Math.ceil(pixelHeight) + PADDING * 2;
+      if (slug) {
+        // White components accumulate before tinting, preserving compound-icon opacity.
+        texture = slug.renderGraphic(icon.source.graphic, pixelWidth, pixelHeight, PADDING, item.sourceKey).texture;
+      } else {
+        resizeCanvas(textureWidth, textureHeight);
+        paintVectorGraphic(context!, icon.source.graphic,
+          { x: PADDING, y: PADDING, width: pixelWidth, height: pixelHeight });
+      }
     }
 
-    const texture = device.createTexture({
-      label: item.kind === 'text' ? `Text: ${item.value.text}` : 'Vector icon coverage',
-      size: [canvas.width, canvas.height],
-      format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
+    if (!texture) {
+      textureWidth = canvas!.width;
+      textureHeight = canvas!.height;
+      texture = device.createTexture({
+        label: item.kind === 'text' ? `Text: ${item.value.text}` : 'Vector icon coverage',
+        size: [textureWidth, textureHeight],
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      try {
+        device.queue.copyExternalImageToTexture(
+          { source: canvas! }, { texture, premultipliedAlpha: true }, [textureWidth, textureHeight],
+        );
+        stats.uploadedBytes += textureWidth * textureHeight * 4;
+      } catch (error) {
+        texture.destroy();
+        throw error;
+      }
+    }
     try {
-      device.queue.copyExternalImageToTexture(
-        { source: canvas }, { texture, premultipliedAlpha: true }, [canvas.width, canvas.height],
-      );
       const bindGroup = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(1),
         entries: [
@@ -192,8 +256,8 @@ export async function createRasterRenderer(
       return {
         kind: item.kind, texture, bindGroup, advance,
         left: left / scaleX, top: top / scaleY + (item.kind === 'text' ? measureFontBox(item.value.font).capHeight / 2 : 0),
-        width: canvas.width / scaleX, height: canvas.height / scaleY,
-        bytes: canvas.width * canvas.height * 4,
+        width: textureWidth / scaleX, height: textureHeight / scaleY,
+        bytes: textureWidth * textureHeight * 4,
       };
     } catch (error) {
       texture.destroy();
@@ -204,30 +268,54 @@ export async function createRasterRenderer(
   return {
     prepare(layers, scaleX, scaleY) {
       if (destroyed) return;
+      const started = performance.now();
+      Object.assign(stats, { cacheHits: 0, cacheMisses: 0, iconMasks: 0, textMasks: 0, uploadedBytes: 0,
+        preparationMs: 0, transientBytes: 0, transientMasks: 0 });
       // The preceding frame has been submitted before its transient textures retire.
       for (const raster of transient) raster.texture.destroy();
       transient = [];
       frame = [];
       ranges = [];
       if (fontsChanged) { clearCache(true); fontsChanged = false; }
-      if (!(scaleX > 0 && scaleY > 0 && Number.isFinite(scaleX) && Number.isFinite(scaleY))) return;
+      if (!(scaleX > 0 && scaleY > 0 && Number.isFinite(scaleX) && Number.isFinite(scaleY))) {
+        if (direct) slug!.prepareDirect([], 1, 1);
+        return;
+      }
+      if (direct) slug!.prepareDirect(layers, scaleX, scaleY);
 
       // Preserve layer order while sharing one upload and cache across the frame.
       const items: RasterItem[] = [];
+      const graphicKeys = new Map<UiIcon['source']['graphic'], string | null>();
       for (const layer of layers) {
         const start = items.length;
         for (const icon of layer.icons) {
+          if (direct) continue;
           if (!(icon.width > 0 && icon.height > 0)
             || ![icon.x, icon.y, icon.width, icon.height].every(Number.isFinite)) continue;
           const source = icon.source;
-          if (!isValidVectorGraphic(source.graphic)) continue;
-          const { scaleX: sx, scaleY: sy } = rasterScale(icon.transform, scaleX, scaleY);
+          if (!graphicKeys.has(source.graphic)) {
+            graphicKeys.set(source.graphic, isValidVectorGraphic(source.graphic) ? vectorGraphicKey(source.graphic) : null);
+          }
+          const graphicKey = graphicKeys.get(source.graphic);
+          if (!graphicKey) continue;
+          let { scaleX: sx, scaleY: sy } = rasterScale(icon.transform, scaleX, scaleY);
           if (!(sx > 0 && sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) continue;
-          items.push({ kind: 'icon', value: icon, scaleX: sx, scaleY: sy,
+          // Key and protect the actual bounded mask resolution. Both producers
+          // retain the same document-icon cap; scale beyond it reuses that mask.
+          const limit = Math.min(device.limits.maxTextureDimension2D,
+            icon.transform ? MAX_DOCUMENT_ICON_SIDE : Infinity) - 2 * PADDING;
+          // Clamp pixels directly. Multiplying width * (limit / width) can round
+          // above the integer limit and allocate an extra row/column after ceil.
+          const pixelWidth = Math.min(icon.width * sx, limit);
+          const pixelHeight = Math.min(icon.height * sy, limit);
+          sx = pixelWidth / icon.width;
+          sy = pixelHeight / icon.height;
+          if (!(pixelWidth > 0 && pixelHeight > 0 && Number.isFinite(sx) && Number.isFinite(sy))) continue;
+          items.push({ kind: 'icon', value: icon, sourceKey: graphicKey, pixelWidth, pixelHeight, scaleX: sx, scaleY: sy,
             // Tint/placement are instance data. Geometry, stroke style, and backing
             // resolution determine coverage; editing any of them invalidates it.
-            key: JSON.stringify(['icon', vectorGraphicKey(source.graphic),
-              icon.width, icon.height, sx, sy]) });
+            key: JSON.stringify(['icon', graphicKey,
+              icon.width, icon.height, pixelWidth, pixelHeight]) });
         }
         for (const label of layer.labels) {
           if (!label.text || !Number.isFinite(label.x) || !Number.isFinite(label.y)) continue;
@@ -247,31 +335,33 @@ export async function createRasterRenderer(
           usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
         });
       }
-      const protectedKeys = new Set(items.map((item) => item.key));
+      // Pin the complete submitted working set before admitting any misses. An
+      // early new item must not evict a cached item drawn later in this frame.
+      cache.setProtected(items.map((item) => item.key));
+      if (slug && !direct) {
+        // Repeated instances need one protection lookup per unique mask, not one
+        // per draw. This prepass also includes masks already resident in the cache.
+        const requests = new Map<string, SlugGeometryRequest>();
+        for (const item of items) if (item.kind === 'icon' && !requests.has(item.key)) {
+          requests.set(item.key, { graphic: item.value.source.graphic, sourceKey: item.sourceKey,
+            pixelWidth: item.pixelWidth, pixelHeight: item.pixelHeight });
+        }
+        slug.beginFrame([...requests.values()]);
+      }
       const frameCache = new Map<string, RasterizedImage>();
       for (const item of items) {
         const { key, value } = item;
         let raster = frameCache.get(key) ?? cache.get(key);
         if (!raster) {
+          stats.cacheMisses++;
           raster = rasterize(item);
-          if (raster.bytes <= CACHE_BYTE_LIMIT) {
-            for (const [oldKey, oldRaster] of cache) {
-              if (cache.size < CACHE_LIMIT && cachedBytes + raster.bytes <= CACHE_BYTE_LIMIT) break;
-              if (protectedKeys.has(oldKey)) continue;
-              oldRaster.texture.destroy();
-              cachedBytes -= oldRaster.bytes;
-              cache.delete(oldKey);
-            }
+          if (!cache.retain(key, raster, raster.bytes)) {
+            transient.push(raster);
+            stats.transientBytes += raster.bytes;
+            stats.transientMasks++;
           }
-          if (cache.size < CACHE_LIMIT && cachedBytes + raster.bytes <= CACHE_BYTE_LIMIT) {
-            cache.set(key, raster);
-            cachedBytes += raster.bytes;
-          }
-          else transient.push(raster);
-        } else if (cache.has(key)) {
-          // Insertion order tracks least-recently-used assets.
-          cache.delete(key);
-          cache.set(key, raster);
+        } else {
+          stats.cacheHits++;
         }
         frameCache.set(key, raster);
         const anchorX = value.x - (item.kind === 'text' && item.value.align === 'center' ? raster.advance / 2 : 0);
@@ -286,11 +376,15 @@ export async function createRasterRenderer(
       }
       if (frame.length) {
         device.queue.writeBuffer(instances!, 0, data, 0, frame.length * FLOATS_PER_QUAD);
+        stats.uploadedBytes += frame.length * BYTES_PER_QUAD;
       }
+      stats.preparationMs = performance.now() - started;
     },
     render(pass, layerIndex) {
+      if (destroyed) return;
+      if (direct) slug!.renderDirect(pass, layerIndex);
       const range = ranges[layerIndex];
-      if (destroyed || !range?.count) return;
+      if (!range?.count) return;
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, viewport);
       pass.setVertexBuffer(0, instances!);
@@ -299,6 +393,8 @@ export async function createRasterRenderer(
         pass.draw(6, 1, 0, index);
       }
     },
+    getStats() { return { raster: { ...stats, cachedBytes: cache.payloadBytes, cacheAccountedBytes: cache.accountedBytes,
+      cacheEntries: cache.size, cacheEvictions: cache.evictions }, slug: slug?.stats() }; },
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -310,7 +406,8 @@ export async function createRasterRenderer(
       frame = [];
       ranges = [];
       instances?.destroy();
-      canvas.width = canvas.height = 1;
+      slug?.destroy();
+      if (canvas) canvas.width = canvas.height = 1;
     },
   };
 }

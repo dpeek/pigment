@@ -3,8 +3,12 @@ import { paintSuite } from './paint-gpu';
 import { shapesSuite } from './shapes-gpu';
 import { strokeSuite } from './stroke-gpu';
 import { verifyGradientRendering } from './gradient-rendering';
+import { verifyGlassRendering } from './glass-rendering';
 import { verifyTextRendering } from './text-rendering';
 import { verifyIconRendering } from './icon-rendering';
+import { verifySlugRendering } from './slug-rendering';
+import { verifySlugCacheRendering } from './slug-cache-rendering';
+import { verifySlugDirectRendering } from './slug-direct-rendering';
 import { ABSOLUTE_TOLERANCE, RELATIVE_TOLERANCE, runGpuSuite } from './gpu-utils';
 import type { GpuResult } from './gpu-utils';
 
@@ -24,8 +28,15 @@ async function verify(): Promise<GpuResult[]> {
     }
     summary.textContent = 'Checking gradients, paint swatches, text, and icons on the canvas…';
     await verifyGradientRendering();
+    summary.textContent = 'Checking liquid-glass backdrop sampling, refraction, opacity, and painter order…';
+    await verifyGlassRendering();
     await verifyTextRendering();
     await verifyIconRendering();
+    summary.textContent = 'Checking Slug GPU path coverage, clipping, opacity, and painter order…';
+    await verifySlugRendering();
+    await verifySlugCacheRendering();
+    summary.textContent = 'Checking direct Slug coverage, transforms, transient geometry, and GPU timing…';
+    await verifySlugDirectRendering();
     return results;
   } finally {
     device.destroy();
@@ -41,7 +52,7 @@ verify().then((results) => {
   document.body.dataset.maxError = String(maxError);
   summary.textContent = failures.length
     ? `FAIL: ${failures.length} component comparisons failed across ${count} cases.`
-    : `PASS: ${count} CPU / GPU cases agree within tolerance. Canvas gradient, swatch, text, and icon checks passed.`;
+    : `PASS: ${count} CPU / GPU cases agree within tolerance. Canvas gradient, glass, swatch, text, icon, Slug mask/direct and path-cache checks passed.`;
   details.textContent = [
     ...results.map((result) => `${result.name}: ${result.cases} cases, maximum absolute error ${result.maxError}`),
     '',

@@ -48,8 +48,14 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
     change(change) {
       changes.push(change);
       if (change.kind === 'color') {
-        if (paint.type === 'solid' || config.solidOnly) paint = { type: 'solid', color: change.color };
+        if (config.solidOnly) paint = { type: 'solid', color: change.color };
+        else if (paint.type !== 'linear-gradient') paint = { ...paint, color: change.color };
         else paint = { ...paint, colors: paint.colors.map((color, i) => i === change.stop ? change.color : color) };
+      } else {
+        const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
+        paint = change.mode === 'linear-gradient'
+          ? { type: change.mode, start: { x: 0, y: 0 }, end: { x: 100, y: 0 }, colors: [color, color] }
+          : { type: change.mode, color };
       }
       return paint;
     },
@@ -185,10 +191,47 @@ test('solid-only token pickers use distinct semantic IDs and expose no mode or s
   assert.equal(document.activeElement, button('h'));
   assert.equal(button('solid'), undefined);
   assert.equal(button('linear'), undefined);
+  assert.equal(button('glass'), undefined);
   assert.equal(button('start'), undefined);
   assert.equal(button('end'), undefined);
   const ids = picker.overlay.layers.flatMap((layer) => layer.rectangles).map((rect) => rect.id);
   assert.ok(!ids.includes('ui-paint-picker-gradient'));
   button('swatch-accent').dispatchEvent(new Event('click'));
   assert.equal(paint().type, 'solid');
+});
+
+test('Glass is selectable by pointer and keyboard and edits its tint as a single color', (t) => {
+  const { picker, pointer, layout, paint, button, changes } = setup(t);
+  const glass = descendants(document.body).find((child) => child.id === 'editor-paint-picker-glass');
+  assert.equal(glass.textContent, 'Liquid glass paint');
+  assert.equal(glass.attributes.get('aria-pressed'), 'false');
+  const bounds = layout().glass;
+  const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  pointer('pointerdown', point);
+  pointer('pointerup', point);
+  assert.equal(paint().type, 'liquid-glass');
+  assert.deepEqual(changes[0], { kind: 'paintMode', mode: 'liquid-glass' });
+  assert.equal(glass.attributes.get('aria-pressed'), 'true');
+  assert.ok(picker.overlay.layers[0].labels.some((label) => label.text === 'Glass'));
+  assert.ok(!picker.overlay.layers[0].rectangles.some((rect) => rect.id === 'ui-paint-picker-gradient'));
+  const start = descendants(document.body).find((child) => child.id === 'editor-paint-picker-start');
+  assert.equal(start.hidden, true);
+  const alpha = button('a');
+  alpha.value = '25';
+  alpha.dispatchEvent(new Event('input'));
+  assert.equal(paint().type, 'liquid-glass');
+  assert.equal(paint().color.a, 0.25);
+  assert.equal(changes.at(-1).stop, 0);
+  const solid = descendants(document.body).find((child) => child.id === 'editor-paint-picker-solid');
+  solid.dispatchEvent(new Event('click'));
+  glass.dispatchEvent(new Event('click'));
+  assert.equal(paint().type, 'liquid-glass');
+});
+
+test('opening an existing glass paint focuses Glass and preserves its optical settings', (t) => {
+  const initial = { type: 'liquid-glass', color: { r: 0.8, g: 0.9, b: 1, a: 0.7 }, refraction: 20, blur: 4 };
+  const { button, paint } = setup(t, initial);
+  assert.equal(document.activeElement.id, 'editor-paint-picker-glass');
+  button('swatch-accent').dispatchEvent(new Event('click'));
+  assert.deepEqual(paint(), { ...initial, color: themeColor('accent') });
 });

@@ -4,16 +4,20 @@
   "private": true,
   "type": "module",
   "description": "A minimal WebGPU renderer playground",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "bench:slug-strokes": "node --experimental-strip-types test/slug-stroke-bench.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },
   "devDependencies": {
     "@webgpu/types": "0.1.74",
+    "text-shaper": "0.1.28",
     "typescript": "7.0.2",
     "vite": "8.4.0"
   }

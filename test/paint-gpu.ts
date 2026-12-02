@@ -1,9 +1,11 @@
 import paintShader from '../src/shaders/paint.wgsl?raw';
 import { gradientPosition, samplePaint } from '../src/core/paint';
-import type { Paint } from '../src/core/paint';
+import type { LinearGradientPaint, SolidPaint } from '../src/core/paint';
 import type { Color } from '../src/core/color';
 import type { Point } from '../src/core/geometry';
 import type { GpuSuite } from './gpu-utils';
+
+type Paint = SolidPaint | LinearGradientPaint;
 
 const computeShader = `${paintShader}
 @group(0) @binding(0) var<storage, read> inputs: array<f32>;

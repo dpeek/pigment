@@ -1,4 +1,4 @@
-import { IDENTITY, intersectRects } from '../core/geometry';
+import { IDENTITY, compose, invert, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
@@ -8,7 +8,7 @@ import { sizeTextNode } from '../text-layout';
 import { toolForKey } from './toolbar-layout';
 import type { EditorTool } from './toolbar-layout';
 import {
-  getRectCorners, getRectEdgeCenters, pickCornerHandle, pickResizeEdge, pickNode,
+  getRectCorners, getRectEdgeCenters, pickCornerHandle, pickResizeEdge, pickNode, hitTestNode,
   resizeNode, resizeNodeEdge, rotateNode, translateNode,
 } from './geometry';
 import type { Corner, Edge } from './geometry';
@@ -23,11 +23,16 @@ import type { AppearanceChange } from './appearance';
 import { getSelectionBounds, selectNodesInMarquee } from './selection';
 import { arrangeNodes } from './arrangement';
 import type { ArrangementAction } from './arrangement';
+import { getOrderingAvailability, moveNodes, orderNodes } from './ordering';
+import type { OrderingAction } from './ordering';
 import { snapTranslation } from '../core/snapping';
 import type { SnapGuide } from '../core/snapping';
 import { snapResize } from './resize-snapping';
+import { resolveScene, findNode, mapNodes, replaceWorldNodes, removeNodes, selectionRoots,
+  siblingSelection, setChildren, canFrameSelection, frameSelection as wrapSelection,
+  canUnframeSelection, unframeSelection as unwrapSelection, canMoveSceneNodes, moveSceneNodes } from './scene-tree';
 
-type Snapshot = { scene: Scene; selectedIds: string[] };
+type Snapshot = { scene: Scene; selectedIds: string[]; scopeId: string | null };
 type PanGesture = { pointerId: number; start: Point; original: Camera };
 type MarqueeGesture = {
   pointerId: number; start: Point; current: Point;
@@ -61,10 +66,11 @@ export type Editor = {
 /** The editor owns a mutable document; selection and gestures stay out of the scene. */
 export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Editor {
   const initial = structuredClone(initialScene);
-  initial.children = initial.children.map((node) => node.type === 'text' ? sizeTextNode(node) : node);
+  initial.children = mapNodes(initial.children, (node) => node.type === 'text' ? sizeTextNode(node) : node);
   let scene = structuredClone(initial);
   let selectedIds: string[] = [];
   let tool: EditorTool = 'select';
+  let scopeId: string | null = null;
   let active = true;
   let gesture: Gesture | null = null;
   let propertyEdit: PropertyEdit | null = null;
@@ -76,30 +82,68 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   let snapGuides: SnapGuide[] = [];
   // Hover and UI always use screen coordinates; document gestures use world coordinates.
   let hoverPoint: Point | null = null;
-  const nextId = { rect: 1, text: 1, icon: 1 };
+  const nextId = { rect: 1, text: 1, icon: 1, frame: 1 };
   let nextPropertyEditId = 1;
   const undoStack: Snapshot[] = [];
   const redoStack: Snapshot[] = [];
   const events = new AbortController();
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
-    select, setTool, duplicate, deleteSelection, arrange, undo, redo, reset,
+    select, selectLayers, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
+    arrange, order, reorder, moveLayers, undo, redo, reset,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
     previewText, endTextEdit, setTextSizing, setIcon,
   });
   const { surface } = view;
 
   function snapshot(): Snapshot {
-    return { scene: structuredClone(scene), selectedIds: [...selectedIds] };
+    return { scene: structuredClone(scene), selectedIds: [...selectedIds], scopeId };
+  }
+
+  function worldNode(id: string): SceneNode | undefined {
+    return resolveScene(scene).find((entry) => entry.node.id === id)?.world;
   }
 
   function selectedNode(): SceneNode | undefined {
-    return selectedIds.length === 1 ? scene.children.find((node) => node.id === selectedIds[0]) : undefined;
+    const nodes = selectedNodes();
+    return nodes.length === 1 ? nodes[0] : undefined;
   }
 
   function selectedNodes(): SceneNode[] {
-    const ids = new Set(selectedIds);
-    return scene.children.filter((node) => ids.has(node.id));
+    return selectionRoots(scene, selectedIds).map((entry) => entry.world);
+  }
+
+  function syncScope(): void {
+    const selected = selectionRoots(scene, selectedIds);
+    if (!selected.length) {
+      if (scopeId && findNode(scene, scopeId)?.type !== 'frame') scopeId = null;
+      return;
+    }
+    const parents = new Map(resolveScene(scene).map((entry) => [entry.node.id, entry.parentId]));
+    const chains = selected.map((entry) => {
+      let parentId = entry.parentId;
+      const chain: (string | null)[] = [parentId];
+      while (parentId !== null) {
+        parentId = parents.get(parentId) ?? null;
+        chain.push(parentId);
+      }
+      return chain;
+    });
+    // Mixed selections use their closest shared editing scope, independently of
+    // which layer was selected first. Empty selection retains an entered frame.
+    scopeId = chains[0].find((parentId) => chains.every((chain) => chain.includes(parentId))) ?? null;
+  }
+
+  function canvasNodes(): SceneNode[] {
+    return resolveScene(scene).filter((entry) => entry.parentId === scopeId).map((entry) => entry.world);
+  }
+
+  function pickCanvasNode(point: Point): SceneNode | undefined {
+    const entries = resolveScene(scene);
+    // Unclipped descendants can extend beyond their frame's fixed bounds.
+    const hit = (node: SceneNode): boolean => hitTestNode(node, point)
+      || (node.type === 'frame' && entries.some((entry) => entry.parentId === node.id && hit(entry.world)));
+    return canvasNodes().reverse().find(hit);
   }
 
   function activePointer(): number | undefined {
@@ -131,17 +175,22 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     } else if (textEdit && document.activeElement?.matches('textarea:hover')) {
       surface.style.cursor = 'text';
     } else {
-      surface.style.cursor = worldHover && pickNode(scene.children, worldHover) ? 'move' : 'default';
+      surface.style.cursor = worldHover && pickCanvasNode(worldHover) ? 'move' : 'default';
     }
   }
 
   function publish(): void {
+    if (scopeId && findNode(scene, scopeId)?.type !== 'frame') scopeId = null;
+    const siblings = siblingSelection(scene, selectedIds);
     view.update(scene, selectedIds, {
       active,
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
       hasSelection: selectedIds.length > 0,
-      selectionCount: selectedIds.length,
+      selectionCount: selectedNodes().length,
+      ordering: getOrderingAvailability(siblings?.nodes ?? [], siblings?.selected.map((entry) => entry.node.id) ?? []),
+      canFrameSelection: canFrameSelection(scene, selectedIds),
+      canUnframeSelection: canUnframeSelection(scene, selectedIds),
       tool,
       gesture: pan ? 'pan' : marquee ? 'marquee' : gesture?.kind ?? null,
       marquee: marquee?.dragged ? getDrawBounds(marquee.start, marquee.current) : undefined,
@@ -158,21 +207,25 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     redoStack.length = 0;
   }
 
-  function restore(state: Snapshot): void {
+  function restoreDocument(state: Snapshot): void {
     scene = structuredClone(state.scene);
     const ids = new Set(state.selectedIds);
-    selectedIds = scene.children.filter((node) => ids.has(node.id)).map((node) => node.id);
+    selectedIds = resolveScene(scene).filter(({ node }) => ids.has(node.id)).map(({ node }) => node.id);
+    scopeId = state.scopeId && findNode(scene, state.scopeId)?.type === 'frame' ? state.scopeId : null;
+  }
+
+  function restore(state: Snapshot): void {
+    restoreDocument(state);
     tool = 'select';
     publish();
   }
 
   function replaceNode(node: SceneNode): void {
-    scene = { ...scene, children: scene.children.map((child) => child.id === node.id ? node : child) };
+    scene = replaceWorldNodes(scene, [node]);
   }
 
   function replaceNodes(nodes: readonly SceneNode[]): void {
-    const replacements = new Map(nodes.map((node) => [node.id, node]));
-    scene = { ...scene, children: scene.children.map((node) => replacements.get(node.id) ?? node) };
+    scene = replaceWorldNodes(scene, nodes);
   }
 
   function nodeChanged(original: SceneNode, current: SceneNode): boolean {
@@ -181,7 +234,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     if ((['x', 'y', 'width', 'height'] as const)
       .some((key) => Math.abs(original[key] - current[key]) > 1e-9)
       || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const).some((key) => Math.abs(a[key] - b[key]) > 1e-9)
-      || JSON.stringify(original.fill) !== JSON.stringify(current.fill)
+    ) return true;
+    if (original.type === 'frame' || current.type === 'frame') return original.type !== current.type;
+    if (JSON.stringify(original.fill) !== JSON.stringify(current.fill)
       || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
     if (original.type === 'icon' || current.type === 'icon') {
       return original.type !== 'icon' || current.type !== 'icon' || original.iconId !== current.iconId;
@@ -220,11 +275,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     const node = selectedNode();
     const emptyPoint = node?.type === 'text' && !node.text.length && (node.sizing ?? 'auto-width') === 'auto-width';
     if (!commit || node?.type !== 'text' || (session.originalText === undefined && emptyPoint)) {
-      scene = session.before.scene;
-      selectedIds = session.before.selectedIds;
+      restoreDocument(session.before);
     } else if (node.text !== session.originalText) {
       if (emptyPoint) {
-        scene = { ...scene, children: scene.children.filter((child) => child.id !== node.id) };
+        scene = removeNodes(scene, [node.id]);
         selectedIds = [];
       }
       record(session.before);
@@ -259,7 +313,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     // Clear first: a normal release also fires lostpointercapture.
     gesture = null;
     snapGuides = [];
-    const current = scene.children.find((node) => node.id === finished.original.id);
+    const current = worldNode(finished.original.id);
     if (finished.kind === 'draw' && current?.type === 'text') {
       if (commit && placed) {
         if (surface.hasPointerCapture(finished.pointerId)) surface.releasePointerCapture(finished.pointerId);
@@ -275,7 +329,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
         : !!current && Math.min(current.width, current.height) * camera.zoom >= MIN_DRAW_SIZE;
     } else {
       changed = finished.originals.some((original) => {
-        const node = scene.children.find((node) => node.id === original.id);
+        const node = worldNode(original.id);
         return node && nodeChanged(original, node);
       });
     }
@@ -283,8 +337,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       record(finished.before);
       if (finished.kind === 'draw') tool = 'select';
     } else {
-      scene = finished.before.scene;
-      selectedIds = [...finished.before.selectedIds];
+      restoreDocument(finished.before);
     }
     if (surface.hasPointerCapture(finished.pointerId)) surface.releasePointerCapture(finished.pointerId);
     publish();
@@ -345,7 +398,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     // A paint editor can change both stops and modes in one session. Compose those
     // changes, while numeric drafts keep their original opacity ratios and values.
     const base = change.kind === 'color' || change.kind === 'paintMode'
-      ? scene.children.find((node) => node.id === propertyEdit!.original.id) : propertyEdit.original;
+      ? worldNode(propertyEdit!.original.id) : propertyEdit.original;
     if (!base) return;
     replaceNode(setAppearance(base, change));
     publish();
@@ -355,26 +408,41 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     const finished = propertyEdit;
     if (!finished) return;
     propertyEdit = null;
-    const current = scene.children.find((node) => node.id === finished.original.id);
+    const current = worldNode(finished.original.id);
     if (commit && current && nodeChanged(finished.original, current)) record(finished.before);
     else {
-      scene = finished.before.scene;
-      selectedIds = [...finished.before.selectedIds];
+      restoreDocument(finished.before);
     }
     publish();
   }
 
-  function select(id: string, toggle = false): void {
-    if (!active) return;
+  function prepareSelection(): boolean {
+    if (!active) return false;
     endTextEdit(true);
     endPropertyEdit(true);
     endPan(false);
     endGesture(false);
     endMarquee(false);
     tool = 'select';
-    if (!scene.children.some((node) => node.id === id)) selectedIds = [];
+    return true;
+  }
+
+  function select(id: string, toggle = false): void {
+    if (!prepareSelection()) return;
+    if (!findNode(scene, id)) selectedIds = [];
     else if (toggle) selectedIds = selectedIds.includes(id) ? selectedIds.filter((selected) => selected !== id) : [...selectedIds, id];
     else selectedIds = [id];
+    syncScope();
+    publish();
+    surface.focus({ preventScroll: true });
+  }
+
+  /** The layer list resolves its anchor/range before applying selection atomically. */
+  function selectLayers(ids: readonly string[]): void {
+    if (!prepareSelection()) return;
+    const liveIds = new Set(resolveScene(scene).map(({ node }) => node.id));
+    selectedIds = [...new Set(ids)].filter((id) => liveIds.has(id));
+    syncScope();
     publish();
     surface.focus({ preventScroll: true });
   }
@@ -394,34 +462,47 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   function allocateId(type: SceneNode['type']): string {
     let id: string;
     do { id = `${type === 'rect' ? 'rectangle' : type}-${nextId[type]++}`; }
-    while (scene.children.some((node) => node.id === id));
+    while (findNode(scene, id));
     return id;
   }
 
   function duplicate(): void {
-    if (!active) return;
+    if (!active || view.isLayerDragging) return;
     endTextEdit(true);
     if (gesture || pan || marquee) return;
     endPropertyEdit(true);
-    const nodes = selectedNodes();
-    if (!nodes.length) return;
+    const entries = selectionRoots(scene, selectedIds).flatMap((entry) => {
+      const inverse = invert(entry.parentTransform);
+      return inverse ? [{ entry, inverse }] : [];
+    });
+    if (!entries.length) return;
     record(snapshot());
-    const copies = nodes.map((node) => duplicateNode(node, allocateId(node.type)));
-    scene = { ...scene, children: [...scene.children, ...copies] };
+    const copies: SceneNode[] = [];
+    for (const { entry, inverse } of entries) {
+      const copy = duplicateNode(entry.world, allocateId(entry.node.type));
+      if (copy.type === 'frame') {
+        copy.children = mapNodes(copy.children, (child) => ({ ...child, id: allocateId(child.type) }));
+      }
+      const local = { ...copy, transform: compose(inverse, copy.transform ?? IDENTITY) };
+      const parent = entry.parentId ? findNode(scene, entry.parentId) : null;
+      const siblings = parent?.type === 'frame' ? parent.children : scene.children;
+      scene = setChildren(scene, entry.parentId, [...siblings, local]);
+      copies.push(copy);
+    }
     selectedIds = copies.map((node) => node.id);
+    syncScope();
     tool = 'select';
     publish();
     surface.focus({ preventScroll: true });
   }
 
   function deleteSelection(): void {
-    if (!active) return;
+    if (!active || view.isLayerDragging) return;
     endTextEdit(true);
     if (gesture || pan || marquee || !selectedIds.length) return;
     endPropertyEdit(true);
     record(snapshot());
-    const ids = new Set(selectedIds);
-    scene = { ...scene, children: scene.children.filter((node) => !ids.has(node.id)) };
+    scene = removeNodes(scene, selectedIds);
     selectedIds = [];
     tool = 'select';
     publish();
@@ -429,7 +510,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   }
 
   function arrange(action: ArrangementAction): void {
-    if (!active) return;
+    if (!active || view.isLayerDragging) return;
     endTextEdit(true);
     if (gesture || pan || marquee || tool !== 'select') return;
     endPropertyEdit(true);
@@ -442,8 +523,91 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     surface.focus({ preventScroll: true });
   }
 
+  function frameSelection(): void {
+    if (!active || view.isLayerDragging || gesture || pan || marquee || tool !== 'select') return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    if (!siblingSelection(scene, selectedIds)) return;
+    const wrapped = wrapSelection(scene, selectedIds, allocateId('frame'));
+    if (!wrapped) return;
+    record(snapshot());
+    scene = wrapped.scene;
+    selectedIds = [wrapped.frame.id];
+    syncScope();
+    publish();
+    surface.focus({ preventScroll: true });
+  }
+
+  function unframeSelection(): void {
+    if (!active || view.isLayerDragging || gesture || pan || marquee || tool !== 'select') return;
+    if (!canUnframeSelection(scene, selectedIds)) return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    const unwrapped = unwrapSelection(scene, selectedIds);
+    if (!unwrapped) return;
+    record(snapshot());
+    scene = unwrapped.scene;
+    selectedIds = unwrapped.selectedIds;
+    syncScope();
+    publish();
+    surface.focus({ preventScroll: true });
+  }
+
+  function order(action: OrderingAction): void {
+    if (!active || view.isLayerDragging) return;
+    endTextEdit(true);
+    if (gesture || pan || marquee || tool !== 'select') return;
+    endPropertyEdit(true);
+    const siblings = siblingSelection(scene, selectedIds);
+    if (!siblings) return;
+    const children = orderNodes(siblings.nodes, siblings.selected.map((entry) => entry.node.id), action);
+    if (children.every((node, index) => node === siblings.nodes[index])) return;
+    record(snapshot());
+    scene = setChildren(scene, siblings.parentId, children);
+    publish();
+  }
+
+  /** A layer drop addresses a boundary in its original back-to-front sibling array. */
+  function reorder(ids: readonly string[], insertionIndex: number): void {
+    if (!active || view.isLayerDragging || gesture || pan || marquee || tool !== 'select') return;
+    if (!Number.isInteger(insertionIndex) || insertionIndex < 0) return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    const siblings = siblingSelection(scene, ids);
+    if (!siblings || insertionIndex > siblings.nodes.length) return;
+    const movingIds = siblings.selected.map((entry) => entry.node.id);
+    const children = moveNodes(siblings.nodes, movingIds, insertionIndex);
+    if (children.some((node, index) => node !== siblings.nodes[index])) {
+      record(snapshot());
+      scene = setChildren(scene, siblings.parentId, children);
+    }
+    selectedIds = [...new Set(ids)].filter((id) => movingIds.includes(id));
+    syncScope();
+    publish();
+  }
+
+  /** Drop selected subtrees at an original-array boundary in any valid parent. */
+  function moveLayers(ids: readonly string[], parentId: string | null, insertionIndex: number): boolean {
+    if (!active || view.isLayerDragging || gesture || pan || marquee || tool !== 'select') return false;
+    if (!canMoveSceneNodes(scene, ids, parentId, insertionIndex)) return false;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    if (!canMoveSceneNodes(scene, ids, parentId, insertionIndex)) return false;
+    const movingIds = new Set(selectionRoots(scene, ids).map((entry) => entry.node.id));
+    const moved = moveSceneNodes(scene, ids, parentId, insertionIndex);
+    if (moved !== scene) {
+      record(snapshot());
+      scene = moved;
+    }
+    selectedIds = [...new Set(ids)].filter((id) => movingIds.has(id));
+    syncScope();
+    publish();
+    return true;
+  }
+
   function undo(): void {
     if (!active) return;
+    if (view.cancelLayerDrag()) return;
     endTextEdit(true);
     if (propertyEdit) { endPropertyEdit(false); return; }
     if (pan) { endPan(false); return; }
@@ -456,7 +620,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   }
 
   function redo(): void {
-    if (!active) return;
+    if (!active || view.isLayerDragging) return;
     endTextEdit(true);
     if (gesture || pan || marquee) return;
     endPropertyEdit(true);
@@ -480,6 +644,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       scene = structuredClone(initial);
     }
     selectedIds = [];
+    scopeId = null;
     publish();
     surface.focus({ preventScroll: true });
   }
@@ -498,7 +663,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       ...screenToWorld(camera, { x: 0, y: 0 }),
       width: canvas.clientWidth / camera.zoom, height: canvas.clientHeight / camera.zoom,
     };
-    const targets = scene.children.filter((node) => !movingIds.has(node.id))
+    const targets = canvasNodes().filter((node) => !movingIds.has(node.id))
       .flatMap((node) => {
         const bounds = getSelectionBounds([node]);
         return bounds && intersectRects(bounds, viewport) ? [bounds] : [];
@@ -602,9 +767,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     marquee.current = screenToWorld(camera, hoverPoint);
     marquee.dragged ||= Math.hypot(marquee.current.x - marquee.start.x, marquee.current.y - marquee.start.y) * camera.zoom >= 3;
     if (marquee.dragged) {
-      const hits = selectNodesInMarquee(scene.children, getDrawBounds(marquee.start, marquee.current));
+      const hits = selectNodesInMarquee(canvasNodes(), getDrawBounds(marquee.start, marquee.current));
       const ids = new Set(marquee.additive ? [...marquee.selectedIds, ...hits] : hits);
-      selectedIds = scene.children.filter((node) => ids.has(node.id)).map((node) => node.id);
+      selectedIds = resolveScene(scene).filter(({ node }) => ids.has(node.id)).map(({ node }) => node.id);
     }
     publish();
   }
@@ -665,11 +830,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     }
     const point = screenToWorld(camera, hoverPoint);
     if (tool !== 'select') {
+      const parentWorld = scopeId ? worldNode(scopeId) : undefined;
+      if (scopeId && (!parentWorld || !invert(parentWorld.transform ?? IDENTITY))) return;
       const before = snapshot();
       const original = tool === 'text' ? createTextNode(allocateId('text'), point)
         : tool === 'icon' ? createIconNode(allocateId('icon'), point)
         : createRectNode(allocateId('rect'), getDrawBounds(point, point));
-      scene = { ...scene, children: [...scene.children, original] };
+      const parent = scopeId ? findNode(scene, scopeId) : null;
+      const siblings = parent?.type === 'frame' ? parent.children : scene.children;
+      scene = setChildren(scene, scopeId, [...siblings, original]);
+      replaceNode(original);
       selectedIds = [original.id];
       gesture = {
         kind: 'draw', pointerId: event.pointerId, start: point, original, originals: [original], before,
@@ -698,7 +868,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       const position = getRectEdgeCenters(node)[edge];
       grabOffset = { x: position.x - point.x, y: position.y - point.y };
     } else {
-      node = pickNode(scene.children, point);
+      node = pickCanvasNode(point);
       if (!node) {
         marquee = {
           pointerId: event.pointerId, start: point, current: point,
@@ -736,7 +906,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     if (!active || textEdit || tool !== 'select' || spaceHeld || activePointer() !== undefined || event.button !== 0) return;
     const point = screenPoint(event);
     if (view.hitUi(point)) return;
-    const node = pickNode(scene.children, screenToWorld(camera, point));
+    const worldPoint = screenToWorld(camera, point);
+    const node = pickCanvasNode(worldPoint);
+    if (node?.type === 'frame') {
+      event.preventDefault();
+      scopeId = node.id;
+      const child = pickNode(canvasNodes(), worldPoint);
+      selectedIds = child ? [child.id] : [];
+      publish();
+      return;
+    }
     if (node?.type === 'text') {
       event.preventDefault();
       beginTextEdit(node);
@@ -848,6 +1027,14 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     if (target instanceof Element && target.closest('#theme-panel,[data-theme-panel]')) return;
     if (target instanceof HTMLElement
       && (target.isContentEditable || target.closest('input, textarea'))) return;
+    if (view.isLayerDragging) {
+      // The list owns the pointer until drop or cancellation; document keys cannot
+      // change the source stack underneath its insertion preview.
+      const undoKey = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z';
+      if (event.key === 'Escape' || undoKey) view.cancelLayerDrag();
+      event.preventDefault();
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       if (event.shiftKey) redo(); else undo();
@@ -858,8 +1045,30 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       redo();
       return;
     }
-    // Catalogue selections are document edits. Other keys belong to the native menu.
-    if (target instanceof Element && target.closest('select')) return;
+    // Undo/redo remain document edits; other keys belong to the focused select.
+    if (target instanceof Element && target.closest('select,[role="combobox"],[role="listbox"]')) return;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+      // Shift produces braces on common layouts; code retains the bracket key.
+      const backward = event.key === '[' || event.key === '{' || event.code === 'BracketLeft';
+      const forward = event.key === ']' || event.key === '}' || event.code === 'BracketRight';
+      if (backward || forward) {
+        event.preventDefault();
+        if (!event.repeat) order(forward
+          ? event.shiftKey ? 'bring-to-front' : 'bring-forward'
+          : event.shiftKey ? 'send-to-back' : 'send-backward');
+        return;
+      }
+    }
+    if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey && (event.key.toLowerCase() === 'g' || event.code === 'KeyG')) {
+      event.preventDefault();
+      if (!event.repeat) frameSelection();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'g' || event.code === 'KeyG')) {
+      event.preventDefault();
+      if (!event.repeat) unframeSelection();
+      return;
+    }
     if (applySnapModifier(event.key, true)) {
       event.preventDefault();
       return;
@@ -883,7 +1092,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       if (pan) { endPan(false); return; }
       if (marquee) { endMarquee(false); return; }
       if (gesture) endGesture(false);
-      else if (tool === 'select') selectedIds = [];
+      else if (tool === 'select') {
+        selectedIds = scopeId ? [scopeId] : [];
+        scopeId = scopeId ? resolveScene(scene).find((entry) => entry.node.id === scopeId)?.parentId ?? null : null;
+      }
       tool = 'select';
       publish();
       return;

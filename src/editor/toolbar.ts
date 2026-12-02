@@ -5,6 +5,7 @@ import type { ToolbarAction } from './toolbar-layout';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
   select: 'editor-select-tool', rectangle: 'editor-rectangle-tool', text: 'editor-text-tool', icon: 'editor-icon-tool',
+  frameSelection: 'editor-frame-selection', unframeSelection: 'editor-unframe-selection',
   duplicate: 'editor-duplicate', delete: 'editor-delete',
   undo: 'editor-undo', redo: 'editor-redo', reset: 'editor-reset',
 };
@@ -16,6 +17,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const buttons = new Map((Object.keys(BUTTON_IDS) as ToolbarAction[]).map((action) =>
     [action, document.getElementById(BUTTON_IDS[action]) as HTMLButtonElement]));
+  buttons.get('unframeSelection')!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+Shift+G`);
   const toolbar = createActionToolbar(surface, {
     id: 'ui-toolbar', buttons, defaultAction: 'select',
     layout: () => layoutToolbar(surface.clientWidth, surface.clientHeight, state.hasSelection),
@@ -31,8 +33,10 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
       toolbar.update([...buttons.keys()].map((action) => ({
         action, icon: toolbarIcon(action), ...toolbarTooltip(action, apple),
         selected: isEditorTool(action) ? action === state.tool : undefined,
-        hidden: (action === 'duplicate' || action === 'delete') && !state.hasSelection,
-        disabled: action === 'undo' ? !state.canUndo : action === 'redo' ? !state.canRedo : false,
+        hidden: (action === 'frameSelection' || action === 'unframeSelection' || action === 'duplicate' || action === 'delete') && !state.hasSelection,
+        disabled: action === 'frameSelection' ? !state.canFrameSelection
+          : action === 'unframeSelection' ? !state.canUnframeSelection
+          : action === 'undo' ? !state.canUndo : action === 'redo' ? !state.canRedo : false,
       })), state.gesture !== null);
     },
     hit: toolbar.hit,

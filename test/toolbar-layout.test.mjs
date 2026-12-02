@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsPoint, layoutToolbar, pickToolbarButton } from '../src/editor/toolbar-layout.ts';
+import { containsPoint, layoutToolbar, pickToolbarButton, toolbarTooltip } from '../src/editor/toolbar-layout.ts';
 import { renderTooltip } from '../src/ui/tooltip.ts';
 import { APP_DOCK_WIDTH, appWorkspaceBounds } from '../src/app-layout.ts';
 
@@ -9,18 +9,18 @@ test('toolbar stays in one nonoverlapping row across narrow and wide viewports',
     for (const hasSelection of [false, true]) {
       const { panel, buttons, iconSize } = layoutToolbar(width, 720, hasSelection);
       const workspace = appWorkspaceBounds(width, 720);
-      assert.equal(buttons.length, hasSelection ? 9 : 7);
+      assert.equal(buttons.length, hasSelection ? 11 : 7);
       assert.equal(panel.x + panel.width / 2, workspace.x + workspace.width / 2);
       assert.ok(panel.x + panel.width <= workspace.x + workspace.width);
       assert.ok(panel.x >= APP_DOCK_WIDTH);
       assert.equal(panel.y + panel.height, 720 - (workspace.width <= 420 ? 8 : 16));
-      assert.ok(panel.width <= (hasSelection ? 346 : 266));
+      assert.ok(panel.width <= (hasSelection ? 418 : 266));
       for (let i = 0; i < buttons.length; i++) {
         const button = buttons[i];
         assert.ok(button.width > 0);
         assert.equal(button.width, button.height);
         assert.ok(iconSize < button.width);
-        if (workspace.width >= 362) {
+        if (workspace.width >= (hasSelection ? 434 : 282)) {
           assert.equal(button.width, 32);
           assert.equal(iconSize, 20);
         }
@@ -72,20 +72,19 @@ test('toolbar hit regions match button rectangles and gaps block only the panel'
 test('selection actions disappear from layout and hit testing when selection clears', () => {
   const selected = layoutToolbar(1280, 720, true);
   const empty = layoutToolbar(1280, 720, false);
-  assert.deepEqual(selected.buttons.map((button) => button.action), ['select', 'rectangle', 'text', 'icon', 'duplicate', 'delete', 'undo', 'redo', 'reset']);
+  assert.deepEqual(selected.buttons.map((button) => button.action), ['select', 'rectangle', 'text', 'icon', 'frameSelection', 'unframeSelection', 'duplicate', 'delete', 'undo', 'redo', 'reset']);
   assert.deepEqual(empty.buttons.map((button) => button.action), ['select', 'rectangle', 'text', 'icon', 'undo', 'redo', 'reset']);
-  for (const button of selected.buttons.filter((button) => ['duplicate', 'delete'].includes(button.action))) {
+  for (const button of selected.buttons.filter((button) => ['frameSelection', 'unframeSelection', 'duplicate', 'delete'].includes(button.action))) {
     const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
     assert.equal(pickToolbarButton(selected, point)?.action, button.action);
-    assert.notEqual(pickToolbarButton(empty, point)?.action, 'duplicate');
-    assert.notEqual(pickToolbarButton(empty, point)?.action, 'delete');
+    assert.ok(!['frameSelection', 'unframeSelection', 'duplicate', 'delete'].includes(pickToolbarButton(empty, point)?.action));
   }
 });
 
 test('measured toolbar groups preserve their natural sizes, spacing and nested radii', () => {
   for (const [selected, width, offsets] of [
     [false, 266, [7, 43, 79, 115, 155, 191, 227]],
-    [true, 346, [7, 43, 79, 115, 159, 195, 235, 271, 307]],
+    [true, 418, [7, 43, 79, 115, 159, 195, 231, 267, 307, 343, 379]],
   ]) {
     const result = layoutToolbar(1280, 720, selected);
     assert.deepEqual(result.panel, { x: APP_DOCK_WIDTH + (1280 - APP_DOCK_WIDTH - 300 - width) / 2, y: 658, width, height: 46, cornerRadius: 10 });
@@ -104,6 +103,13 @@ test('measured toolbar groups preserve their natural sizes, spacing and nested r
       assert.ok(result.buttons.at(-1).x + result.buttons.at(-1).width <= result.panel.x + result.panel.width + 1e-9);
     }
   }
+});
+
+test('Unframe selection has a distinct icon and platform-specific shortcut tooltip', () => {
+  const button = layoutToolbar(1280, 720, true).buttons.find((button) => button.action === 'unframeSelection');
+  assert.equal(button.icon, 'unframe');
+  assert.deepEqual(toolbarTooltip('unframeSelection', true), { label: 'Unframe selection', shortcut: '⇧⌘G' });
+  assert.deepEqual(toolbarTooltip('unframeSelection', false), { label: 'Unframe selection', shortcut: 'Ctrl+Shift+G' });
 });
 
 test('tooltip text and keycap are measured and aligned together, including fractional text widths', () => {

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange } from '../src/editor/layers-layout.ts';
+import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange, pickLayerOrderButton, LAYER_ORDER_ACTIONS, layerOrderShortcut,
+  pickLayerInsertion, layerInsertionY, layerDragScrollVelocity } from '../src/editor/layers-layout.ts';
 import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
 import { clampScrollOffset, layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal } from '../src/ui/scroll-container.ts';
 import { appSidebarBounds, SIDEBAR_PADDING, SIDEBAR_GAP } from '../src/app-layout.ts';
 
-test('layers panel stays at the top of the sidebar with its heading outside the scroll viewport', () => {
+test('layers panel stays at the top of the sidebar with its heading and order controls outside the scroll viewport', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720], [1920, 1080]]) {
     for (const count of [0, 3, 100]) {
       const { panel, scroll } = layoutLayers(width, height, count, 0);
@@ -15,7 +16,7 @@ test('layers panel stays at the top of the sidebar with its heading outside the 
       assert.equal(panel.y, SIDEBAR_PADDING);
       assert.ok(panel.x + panel.width <= width);
       assert.ok(panel.y + panel.height <= height - SIDEBAR_PADDING);
-      assert.ok(scroll.viewport.y >= panel.y + 32);
+      assert.ok(scroll.viewport.y >= panel.y + 68);
       assert.ok(scroll.viewport.height <= 224);
       assert.equal(scroll.viewport.y + scroll.viewport.height + 8, panel.y + panel.height);
     }
@@ -34,9 +35,106 @@ test('scrolled hit testing follows visible rows and excludes clipped areas, gaps
   assert.equal(pickLayerRow(layout, { x: viewport.x + viewport.width - 4, y: viewport.y + 10 }), undefined);
   const { first, end } = visibleLayerRange(layout);
   assert.equal(first, 0);
-  assert.equal(end, 8);
+  assert.equal(end, 7);
   assert.ok(layerRowBounds(layout, first).y < viewport.y);
   assert.ok(layerRowBounds(layout, end - 1).y + 32 > viewport.y + viewport.height);
+});
+
+test('ordering buttons stay fixed while rows scroll and share their visual hit regions', () => {
+  for (const width of [180, 320, 1280]) {
+    const top = layoutLayers(width, 720, 100, 0);
+    const bottom = layoutLayers(width, 720, 100, 1e6);
+    assert.deepEqual(top.orderingButtons, bottom.orderingButtons);
+    assert.deepEqual(top.orderingButtons.map(({ action }) => action), LAYER_ORDER_ACTIONS);
+    for (const button of top.orderingButtons) {
+      assert.ok(button.x >= top.orderingClip.x);
+      assert.ok(button.x + button.width <= top.orderingClip.x + top.orderingClip.width + 1e-9);
+      assert.ok(button.y + button.height < top.scroll.viewport.y);
+      const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
+      assert.equal(pickLayerOrderButton(top, point), button.action);
+      assert.equal(pickLayerRow(top, point), undefined);
+    }
+    const first = top.orderingButtons[0];
+    assert.equal(pickLayerOrderButton(top, { x: first.x + first.width + 1, y: first.y + 16 }), undefined);
+    assert.equal(pickLayerOrderButton(top, { x: top.scroll.viewport.x + 2, y: top.scroll.viewport.y + 2 }), undefined);
+  }
+});
+
+test('a short window leaves one detail control usable and a partial layer row selectable', () => {
+  const current = layoutLayers(320, 200, 100, 0);
+  const detail = layoutTopPanelBody(layoutEditorPanels(320, 200, 100).detail);
+  assert.ok(detail.height >= 32);
+  assert.ok(current.scroll.viewport.height > 0 && current.scroll.viewport.height < 32);
+  assert.equal(pickLayerRow(current, { x: current.scroll.viewport.x + 8, y: current.scroll.viewport.y + 4 }), 0);
+  for (const button of current.orderingButtons) assert.equal(button.height, 32);
+});
+
+test('ordering tooltips use platform shortcut labels for one-step and extreme moves', () => {
+  assert.equal(layerOrderShortcut('send-backward', true), '⌘[');
+  assert.equal(layerOrderShortcut('bring-forward', false), 'Ctrl+]');
+  assert.equal(layerOrderShortcut('send-to-back', true), '⇧⌘[');
+  assert.equal(layerOrderShortcut('bring-to-front', false), 'Ctrl+Shift+]');
+});
+
+test('drag insertion targets split row midpoints and exclude fixed controls, scrollbar and outside points', () => {
+  const current = layoutLayers(1280, 720, 20, 0);
+  const { viewport } = current.scroll;
+  const x = viewport.x + 10;
+  for (const [y, expected] of [[0, 0], [15.9, 0], [16, 1], [32, 1], [33, 1], [34, 1], [49.9, 1], [50, 2]]) {
+    assert.equal(pickLayerInsertion(current, { x, y: viewport.y + y }), expected);
+  }
+  for (const point of [
+    { x: viewport.x - 1, y: viewport.y + 10 },
+    { x: viewport.x + current.rowsWidth, y: viewport.y + 10 },
+    { x, y: viewport.y - 1 }, { x, y: viewport.y + viewport.height },
+    { x, y: current.orderingClip.y + 10 },
+  ]) assert.equal(pickLayerInsertion(current, point), undefined);
+  const empty = layoutLayers(1280, 720, 0, 0);
+  assert.equal(pickLayerInsertion(empty, { x: empty.scroll.viewport.x + 10, y: empty.scroll.viewport.y + 10 }), 0);
+  const padded = layoutLayers(1280, 720, 2, 0);
+  padded.scroll.viewport.height += 40;
+  assert.equal(pickLayerInsertion(padded, { x: padded.scroll.viewport.x + 10, y: padded.scroll.viewport.y + 90 }), 2);
+});
+
+test('scrolled drag targets retain original gap indices and insertion lines stay inside the viewport', () => {
+  const current = layoutLayers(1280, 720, 20, 17);
+  const { viewport } = current.scroll;
+  const x = viewport.x + 10;
+  assert.equal(pickLayerInsertion(current, { x, y: viewport.y }), 1);
+  assert.equal(pickLayerInsertion(current, { x, y: viewport.y + 32.9 }), 1);
+  assert.equal(pickLayerInsertion(current, { x, y: viewport.y + 33 }), 2);
+  assert.equal(layerInsertionY(current, 1), viewport.y + 16);
+  assert.equal(layerInsertionY(current, 0), viewport.y + 1);
+  assert.equal(layerInsertionY(current, 20), viewport.y + viewport.height - 1);
+  const bottom = layoutLayers(1280, 720, 20, 1e6);
+  assert.equal(pickLayerInsertion(bottom, { x, y: bottom.scroll.viewport.y + bottom.scroll.viewport.height - 1 }), 20);
+  assert.equal(layerInsertionY(bottom, 20), bottom.scroll.viewport.y + bottom.scroll.viewport.height - 1);
+  const collapsed = layoutLayers(1280, 0, 20, 0);
+  assert.equal(layerInsertionY(collapsed, 0), collapsed.scroll.viewport.y);
+});
+
+test('drag edge scrolling accelerates toward the edge and stops outside rows or at a scroll limit', () => {
+  const current = layoutLayers(1280, 720, 100, 100);
+  const { viewport } = current.scroll;
+  const x = viewport.x + 10;
+  assert.equal(layerDragScrollVelocity(current, { x, y: viewport.y }), -320);
+  assert.equal(layerDragScrollVelocity(current, { x, y: viewport.y + 12 }), -160);
+  assert.equal(layerDragScrollVelocity(current, { x, y: viewport.y + 24 }), 0);
+  assert.equal(layerDragScrollVelocity(current, { x, y: viewport.y + viewport.height - 12 }), 160);
+  assert.equal(layerDragScrollVelocity(current, { x, y: viewport.y + viewport.height / 2 }), 0);
+  for (const point of [{ x, y: viewport.y - 1 }, { x, y: viewport.y + viewport.height },
+    { x: viewport.x + current.rowsWidth, y: viewport.y + 1 }]) {
+    assert.equal(layerDragScrollVelocity(current, point), 0);
+  }
+  const top = layoutLayers(1280, 720, 100, 0);
+  assert.equal(layerDragScrollVelocity(top, { x, y: viewport.y + 1 }), 0);
+  const bottom = layoutLayers(1280, 720, 100, 1e6);
+  assert.equal(layerDragScrollVelocity(bottom, { x, y: viewport.y + viewport.height - 1 }), 0);
+  const short = layoutLayers(1280, 200, 100, 100);
+  const shortViewport = short.scroll.viewport;
+  assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 4 }) < 0);
+  assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height * 3 / 4 }) > 0);
+  assert.equal(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 2 }), 0);
 });
 
 test('scroll clamping and reveal preserve visibility through content changes', () => {

@@ -113,7 +113,7 @@ function pickNearCorner(node: SceneNode, scenePoint: Point, screenScale: number)
     }
   }
   if (!nearest || nearestDistance > ROTATE_HIT_RADIUS) return undefined;
-  if (node.type !== 'rect') {
+  if (node.type !== 'rect' && node.type !== 'frame') {
     const centers = getRectEdgeCenters(node);
     let midpoint: Edge | undefined;
     let bestDistance = nearestDistance;
@@ -248,7 +248,7 @@ export function scaleNode(
 
 /** The editor keeps gradient endpoints at the same proportional shape positions. */
 function resizePaint(paint: Paint, sx: number, sy: number): Paint {
-  if (paint.type === 'solid') return paint;
+  if (paint.type !== 'linear-gradient') return paint;
   return {
     ...paint,
     start: { x: paint.start.x * sx, y: paint.start.y * sy },
@@ -260,6 +260,7 @@ function resizePaint(paint: Paint, sx: number, sy: number): Paint {
 export function resizeNodeGeometry(node: SceneNode, width: number, height: number, fixHeight = height !== node.height): SceneNode {
   if (![node.width, node.height, width, height].every((value) => Number.isFinite(value) && value > 0)) return node;
   if (width === node.width && height === node.height) return node;
+  if (node.type === 'frame') return { ...node, width, height };
   if (node.type === 'icon') {
     const side = width !== node.width ? width : height;
     return { ...node, width: side, height: side };

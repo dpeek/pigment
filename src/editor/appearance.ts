@@ -24,12 +24,14 @@ function defaultColor(target: AppearanceTarget): Color {
 
 /** Return the retained paint, including while the target is disabled. */
 export function getPaint(node: SceneNode, target: AppearanceTarget): Paint | undefined {
+  if (node.type === 'frame') return undefined;
   if (node.type !== 'rect') return target === 'fill' ? node.fill : undefined;
   if (target === 'shadow') return node.dropShadow && { type: 'solid', color: node.dropShadow.color };
   return target === 'fill' ? node.fill : node.stroke?.paint;
 }
 
 export function isPaintEnabled(node: SceneNode, target: AppearanceTarget): boolean {
+  if (node.type === 'frame') return false;
   if (node.type !== 'rect') return target === 'fill' && node.fillEnabled !== false;
   if (target === 'shadow') return !!node.dropShadow && node.dropShadow.enabled !== false;
   return getPaint(node, target) !== undefined
@@ -38,7 +40,7 @@ export function isPaintEnabled(node: SceneNode, target: AppearanceTarget): boole
 
 export function getPaintColor(node: SceneNode, target: AppearanceTarget, stop: 0 | 1 = 0): Color {
   const paint = getPaint(node, target);
-  return paint?.type === 'solid' ? paint.color
+  return paint && paint.type !== 'linear-gradient' ? paint.color
     : paint?.type === 'linear-gradient' ? paint.colors[stop] : defaultColor(target);
 }
 
@@ -46,7 +48,7 @@ export function getPaintColor(node: SceneNode, target: AppearanceTarget, stop: 0
 export function getPaintOpacity(node: SceneNode, target: AppearanceTarget): number {
   const paint = getPaint(node, target);
   if (!paint) return defaultColor(target).a * 100;
-  return (paint.type === 'solid' ? paint.color.a : Math.max(paint.colors[0].a, paint.colors[1].a)) * 100;
+  return (paint.type !== 'linear-gradient' ? paint.color.a : Math.max(paint.colors[0].a, paint.colors[1].a)) * 100;
 }
 
 function validColor(color: Color): boolean {
@@ -66,7 +68,7 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
   switch (change.kind) {
     case 'enabled': return typeof change.enabled === 'boolean';
     case 'color': return (change.stop === 0 || change.stop === 1 && change.target !== 'shadow') && validColor(change.color);
-    case 'paintMode': return ['fill', 'stroke'].includes(change.target) && (change.mode === 'solid' || change.mode === 'linear-gradient');
+    case 'paintMode': return ['fill', 'stroke'].includes(change.target) && ['solid', 'linear-gradient', 'liquid-glass'].includes(change.mode);
     case 'opacity': return Number.isFinite(change.opacity) && change.opacity >= 0 && change.opacity <= 100;
     default: return false;
   }
@@ -85,7 +87,7 @@ function replacePaint(node: RectNode, target: PaintTarget, paint: Paint): RectNo
 export function setAppearance(node: RectNode, change: AppearanceChange): RectNode;
 export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode;
 export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode {
-  if (!isValidAppearanceChange(change)) return node;
+  if (node.type === 'frame' || !isValidAppearanceChange(change)) return node;
   if (node.type !== 'rect') {
     if (!('target' in change) || change.target !== 'fill') return node;
     if (change.kind === 'enabled') return { ...node, fillEnabled: change.enabled };
@@ -128,9 +130,9 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
   if (change.kind === 'paintMode') {
     if (paint.type === change.mode) return node;
     const alternate = change.target === 'fill' ? node.fillAlternate : node.strokeAlternate;
-    const color = paint.type === 'solid' ? paint.color : paint.colors[0];
+    const color = paint.type !== 'linear-gradient' ? paint.color : paint.colors[0];
     const replacement: Paint = alternate?.type === change.mode ? alternate
-      : change.mode === 'solid' ? { type: 'solid', color: { ...color } }
+      : change.mode === 'solid' || change.mode === 'liquid-glass' ? { type: change.mode, color: { ...color } }
         : {
           type: 'linear-gradient', start: { x: 0, y: node.height / 2 }, end: { x: node.width, y: node.height / 2 },
           colors: [{ ...color }, { ...color, a: 0 }],
@@ -139,7 +141,7 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     return change.target === 'fill' ? { ...changed, fillAlternate: paint } : { ...changed, strokeAlternate: paint };
   }
   if (change.kind === 'color') {
-    if (paint.type === 'solid') {
+    if (paint.type !== 'linear-gradient') {
       if (change.stop !== 0 || sameColor(paint.color, change.color)) return node;
       return replacePaint(node, change.target, { ...paint, color: { ...change.color } });
     }
@@ -149,7 +151,7 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     return replacePaint(node, change.target, { ...paint, colors });
   }
   const alpha = change.opacity / 100;
-  if (paint.type === 'solid') {
+  if (paint.type !== 'linear-gradient') {
     if (paint.color.a === alpha) return node;
     return replacePaint(node, change.target, { ...paint, color: { ...paint.color, a: alpha } });
   }
