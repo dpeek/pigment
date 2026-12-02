@@ -5,14 +5,16 @@ import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } fro
 import { appWorkspaceBounds } from '../app-layout.ts';
 export { containsPoint } from '../ui/action-toolbar-layout.ts';
 
-export type EditorTool = 'select' | 'rectangle' | 'text';
+const TOOL_SHORTCUTS = { select: 'V', rectangle: 'R', text: 'T', icon: 'I' } as const;
+export type EditorTool = keyof typeof TOOL_SHORTCUTS;
+const TOOLS = Object.keys(TOOL_SHORTCUTS) as EditorTool[];
 export type ToolbarAction = EditorTool | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
 export type ToolbarLayout = Omit<ActionToolbarLayout<ToolbarAction>, 'buttons'> & { buttons: ToolbarButton[] };
 
 function actionGroups(hasSelection: boolean): ActionToolbarGroup<ToolbarAction>[] {
   return [
-    { actions: ['select', 'rectangle', 'text'], gapBefore: 0 },
+    { actions: TOOLS, gapBefore: 0 },
     ...(hasSelection ? [{ actions: ['duplicate', 'delete'] as const, gapBefore: 12 }] : []),
     { actions: ['undo', 'redo', 'reset'], gapBefore: 8 },
   ];
@@ -23,19 +25,32 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, has
   const workspace = appWorkspaceBounds(viewportWidth, viewportHeight);
   const current = layoutActionToolbar(workspace.x + workspace.width, viewportHeight, actionGroups(hasSelection));
   return { ...current, buttons: current.buttons.map((button) => ({
-    ...button, icon: button.action, label: LABELS[button.action],
+    ...button, icon: toolbarIcon(button.action), label: LABELS[button.action],
   })) };
 }
 
 const LABELS: Record<ToolbarAction, string> = {
-  select: 'Select', rectangle: 'Rectangle', text: 'Text', duplicate: 'Duplicate', delete: 'Delete',
+  select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon', duplicate: 'Duplicate', delete: 'Delete',
   undo: 'Undo', redo: 'Redo', reset: 'Reset',
 };
+
+export function toolbarIcon(action: ToolbarAction): IconId {
+  return action === 'icon' ? 'icons' : action;
+}
+
+export function isEditorTool(action: ToolbarAction): action is EditorTool {
+  return Object.hasOwn(TOOL_SHORTCUTS, action);
+}
+
+export function toolForKey(key: string): EditorTool | undefined {
+  const shortcut = key.toUpperCase();
+  return TOOLS.find((tool) => TOOL_SHORTCUTS[tool] === shortcut);
+}
 
 /** The displayed shortcut matches the editor's existing action bindings. */
 export function toolbarTooltip(action: ToolbarAction, apple: boolean): { label: string; shortcut?: string } {
   const shortcuts: Partial<Record<ToolbarAction, string>> = {
-    select: 'V', rectangle: 'R', text: 'T',
+    ...TOOL_SHORTCUTS,
     duplicate: apple ? '⌘D' : 'Ctrl+D',
     delete: apple ? '⌫' : 'Delete',
     undo: apple ? '⌘Z' : 'Ctrl+Z',

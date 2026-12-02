@@ -25,6 +25,7 @@ export type UiIcon = {
   width: number;
   height: number;
   color: Color;
+  transform?: Affine2D;
 };
 
 /** Drop shadow dimensions are in screen-space CSS pixels. */

@@ -10,6 +10,7 @@ import { renderButton } from '../ui/button';
 import { renderPanel } from '../ui/panel';
 import { clampScrollOffset, scrollOffsetFromThumb } from '../ui/scroll-container';
 import { createPaintControls } from './paint-controls';
+import { createIconSelector } from './icon-selector';
 import { getNodeProperty, MAX_PROPERTY_VALUE, parsePropertyValue, propertyMinimum, RECT_PROPERTIES } from './properties';
 import type { NodeProperty } from './properties';
 import { layoutPropertiesPanel } from './properties-layout';
@@ -22,7 +23,7 @@ const SIZING_LABELS: Record<TextSizing, string> = { 'auto-width': 'Auto width', 
 
 export function createPropertiesInspector(
   surface: SVGSVGElement,
-  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'setTextSizing'>,
+  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'setTextSizing' | 'setIcon'>,
   layerCount: () => number = () => 3,
 ) {
   let node: SceneNode | undefined;
@@ -65,6 +66,10 @@ export function createPropertiesInspector(
     end: actions.endPropertyEdit,
   })]));
   const paints = createPaintControls(surface, actions);
+  const iconSelector = createIconSelector(surface, actions.setIcon);
+  iconSelector.select.addEventListener('pointerdown', (event) => {
+    if (!paints.hitPopup(pointFromEvent(event))) event.stopPropagation();
+  }, { signal: events.signal });
 
   function getLayout() {
     return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), node?.type);
@@ -75,6 +80,9 @@ export function createPropertiesInspector(
     bounds = current.panel;
     offset = current.scroll.offset;
     const displayedNode = visible ? node : undefined;
+    const icon = displayedNode?.type === 'icon' ? displayedNode.iconId : undefined;
+    const selectorBounds = icon && current.iconSelector && fieldFitsClip(current.iconSelector, current.clip) ? current.iconSelector : undefined;
+    iconSelector.update(icon, selectorBounds, disabled);
     sizingRegions = displayedNode?.type === 'text' ? current.sizing.filter(({ bounds }) => fieldFitsClip(bounds, current.clip)) : [];
     sizingGroup.hidden = sizingRegions.length === 0;
     for (const [mode, input] of sizingInputs) {
@@ -195,8 +203,8 @@ export function createPropertiesInspector(
         id: `ui-text-sizing-${mode}`, text: SIZING_LABELS[mode], bounds, cornerRadius: 4,
       }, { selected: node?.type === 'text' && (node.sizing ?? 'auto-width') === mode, hovered: hoveredMode === mode,
         pressed: panelPress?.mode === mode, focused: document.activeElement === sizingInputs.get(mode), disabled }));
-      return { ...panel, layers: [...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)] };
+      return { ...panel, layers: [...iconSelector.layers, ...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)] };
     },
-    destroy(): void { events.abort(); releasePress(); sizingGroup.remove(); paints.destroy(); for (const field of fields.values()) field.destroy(); },
+    destroy(): void { events.abort(); releasePress(); sizingGroup.remove(); iconSelector.destroy(); paints.destroy(); for (const field of fields.values()) field.destroy(); },
   };
 }

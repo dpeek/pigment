@@ -124,7 +124,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     if (sessionId === null) return;
     popup = { target: button.target, nodeId: node.id, sessionId, buttonId: button.id };
     pickerPaint = getPaint(node, button.target)!;
-    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], button.target === 'shadow' || node.type === 'text' ? 'color' : 'paint');
+    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], button.target === 'shadow' || node.type !== 'rect' ? 'color' : 'paint');
   }
 
   for (const target of APPEARANCE_TARGETS) {

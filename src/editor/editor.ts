@@ -3,14 +3,16 @@ import type { Point, Rect } from '../core/geometry';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
+import type { IconId } from '../icons';
 import { sizeTextNode } from '../text-layout';
+import { toolForKey } from './toolbar-layout';
 import type { EditorTool } from './toolbar-layout';
 import {
   getRectCorners, getRectEdgeCenters, pickCornerHandle, pickResizeEdge, pickNode,
   resizeNode, resizeNodeEdge, rotateNode, translateNode,
 } from './geometry';
 import type { Corner, Edge } from './geometry';
-import { createRectNode, createTextNode, duplicateNode, getDrawBounds, MIN_DRAW_SIZE } from './creation';
+import { createIconNode, createRectNode, createTextNode, duplicateNode, getDrawBounds, MIN_DRAW_SIZE } from './creation';
 import { createEditorView } from './view';
 import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
@@ -74,7 +76,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   let snapGuides: SnapGuide[] = [];
   // Hover and UI always use screen coordinates; document gestures use world coordinates.
   let hoverPoint: Point | null = null;
-  const nextId = { rect: 1, text: 1 };
+  const nextId = { rect: 1, text: 1, icon: 1 };
   let nextPropertyEditId = 1;
   const undoStack: Snapshot[] = [];
   const redoStack: Snapshot[] = [];
@@ -83,7 +85,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   const view = createEditorView({
     select, setTool, duplicate, deleteSelection, arrange, undo, redo, reset,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
-    previewText, endTextEdit, setTextSizing,
+    previewText, endTextEdit, setTextSizing, setIcon,
   });
   const { surface } = view;
 
@@ -181,6 +183,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const).some((key) => Math.abs(a[key] - b[key]) > 1e-9)
       || JSON.stringify(original.fill) !== JSON.stringify(current.fill)
       || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
+    if (original.type === 'icon' || current.type === 'icon') {
+      return original.type !== 'icon' || current.type !== 'icon' || original.iconId !== current.iconId;
+    }
     if (original.type === 'text' || current.type === 'text') {
       return original.type !== 'text' || current.type !== 'text'
         || original.text !== current.text || original.fontSize !== current.fontSize || original.lineHeight !== current.lineHeight
@@ -238,6 +243,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     publish();
   }
 
+  function setIcon(iconId: IconId): void {
+    if (!active || gesture || pan || marquee || tool !== 'select') return;
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (node?.type !== 'icon' || node.iconId === iconId) return;
+    record(snapshot());
+    replaceNode({ ...node, iconId });
+    publish();
+  }
+
   function endGesture(commit: boolean, placed = false): void {
     const finished = gesture;
     if (!finished) return;
@@ -254,12 +269,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       // An interrupted placement has no text session to finish it.
       commit = false;
     }
-    const changed = current && (finished.kind === 'draw'
-      ? current.width * camera.zoom >= MIN_DRAW_SIZE && current.height * camera.zoom >= MIN_DRAW_SIZE
-      : finished.originals.some((original) => {
+    let changed: boolean;
+    if (finished.kind === 'draw') {
+      changed = current?.type === 'icon' ? placed
+        : !!current && Math.min(current.width, current.height) * camera.zoom >= MIN_DRAW_SIZE;
+    } else {
+      changed = finished.originals.some((original) => {
         const node = scene.children.find((node) => node.id === original.id);
         return node && nodeChanged(original, node);
-      }));
+      });
+    }
     if (commit && changed) {
       record(finished.before);
       if (finished.kind === 'draw') tool = 'select';
@@ -374,7 +393,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
 
   function allocateId(type: SceneNode['type']): string {
     let id: string;
-    do { id = `${type === 'rect' ? 'rectangle' : 'text'}-${nextId[type]++}`; }
+    do { id = `${type === 'rect' ? 'rectangle' : type}-${nextId[type]++}`; }
     while (scene.children.some((node) => node.id === id));
     return id;
   }
@@ -556,11 +575,13 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     const { original, start, kind } = gesture;
     let next: SceneNode;
     if (kind === 'draw') {
-      const bounds = getDrawBounds(start, point, event.shiftKey);
+      const bounds = getDrawBounds(start, point, event.shiftKey || original.type === 'icon');
       if (original.type === 'text') {
         const dragged = Math.hypot(point.x - start.x, point.y - start.y) * camera.zoom >= 3;
         next = dragged ? { ...original, ...bounds, sizing: 'fixed',
           width: Math.max(1 / camera.zoom, bounds.width), height: Math.max(1 / camera.zoom, bounds.height) } : original;
+      } else if (original.type === 'icon' && bounds.width * camera.zoom < 3) {
+        next = original;
       } else next = { ...original, ...bounds };
     } else if (kind === 'move') {
       applyMove(point, event.altKey);
@@ -643,9 +664,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       return;
     }
     const point = screenToWorld(camera, hoverPoint);
-    if (tool === 'text' || tool === 'rectangle') {
+    if (tool !== 'select') {
       const before = snapshot();
       const original = tool === 'text' ? createTextNode(allocateId('text'), point)
+        : tool === 'icon' ? createIconNode(allocateId('icon'), point)
         : createRectNode(allocateId('rect'), getDrawBounds(point, point));
       scene = { ...scene, children: [...scene.children, original] };
       selectedIds = [original.id];
@@ -825,7 +847,19 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     const target = event.target;
     if (target instanceof Element && target.closest('#theme-panel,[data-theme-panel]')) return;
     if (target instanceof HTMLElement
-      && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+      && (target.isContentEditable || target.closest('input, textarea'))) return;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redo(); else undo();
+      return;
+    }
+    if ((event.ctrlKey && !event.metaKey) && !event.altKey && event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      redo();
+      return;
+    }
+    // Catalogue selections are document edits. Other keys belong to the native menu.
+    if (target instanceof Element && target.closest('select')) return;
     if (applySnapModifier(event.key, true)) {
       event.preventDefault();
       return;
@@ -836,16 +870,6 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       event.preventDefault();
       spaceHeld = true;
       updateCursor();
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z') {
-      event.preventDefault();
-      if (event.shiftKey) redo(); else undo();
-      return;
-    }
-    if ((event.ctrlKey && !event.metaKey) && !event.altKey && event.key.toLowerCase() === 'y') {
-      event.preventDefault();
-      redo();
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'd') {
@@ -865,10 +889,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       return;
     }
     if (gesture || pan || marquee || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = event.key.toLowerCase();
-    if (key === 'r' || key === 'v' || key === 't') {
+    const nextTool = toolForKey(event.key);
+    if (nextTool) {
       event.preventDefault();
-      if (!event.repeat) setTool(key === 'r' ? 'rectangle' : key === 't' ? 'text' : 'select');
+      if (!event.repeat) setTool(nextTool);
       return;
     }
     if (event.key === 'Delete' || event.key === 'Backspace') {

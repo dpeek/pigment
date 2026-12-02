@@ -1,5 +1,5 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import type { RectNode, SceneNode, TextNode } from '../scene.ts';
+import type { IconNode, RectNode, SceneNode, TextNode } from '../scene.ts';
 import { sizeTextNode } from '../text-layout.ts';
 import { translateNode } from './geometry.ts';
 
@@ -34,6 +34,11 @@ export function createRectNode(id: string, bounds: Rect): RectNode {
 export function createTextNode(id: string, point: Point): TextNode {
   return sizeTextNode({ type: 'text', id, ...point, text: '', fontSize: 24, sizing: 'auto-width',
     fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } });
+}
+
+export function createIconNode(id: string, point: Point): IconNode {
+  return { type: 'icon', id, ...point, width: 24, height: 24, iconId: 'check',
+    fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } };
 }
 
 /** Give the copy independent paint data and offset it in scene coordinates. */

@@ -4,6 +4,7 @@ import { worldToScreen } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { SnapGuide } from '../core/snapping';
 import type { Scene, SceneNode, TextSizing } from '../scene';
+import type { IconId } from '../icons';
 import { uiLayers } from '../ui';
 import type { UiOverlay } from '../ui';
 import { getNodeMetrics, getRectCorners, getRectEdgeCenters, pickResizeEdge } from './geometry';
@@ -32,6 +33,7 @@ export type EditorActions = {
   previewText(text: string): void;
   endTextEdit(commit: boolean): void;
   setTextSizing(sizing: TextSizing): void;
+  setIcon(iconId: IconId): void;
   beginPropertyEdit(property: NodeProperty): boolean;
   previewPropertyEdit(value: PropertyValue): void;
   endPropertyEdit(commit: boolean): void;

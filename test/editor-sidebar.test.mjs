@@ -8,6 +8,7 @@ import { createTooltipController, renderTooltip } from '../src/ui/tooltip.ts';
 
 register(new URL('./editor-sidebar-test-loader.mjs', import.meta.url));
 const { createEditor } = await import('../src/editor/editor.ts');
+const { iconIds } = await import('../src/icons/index.ts');
 
 // Exercise the real view and controller together; only browser primitives are stubbed.
 class ElementStub extends EventTarget {
@@ -69,7 +70,7 @@ function setup(t) {
   };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  for (const id of ['editor-surface', 'editor-layers', 'editor-properties', 'editor-select-tool', 'editor-rectangle-tool', 'editor-text-tool',
+  for (const id of ['editor-surface', 'editor-layers', 'editor-properties', 'editor-select-tool', 'editor-rectangle-tool', 'editor-text-tool', 'editor-icon-tool',
     'editor-duplicate', 'editor-delete', 'editor-undo', 'editor-redo', 'editor-reset']) {
     const node = new ElementStub(id === 'editor-surface' ? 'svg' : id.startsWith('editor-') ? 'button' : 'div');
     node.id = id; body.append(node);
@@ -98,6 +99,79 @@ function setup(t) {
   });
   return { editor, scene, surface, element, pointer, key, wheel };
 }
+
+test('the icon tool places a catalogue view at a click or draws a square in any direction', (t) => {
+  const { editor, surface, element, key, pointer, wheel } = setup(t);
+  const last = () => editor.scene.children.at(-1);
+  key('keydown', 'i');
+  pointer('pointerdown', 400, 260); pointer('pointerup', 401, 261);
+  assert.deepEqual([last().type, last().iconId, last().x, last().y, last().width, last().height],
+    ['icon', 'check', 400, 260, 24, 24]);
+  assert.equal(surface.dataset.tool, 'select');
+  const original = last();
+  pointer('pointerdown', 424, 272); pointer('pointerup', 440, 272, { altKey: true });
+  assert.deepEqual([last().x, last().y, last().width, last().height], [400, 252, 40, 40]);
+  key('keydown', 'z', { metaKey: true });
+  emit(element('editor-icon-tool'), 'click');
+  pointer('pointerdown', 500, 200); pointer('pointermove', 470, 220);
+  assert.deepEqual([last().x, last().y, last().width, last().height], [470, 200, 30, 30]);
+  pointer('pointerup', 475, 135);
+  assert.deepEqual([last().x, last().y, last().width, last().height], [435, 135, 65, 65]);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(last(), original);
+  assert.equal(surface.dataset.selectedId, original.id);
+  key('keydown', 'i'); pointer('pointerdown', 600, 300); pointer('pointermove', 550, 400);
+  key('keydown', 'Escape');
+  assert.deepEqual(last(), original);
+  wheel(400, 260, { ctrlKey: true, deltaY: 1500 });
+  assert.ok(editor.camera.zoom < 1 / 3);
+  key('keydown', 'i'); pointer('pointerdown', 400, 260); pointer('pointerup', 400, 260);
+  assert.equal(last().width, 24, 'click placement always uses document units');
+  assert.notEqual(last().id, original.id);
+});
+
+test('the icon inspector swaps artwork, links both dimensions, and edits solid paint per copy', (t) => {
+  const { editor, surface, element, key, pointer } = setup(t);
+  const last = () => editor.scene.children.at(-1);
+  key('keydown', 'i'); pointer('pointerdown', 350, 200); pointer('pointerup', 350, 200);
+  const chooser = element('editor-icon-source');
+  assert.deepEqual(chooser.children.map((option) => option.value), [...iconIds].sort());
+  chooser.value = 'pen'; emit(chooser, 'change');
+  assert.equal(last().iconId, 'pen');
+  assert.equal(element('editor-layers').children[0].textContent, 'pen');
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(chooser.value, 'check');
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(chooser.value, 'pen');
+  for (const [property, value] of [['width', 38.5], ['height', 72]]) {
+    const input = element(`editor-property-${property}`);
+    input.focus(); input.value = String(value); emit(input, 'input'); emit(input, 'keydown', { key: 'Enter' });
+    assert.deepEqual([last().x, last().y, last().width, last().height], [350, 200, value, value]);
+  }
+  const source = last();
+  key('keydown', 'd', { metaKey: true });
+  assert.equal(last().iconId, 'pen');
+  assert.notEqual(source.id, last().id);
+  for (const id of ['editor-property-cornerRadius', 'editor-property-fontSize', 'editor-shadow-paint', 'editor-stroke-toggle']) {
+    assert.equal(element(id).hidden, true);
+  }
+  emit(element('editor-fill-paint'), 'click');
+  assert.equal(element('editor-paint-picker-linear').hidden, true);
+  emit(element('editor-color-picker-swatch-accent'), 'click');
+  emit(element('editor-color-picker-done'), 'click');
+  assert.equal(last().fill.type, 'solid');
+  assert.notDeepEqual(last().fill, source.fill);
+  const opacity = element('editor-fill-opacity');
+  opacity.focus(); opacity.value = '35'; emit(opacity, 'input'); emit(opacity, 'keydown', { key: 'Enter' });
+  assert.equal(last().fill.color.a, 0.35);
+  assert.deepEqual(editor.scene.children.find((node) => node.id === source.id), source);
+  emit(element('editor-fill-toggle'), 'click');
+  assert.equal(last().fillEnabled, false);
+  assert.equal(last().fill.color.a, 0.35);
+  key('keydown', 'Escape');
+  assert.equal(surface.dataset.selectedCount, '0');
+  assert.equal(element('editor-icon-source'), undefined);
+});
 
 test('the focused toolbar button supplies the app tooltip and only its surface masks selection', (t) => {
   const { editor, surface, element } = setup(t);

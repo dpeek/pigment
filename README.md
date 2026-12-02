@@ -2,7 +2,9 @@
 
 Vite, TypeScript, and WebGPU. A full-window canvas renders a small scene:
 a blue background gradient, two bordered rounded rectangles, and a gradient outline.
-It now has a small editor for drawing, selecting, and transforming rectangles.
+The editor supports rectangles, text, and icons from the shared catalogue.
+
+See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
 
 Use the **Editor / Icons / Components** icon buttons in the left dock to switch screens; hover
 to see their labels or use Up/Down while focused to switch. **Icons** shows the
@@ -150,6 +152,12 @@ The **Line height** field beside font size sets the distance between baselines i
 Auto follows the font size at 120%. Type or scrub a pixel value for fixed spacing,
 or clear the field to return to Auto. The first and last lines keep their trimmed edges.
 Creating a layer or editing its contents takes one undo step.
+
+Choose **Icon** or press **I**. Click to place a 24 × 24 check icon, or drag to
+set its size. The catalogue selector in **Properties** swaps the artwork. Use
+**Fill** to change this copy’s solid colour and opacity. Dragging any resize
+handle or editing **W** or **H** keeps the view square. Editing the original
+artwork in **Icons** updates every view that uses it.
 
 **Duplicate** or **⌘/Ctrl+D** copies the selected layers, including their appearance
 and rotation, and places the copies 20 document units down and right. Copies retain

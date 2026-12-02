@@ -12,6 +12,7 @@ import { fitLabel } from '../ui/text';
 type Press = { pointerId: number; rowId?: string; thumbGrab?: number; toggle?: boolean };
 
 function layerName(node: SceneNode): string {
+  if (node.type === 'icon') return node.iconId;
   if (node.type === 'text') {
     const firstLine = node.text.slice(0, 80).trim().split(/\r?\n/, 1)[0];
     if (firstLine) return firstLine;

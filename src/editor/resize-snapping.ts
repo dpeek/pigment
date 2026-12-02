@@ -14,6 +14,7 @@ type Candidate = {
 };
 const EPSILON = 1e-7;
 const OPPOSITE: Record<Corner, Corner> = { nw: 'se', ne: 'sw', se: 'nw', sw: 'ne' };
+const OPPOSITE_EDGE: Record<Edge, Edge> = { n: 's', e: 'w', s: 'n', w: 'e' };
 const EDGE_CORNERS: Record<Edge, [Corner, Corner]> = { n: ['nw', 'ne'], e: ['ne', 'se'], s: ['sw', 'se'], w: ['nw', 'sw'] };
 const isEdge = (handle: Corner | Edge): handle is Edge => handle.length === 1;
 
@@ -76,7 +77,7 @@ export function snapResize(
       y: horizontal ? baseline.y + baseline.height / 2 : local.y,
     });
     direction = horizontal ? { x: transform.a, y: transform.b } : { x: transform.c, y: transform.d };
-  } else if (lockAspect) {
+  } else if (lockAspect || original.type === 'icon') {
     const corners = getRectCorners(original);
     const anchor = corners[OPPOSITE[handle]];
     direction = { x: corners[handle].x - anchor.x, y: corners[handle].y - anchor.y };
@@ -95,22 +96,30 @@ export function snapResize(
 
   const baselineFeatures = features(baseline, handle);
   const baselinePoint = baselineFeatures[isEdge(handle) ? 1 : 0];
-  const moving = baselineFeatures.map((feature) => ({
-    x: point.x + feature.x - baselinePoint.x, y: point.y + feature.y - baselinePoint.y,
-  }));
+  const dx = point.x - baselinePoint.x, dy = point.y - baselinePoint.y;
+  // Scaling a square about the opposite midpoint moves the edge's endpoints
+  // diagonally. Each endpoint can therefore snap on either scene axis.
+  const anchor = original.type === 'icon' && isEdge(handle) ? getRectEdgeCenters(original)[OPPOSITE_EDGE[handle]] : undefined;
+  const span = anchor && direction ? (baselinePoint.x - anchor.x) * direction.x + (baselinePoint.y - anchor.y) * direction.y : 0;
+  const moving = baselineFeatures.map((feature) => {
+    if (!anchor || !direction || !span) return { x: feature.x + dx, y: feature.y + dy, motion: direction };
+    const motion = { x: (feature.x - anchor.x) / span, y: (feature.y - anchor.y) / span };
+    const distance = dx * direction.x + dy * direction.y;
+    return { x: feature.x + motion.x * distance, y: feature.y + motion.y * distance, motion };
+  });
   const candidates: Candidate[] = [];
   for (const target of targets) {
     if (!validBounds(target)) continue;
     for (const axis of ['x', 'y'] as const) {
-      if (direction && Math.abs(direction[axis]) < 1e-12) continue;
       const orthogonal = axis === 'x' ? 'y' : 'x';
       const gap = gapBetween(bounds, target, orthogonal);
       if (gap > reach) continue;
       const [start, end] = interval(target, axis);
       for (const position of [start, start + (end - start) / 2, end]) {
         moving.forEach((feature, index) => {
+          if (feature.motion && Math.abs(feature.motion[axis]) < 1e-12) return;
           const difference = position - feature[axis];
-          const distance = direction ? difference / direction[axis] : difference;
+          const distance = feature.motion ? difference / feature.motion[axis] : difference;
           if (!Number.isFinite(distance) || Math.abs(distance) > threshold) return;
           const correction = direction
             ? { x: direction.x * distance, y: direction.y * distance }

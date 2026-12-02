@@ -2,9 +2,10 @@ import type { RectNode, SceneNode } from '../scene.ts';
 import { getTextLineHeight, sizeTextNode } from '../text-layout.ts';
 import { getNodeMetrics, getRectCorners, resizeNodeGeometry, setNodeRotation, translateNode } from './geometry.ts';
 
-export const RECT_PROPERTIES = Object.freeze(['x', 'y', 'width', 'height', 'rotation', 'cornerRadius'] as const);
+export const GEOMETRY_PROPERTIES = ['x', 'y', 'width', 'height', 'rotation'] as const;
+export const RECT_PROPERTIES = Object.freeze([...GEOMETRY_PROPERTIES, 'cornerRadius'] as const);
 export type RectProperty = typeof RECT_PROPERTIES[number];
-export const TEXT_PROPERTIES = ['x', 'y', 'width', 'height', 'rotation', 'fontSize', 'lineHeight'] as const;
+export const TEXT_PROPERTIES = [...GEOMETRY_PROPERTIES, 'fontSize', 'lineHeight'] as const;
 export type NodeProperty = RectProperty | typeof TEXT_PROPERTIES[number];
 export type PropertyValue = number | 'auto';
 export const MAX_PROPERTY_VALUE = 1_000_000;

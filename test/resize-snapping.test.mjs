@@ -10,6 +10,35 @@ const rect = { type: 'rect', id: 'rect', ...box(100, 100, 100, 80) };
 const opposite = { nw: 'se', ne: 'sw', se: 'nw', sw: 'ne' };
 const edgeCorners = { n: ['nw', 'ne'], e: ['ne', 'se'], s: ['sw', 'se'], w: ['nw', 'sw'] };
 const oppositeEdge = { n: 's', e: 'w', s: 'n', w: 'e' };
+
+test('icon handles resize uniformly and keep their opposite anchor fixed after rotation', () => {
+  const node = { type: 'icon', id: 'icon', iconId: 'check', ...box(10, 20, 40, 40), transform: rotation(Math.PI / 6) };
+  const corners = getRectCorners(node), edges = getRectEdgeCenters(node);
+  for (const [handle, fixed] of Object.entries(opposite)) {
+    const resized = resizeNode(node, handle, { x: corners[handle].x + 30, y: corners[handle].y - 15 });
+    assert.equal(resized.width, resized.height);
+    assert.notEqual(resized.width, node.width);
+    near(getRectCorners(resized)[fixed], corners[fixed]);
+  }
+  for (const [handle, fixed] of Object.entries(oppositeEdge)) {
+    const target = { x: edges[handle].x + 24, y: edges[handle].y + 12 };
+    const resized = resizeNodeEdge(node, handle, target);
+    assert.equal(resized.width, resized.height);
+    assert.notEqual(resized.width, node.width);
+    near(getRectEdgeCenters(resized)[fixed], edges[fixed]);
+  }
+});
+
+test('square views snap a corner along its diagonal and a side by its moving endpoint', () => {
+  const icon = { type: 'icon', id: 'icon', iconId: 'check', ...box(100, 100, 40, 40) };
+  const corner = snapResize(icon, 'se', { x: 165, y: 152 }, [box(160, 200)], 2);
+  near(corner.node, box(100, 100, 60, 60));
+  assert.deepEqual(corner.guides.map((guide) => guide.position), [160]);
+  // With the west midpoint fixed at (100,120), the top of a 60px icon reaches y=90.
+  const side = snapResize(icon, 'e', { x: 158, y: 120 }, [box(200, 90, 20, 10)], 2);
+  near(side.node, box(100, 90, 60, 60));
+  assert.deepEqual(side.guides.map((guide) => [guide.axis, guide.position]), [['y', 90]]);
+});
 const transforms = [
   IDENTITY, rotation(Math.PI / 3), rotation(Math.PI / 2),
   { a: 1.2, b: 0.4, c: 0.7, d: 1.5, tx: 30, ty: -20 },

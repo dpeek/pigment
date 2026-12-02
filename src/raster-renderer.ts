@@ -3,6 +3,7 @@ import type { UiIcon, TextLabel, UiLayer } from './ui';
 import { isValidVectorGraphic, vectorGraphicKey } from './core/path';
 import { paintVectorGraphic } from './path-raster';
 import { IDENTITY, transformPoint } from './core/geometry';
+import type { Affine2D } from './core/geometry';
 import { clearFontMetrics, measureFontBox } from './text-metrics';
 
 const CACHE_LIMIT = 128;
@@ -10,6 +11,7 @@ const CACHE_LIMIT = 128;
 const CACHE_BYTE_LIMIT = 32 * 1024 * 1024;
 // A large text run still fits in the cache with space for padding and other layers.
 const MAX_TEXT_PIXELS = 4 * 1024 * 1024;
+const MAX_DOCUMENT_ICON_SIDE = 2048;
 const FLOATS_PER_QUAD = 12;
 const BYTES_PER_QUAD = FLOATS_PER_QUAD * Float32Array.BYTES_PER_ELEMENT;
 const PADDING = 2;
@@ -29,6 +31,15 @@ type RasterizedImage = {
 type RasterItem = { key: string; scaleX: number; scaleY: number } & (
   { kind: 'text'; value: TextLabel } | { kind: 'icon'; value: UiIcon }
 );
+
+/** Document assets reuse coverage across camera zooms within the same resolution bucket. */
+function rasterScale(t: Affine2D | undefined, scaleX: number, scaleY: number) {
+  if (!t) return { scaleX, scaleY };
+  return {
+    scaleX: 2 ** Math.ceil(Math.log2(Math.hypot(t.a * scaleX, t.b * scaleY))),
+    scaleY: 2 ** Math.ceil(Math.log2(Math.hypot(t.c * scaleX, t.d * scaleY))),
+  };
+}
 
 export type RasterRenderer = {
   /** Rasterize changed assets and upload all instance data before encoding a pass. */
@@ -149,6 +160,10 @@ export async function createRasterRenderer(
       context!.fillText(label.text, 0, 0);
     } else {
       const icon = item.value;
+      // Large document views retain their local dimensions when their texture reaches the limit.
+      const limit = Math.min(device.limits.maxTextureDimension2D, icon.transform ? MAX_DOCUMENT_ICON_SIDE : Infinity) - 2 * PADDING;
+      scaleX = Math.min(scaleX, limit / icon.width);
+      scaleY = Math.min(scaleY, limit / icon.height);
       const pixelWidth = icon.width * scaleX;
       const pixelHeight = icon.height * scaleY;
       left = top = -PADDING;
@@ -206,18 +221,17 @@ export async function createRasterRenderer(
             || ![icon.x, icon.y, icon.width, icon.height].every(Number.isFinite)) continue;
           const source = icon.source;
           if (!isValidVectorGraphic(source.graphic)) continue;
-          items.push({ kind: 'icon', value: icon, scaleX, scaleY,
+          const { scaleX: sx, scaleY: sy } = rasterScale(icon.transform, scaleX, scaleY);
+          if (!(sx > 0 && sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) continue;
+          items.push({ kind: 'icon', value: icon, scaleX: sx, scaleY: sy,
             // Tint/placement are instance data. Geometry, stroke style, and backing
             // resolution determine coverage; editing any of them invalidates it.
             key: JSON.stringify(['icon', vectorGraphicKey(source.graphic),
-              icon.width, icon.height, scaleX, scaleY]) });
+              icon.width, icon.height, sx, sy]) });
         }
         for (const label of layer.labels) {
           if (!label.text || !Number.isFinite(label.x) || !Number.isFinite(label.y)) continue;
-          const t = label.transform;
-          // Reuse coverage while zooming within the same resolution bucket.
-          const sx = t ? 2 ** Math.ceil(Math.log2(Math.hypot(t.a * scaleX, t.b * scaleY))) : scaleX;
-          const sy = t ? 2 ** Math.ceil(Math.log2(Math.hypot(t.c * scaleX, t.d * scaleY))) : scaleY;
+          const { scaleX: sx, scaleY: sy } = rasterScale(label.transform, scaleX, scaleY);
           if (!(sx > 0 && sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) continue;
           items.push({ kind: 'text', value: label, scaleX: sx, scaleY: sy,
             key: JSON.stringify(['text', label.font, label.text, sx, sy]) });
@@ -261,7 +275,7 @@ export async function createRasterRenderer(
         }
         frameCache.set(key, raster);
         const anchorX = value.x - (item.kind === 'text' && item.value.align === 'center' ? raster.advance / 2 : 0);
-        const transform = (item.kind === 'text' && item.value.transform) || IDENTITY;
+        const transform = value.transform ?? IDENTITY;
         const origin = transformPoint(transform, { x: anchorX + raster.left, y: value.y + raster.top });
         const { r, g, b, a } = value.color;
         data.set([

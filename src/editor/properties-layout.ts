@@ -5,7 +5,7 @@ import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
 import { TEXT_SIZING_MODES } from '../scene.ts';
 import type { SceneNode } from '../scene.ts';
-import { RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
+import { GEOMETRY_PROPERTIES, RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
 import type { NodeProperty } from './properties.ts';
 import type { AppearanceTarget, ShadowDimension } from './appearance.ts';
 import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
@@ -16,13 +16,14 @@ const GAP = 8;
 const propertyBox = (property: NodeProperty) => box(`property-${property}`, { width: 'fill', height: FIELD_HEIGHT });
 function geometry(type: SceneNode['type']): LayoutNode {
   return column([
+    ...(type === 'icon' ? [box('icon-selector', { width: 'fill', height: FIELD_HEIGHT })] : []),
     row([propertyBox('x'), propertyBox('y')], { width: 'fill', gap: GAP }),
     row([propertyBox('width'), propertyBox('height')], { width: 'fill', gap: GAP }),
     ...(type === 'text' ? [row(TEXT_SIZING_MODES.map((mode) =>
       box(`sizing-${mode}`, { width: 'fill', height: FIELD_HEIGHT })), { width: 'fill', gap: 4 })] : []),
     propertyBox('rotation'),
-    type === 'text' ? row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP })
-      : propertyBox('cornerRadius'),
+    ...(type === 'text' ? [row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP })] : []),
+    ...(type === 'rect' ? [propertyBox('cornerRadius')] : []),
   ], { id: 'geometry', width: 'fill', gap: GAP, padding: { bottom: GAP } });
 }
 
@@ -76,7 +77,8 @@ function propertiesContent(type: SceneNode['type']): LayoutNode {
 }
 
 function propertyFields(result: LayoutResult, type: SceneNode['type']): PropertyFieldLayout[] {
-  return (type === 'text' ? TEXT_PROPERTIES : RECT_PROPERTIES).map((property) => ({
+  const properties = type === 'rect' ? RECT_PROPERTIES : type === 'text' ? TEXT_PROPERTIES : GEOMETRY_PROPERTIES;
+  return properties.map((property) => ({
     property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds),
   }));
 }
@@ -112,7 +114,8 @@ export function layoutPropertiesPanel(
     appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };
   }
   const sizing = type === 'text' ? TEXT_SIZING_MODES.map((mode) => ({ mode, bounds: findLayout(content, `sizing-${mode}`).bounds })) : [];
-  return { panel, fields: propertyFields(content, type), sizing, appearance, clip, scroll };
+  const iconSelector = type === 'icon' ? findLayout(content, 'icon-selector').bounds : undefined;
+  return { panel, fields: propertyFields(content, type), sizing, iconSelector, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */

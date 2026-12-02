@@ -7,7 +7,7 @@ register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { iconCatalog, iconIds, isIconId, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 31);
+  assert.equal(iconIds.length, 32);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -46,7 +46,7 @@ test('session edits replace shared icon geometry while preserving the built-in r
 test('catalog icons preserve their viewBox and independently painted round strokes', () => {
   const shapeCounts = {
     select: 1, rectangle: 1, text: 3, duplicate: 2, delete: 5, undo: 2, redo: 2, reset: 2,
-    rotation: 2, 'corner-radius': 4, 'stroke-width': 3, 'line-height': 4, check: 1, minus: 1,
+    rotation: 2, 'corner-radius': 4, 'stroke-width': 3, 'line-height': 4, check: 1, minus: 1, 'chevron-down': 1,
     'align-left': 3, 'align-center-x': 3, 'align-right': 3,
     'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,
     'distribute-x': 4, 'distribute-y': 4,

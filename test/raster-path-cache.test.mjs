@@ -189,3 +189,16 @@ test('document text reuses coverage across camera movement and bounds its textur
   prepare(zoomed);
   assert.equal(textures.length, 2, 'the zoomed run stays cached on the next frame');
 });
+
+test('a very large canvas icon keeps its full size and reuses a bounded texture at high zoom', async (t) => {
+  const { renderer, textures, writes } = await mockRaster(t);
+  const icon = { ...iconFixture(1_000_000), transform: { a: 0, b: 8, c: -8, d: 0, tx: 12, ty: 4 } };
+  renderer.prepare([layer([icon])], 2, 2);
+  const first = writes.at(-1);
+  assert.deepEqual(first.slice(-4), [0, 8, -8, 0]);
+  assert.ok(first[2] >= icon.width && first[3] >= icon.height, 'the full local quad includes texture padding');
+  assert.ok(textures[0].bytes <= 32 * 1024 * 1024);
+  renderer.prepare([layer([{ ...icon, transform: { ...icon.transform, tx: 112 } }])], 2, 2);
+  assert.equal(textures.length, 1);
+  assert.deepEqual(writes.at(-1), [first[0] + 100, ...first.slice(1)]);
+});

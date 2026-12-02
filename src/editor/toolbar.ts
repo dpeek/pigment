@@ -1,10 +1,10 @@
 import { createActionToolbar } from '../ui/action-toolbar';
 import type { EditorActions, EditorViewState } from './view';
-import { layoutToolbar, toolbarTooltip } from './toolbar-layout';
+import { isEditorTool, layoutToolbar, toolbarIcon, toolbarTooltip } from './toolbar-layout';
 import type { ToolbarAction } from './toolbar-layout';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
-  select: 'editor-select-tool', rectangle: 'editor-rectangle-tool', text: 'editor-text-tool',
+  select: 'editor-select-tool', rectangle: 'editor-rectangle-tool', text: 'editor-text-tool', icon: 'editor-icon-tool',
   duplicate: 'editor-duplicate', delete: 'editor-delete',
   undo: 'editor-undo', redo: 'editor-redo', reset: 'editor-reset',
 };
@@ -20,7 +20,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
     id: 'ui-toolbar', buttons, defaultAction: 'select',
     layout: () => layoutToolbar(surface.clientWidth, surface.clientHeight, state.hasSelection),
     activate(action) {
-      if (action === 'select' || action === 'rectangle' || action === 'text') actions.setTool(action);
+      if (isEditorTool(action)) actions.setTool(action);
       else if (action === 'delete') actions.deleteSelection();
       else actions[action]();
     },
@@ -29,8 +29,8 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
     update(next: EditorViewState) {
       state = next;
       toolbar.update([...buttons.keys()].map((action) => ({
-        action, icon: action, ...toolbarTooltip(action, apple),
-        selected: action === 'select' || action === 'rectangle' || action === 'text' ? action === state.tool : undefined,
+        action, icon: toolbarIcon(action), ...toolbarTooltip(action, apple),
+        selected: isEditorTool(action) ? action === state.tool : undefined,
         hidden: (action === 'duplicate' || action === 'delete') && !state.hasSelection,
         disabled: action === 'undo' ? !state.canUndo : action === 'redo' ? !state.canRedo : false,
       })), state.gesture !== null);

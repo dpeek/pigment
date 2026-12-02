@@ -11,7 +11,8 @@ import type { Paint } from './core/paint';
 import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
 import type { DropShadow, Scene } from './scene';
-import type { TextLabel, UiLayer, UiOverlay, UiRect } from './ui';
+import { iconCatalog } from './icons/index.ts';
+import type { TextLabel, UiIcon, UiLayer, UiOverlay, UiRect } from './ui';
 import { UI_SHADOWS, uiLayers } from './ui';
 import { clipToScissor } from './ui/clipping';
 import { createRasterRenderer } from './raster-renderer';
@@ -34,32 +35,38 @@ function instanceCount(rectangles: readonly UiRect[]): number {
   return rectangles.reduce((count, rect) => count + (shadowFor(rect) ? 2 : 1), 0);
 }
 
-/** Each batch paints its rectangles followed by its glyphs, preserving document order. */
+/** A batch draws rectangles, then icons, then text. Start another when document order requires it. */
 function documentLayers(scene: Scene, camera: Camera, width: number, height: number): UiLayer[] {
-  let rectangles: UiRect[] = [{ type: 'rect', id: 'background', x: 0, y: 0, width, height, fill: scene.background }];
-  let labels: TextLabel[] = [];
-  const layers: UiLayer[] = [{ rectangles, labels, icons: [] }];
+  const newLayer = (): { rectangles: UiRect[]; icons: UiIcon[]; labels: TextLabel[] } => ({ rectangles: [], icons: [], labels: [] });
+  let layer = newLayer();
+  layer.rectangles.push({ type: 'rect', id: 'background', x: 0, y: 0, width, height, fill: scene.background });
+  const layers: UiLayer[] = [layer];
+  const viewport = { x: -2, y: -2, width: width + 4, height: height + 4 };
   const documentToScreen = cameraTransform(camera);
   for (const node of scene.children) {
     const transform = compose(documentToScreen, node.transform ?? IDENTITY);
+    if (node.type !== 'rect' && (node.fillEnabled === false || node.fill.color.a === 0)) continue;
+    if (node.type === 'icon' && !intersectRects(transformBounds(transform, node), viewport)) continue;
+    if ((node.type === 'rect' && (layer.icons.length || layer.labels.length)) || (node.type === 'icon' && layer.labels.length)) {
+      layer = newLayer();
+      layers.push(layer);
+    }
     if (node.type === 'rect') {
-      if (labels.length) {
-        rectangles = [];
-        labels = [];
-        layers.push({ rectangles, labels, icons: [] });
-      }
-      rectangles.push({ ...node, transform });
-    } else if (node.fillEnabled !== false) {
+      layer.rectangles.push({ ...node, transform });
+    } else if (node.type === 'icon') {
+      layer.icons.push({ source: iconCatalog[node.iconId], x: node.x, y: node.y, width: node.width, height: node.height,
+        color: node.fill.color, transform });
+    } else {
       const inverse = invert(transform);
       if (!inverse) continue;
       // Skip offscreen lines of long pasted text before allocating coverage textures.
-      const visible = transformBounds(inverse, { x: -2, y: -2, width: width + 4, height: height + 4 });
+      const visible = transformBounds(inverse, viewport);
       visible.x -= node.x;
       visible.y -= node.y;
       const { runs, font } = layoutText(node);
       for (const run of runs) {
         if (!intersectRects(run.ink, visible)) continue;
-        labels.push({ text: run.text, font, x: node.x + run.x, y: node.y + run.y,
+        layer.labels.push({ text: run.text, font, x: node.x + run.x, y: node.y + run.y,
           color: node.fill.color, transform });
       }
     }

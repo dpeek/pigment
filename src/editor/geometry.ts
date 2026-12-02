@@ -95,7 +95,7 @@ function screenDistance(a: Point, b: Point, screenScale: number): number {
 
 /**
  * Resolve controls within the screen-space corner disks, including any visible
- * midpoint on a short text box. The surrounding ring allows rotation.
+ * midpoint on a small icon or text box. The surrounding ring allows rotation.
  */
 function pickNearCorner(node: SceneNode, scenePoint: Point, screenScale: number): CornerHandle | { edge: Edge } | undefined {
   if (!(node.width > 0 && node.height > 0)
@@ -113,7 +113,7 @@ function pickNearCorner(node: SceneNode, scenePoint: Point, screenScale: number)
     }
   }
   if (!nearest || nearestDistance > ROTATE_HIT_RADIUS) return undefined;
-  if (node.type === 'text') {
+  if (node.type !== 'rect') {
     const centers = getRectEdgeCenters(node);
     let midpoint: Edge | undefined;
     let bestDistance = nearestDistance;
@@ -127,7 +127,7 @@ function pickNearCorner(node: SceneNode, scenePoint: Point, screenScale: number)
       bestDistance = distance;
     }
     if (midpoint) return { edge: midpoint };
-    // The middle of a tiny label must remain available for moving and editing.
+    // Keep the middle available for moving small icons and editing short labels.
     if (nearestDistance > EDGE_HIT_RADIUS
       && (nearestDistance > RESIZE_HIT_RADIUS || screenDistance(scenePoint, getRectCenter(node), screenScale) < nearestDistance)
       && hitTestNode(node, scenePoint)) return undefined;
@@ -260,6 +260,10 @@ function resizePaint(paint: Paint, sx: number, sy: number): Paint {
 export function resizeNodeGeometry(node: SceneNode, width: number, height: number, fixHeight = height !== node.height): SceneNode {
   if (![node.width, node.height, width, height].every((value) => Number.isFinite(value) && value > 0)) return node;
   if (width === node.width && height === node.height) return node;
+  if (node.type === 'icon') {
+    const side = width !== node.width ? width : height;
+    return { ...node, width: side, height: side };
+  }
   if (node.type === 'text') {
     if (Math.abs(width - node.width) < 1e-9 && Math.abs(height - node.height) < 1e-9) return node;
     const sizing = fixHeight || node.sizing === 'fixed' ? 'fixed' : 'auto-height';
@@ -309,7 +313,7 @@ export function resizeNode(
   let sy = (point.y - anchor.y) / (dragged.y - anchor.y);
   const minimumWidthScale = Math.min(minimumEdgeLength, metrics.width) / metrics.width;
   const minimumHeightScale = Math.min(minimumEdgeLength, metrics.height) / metrics.height;
-  if (lockAspect) {
+  if (lockAspect || node.type === 'icon') {
     const fixed = transformPoint(transform, anchor);
     const dx = start.x - fixed.x;
     const dy = start.y - fixed.y;
@@ -330,7 +334,7 @@ export function resizeNode(
   };
 }
 
-/** Resize one local axis, keeping the entire opposite edge fixed in the scene. */
+/** Square views scale about the opposite edge midpoint. Other nodes resize on one axis. */
 export function resizeNodeEdge(
   node: SceneNode, edge: Edge, scenePoint: Point, minimumEdgeLength = MIN_EDGE_LENGTH,
 ): SceneNode {
@@ -348,10 +352,13 @@ export function resizeNodeEdge(
   const width = horizontal ? Math.max(minimum, edge === 'e' ? point.x - node.x : node.x + node.width - point.x) : node.width;
   const height = horizontal ? node.height : Math.max(minimum, edge === 's' ? point.y - node.y : node.y + node.height - point.y);
   if (!Number.isFinite(width) || !Number.isFinite(height) || (width === node.width && height === node.height)) return node;
+  const resized = resizeNodeGeometry(node, width, height, !horizontal);
+  const x = edge === 'w' ? node.x + node.width - width : node.x;
+  const y = edge === 'n' ? node.y + node.height - height : node.y;
   return {
-    ...resizeNodeGeometry(node, width, height, !horizontal),
-    x: edge === 'w' ? node.x + node.width - width : node.x,
-    y: edge === 'n' ? node.y + node.height - height : node.y,
+    ...resized,
+    x: node.type === 'icon' && !horizontal ? x + (node.width - resized.width) / 2 : x,
+    y: node.type === 'icon' && horizontal ? y + (node.height - resized.height) / 2 : y,
   };
 }
 

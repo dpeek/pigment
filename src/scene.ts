@@ -2,6 +2,7 @@ import type { Affine2D, Rect } from './core/geometry';
 import type { Color } from './core/color';
 import type { Paint, SolidPaint } from './core/paint';
 import type { Stroke } from './core/stroke';
+import type { IconId } from './icons/index.ts';
 
 /** Offsets and blur are measured in the casting rectangle's local pixels. */
 export type DropShadow = {
@@ -59,7 +60,15 @@ export type TextNode = NodeBounds & {
   fillEnabled?: boolean;
 };
 
-export type SceneNode = RectNode | TextNode;
+/** A square view of shared catalogue artwork, tinted independently per instance. */
+export type IconNode = NodeBounds & {
+  type: 'icon';
+  iconId: IconId;
+  fill: SolidPaint;
+  fillEnabled?: boolean;
+};
+
+export type SceneNode = RectNode | TextNode | IconNode;
 
 export type Scene = {
   /** Drawn as a viewport-sized rectangle before the children. */
