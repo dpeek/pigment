@@ -1,0 +1,18 @@
+import type { SceneNode } from '../scene.ts';
+
+/** Empty names restore the generated label; stored names always occupy one line. */
+export function normalizeLayerName(name: string): string | undefined {
+  return name.replace(/[\r\n\u2028\u2029]+/g, ' ').trim() || undefined;
+}
+
+/** Display names are independent of IDs and retain the existing generated defaults. */
+export function layerName(node: SceneNode): string {
+  const custom = node.name === undefined ? undefined : normalizeLayerName(node.name);
+  if (custom !== undefined) return custom;
+  if (node.type === 'icon') return node.iconId;
+  if (node.type === 'text') {
+    const firstLine = node.text.slice(0, 80).trim().split(/\r?\n/, 1)[0];
+    if (firstLine) return firstLine;
+  }
+  return node.id.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
+}

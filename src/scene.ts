@@ -20,6 +20,8 @@ export const DEFAULT_DROP_SHADOW = {
 /** Geometry is in local CSS pixels; the optional transform maps it into its parent. */
 type NodeBounds = Rect & {
   id: string;
+  /** Optional display name; IDs remain stable independently of layer labels. */
+  name?: string;
   /** Omitted means identity. Transforms act about the local origin. */
   transform?: Affine2D;
 };

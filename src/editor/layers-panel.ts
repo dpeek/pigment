@@ -1,6 +1,7 @@
 import { compose, rotation, translation } from '../core/geometry';
 import { iconCatalog } from '../icons/index.ts';
 import { canMoveSceneNodes, findNode, selectionRoots } from './scene-tree';
+import { layerName } from './layer-name';
 import { LAYER_INDENT as INDENT, pickLayerDrop } from './layer-drop';
 import type { LayerDropTarget, LayerTreeRow } from './layer-drop';
 import type { Point } from '../core/geometry';
@@ -25,17 +26,8 @@ type Press = SelectionModifiers & { pointerId: number; start: Point; rowId?: str
 type Drag = { ids: string[]; selected: Set<string>; label: string; target?: LayerDropTarget; lastTime?: number };
 const DRAG_THRESHOLD = 5;
 
-function layerName(node: SceneNode): string {
-  if (node.type === 'icon') return node.iconId;
-  if (node.type === 'text') {
-    const firstLine = node.text.slice(0, 80).trim().split(/\r?\n/, 1)[0];
-    if (firstLine) return firstLine;
-  }
-  return node.id.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
-}
-
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */
-export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorActions, 'selectLayers' | 'order' | 'moveLayers'>) {
+export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorActions, 'selectLayers' | 'order' | 'moveLayers' | 'renameLayer'>) {
   const semanticList = document.querySelector<HTMLDivElement>('#editor-layers')!;
   const events = new AbortController();
   const buttons = new Map<string, HTMLButtonElement>();
@@ -50,6 +42,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
   let currentScene: Scene;
   let rows: LayerTreeRow[] = [];
   let nodes: readonly SceneNode[] = [];
+  let disclosureWidth = 0;
   const collapsed = new Set<string>();
   let selectedIds: readonly string[] = [];
   let selected = new Set<string>();
@@ -66,7 +59,98 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
   let pointer: Point | undefined;
   let drag: Drag | undefined;
   let scrollFrame: number | undefined;
+  let rename: { id: string; input: HTMLInputElement; events: AbortController; scene: Scene; initialValue: string } | undefined;
 
+  function finishRename(commit: boolean, restoreFocus = false): void {
+    const session = rename;
+    if (!session) return;
+    // Clear ownership and listeners before callbacks can publish or trigger blur.
+    rename = undefined;
+    session.events.abort();
+    session.input.remove();
+    if (commit && session.scene === currentScene && session.input.value !== session.initialValue) {
+      actions.renameLayer(session.id, session.input.value);
+    }
+    if (restoreFocus) {
+      const button = buttons.get(session.id);
+      if (button && state.active !== false) button.focus({ preventScroll: true });
+      else surface.focus({ preventScroll: true });
+    }
+  }
+
+  function rowIndent(index: number): number {
+    return rows[index].depth * INDENT + disclosureWidth;
+  }
+
+  function positionRename(): void {
+    if (!rename) return;
+    const index = rows.findIndex((row) => row.node.id === rename!.id);
+    if (index < 0) { finishRename(false); return; }
+    const current = layout();
+    const row = layerRowBounds(current, index);
+    const viewport = current.scroll.viewport;
+    const surfaceBounds = surface.getBoundingClientRect();
+    const sx = surface.clientWidth > 0 ? surfaceBounds.width / surface.clientWidth : 1;
+    const sy = surface.clientHeight > 0 ? surfaceBounds.height / surface.clientHeight : 1;
+    const x = row.x + rowIndent(index) + 4;
+    const y = row.y + 2;
+    const width = Math.max(0, current.rowsWidth - rowIndent(index) - 8);
+    const height = row.height - 4;
+    const style = rename.input.style;
+    style.left = `${surfaceBounds.left + x * sx}px`;
+    style.top = `${surfaceBounds.top + y * sy}px`;
+    style.width = `${width * sx}px`;
+    style.height = `${height * sy}px`;
+    style.lineHeight = `${height * sy}px`;
+    style.fontSize = `${13 * sy}px`;
+    style.clipPath = width <= 0 || viewport.height <= 0 ? 'inset(50%)' : `inset(${Math.min(height, Math.max(0, viewport.y - y)) * sy}px ${Math.min(width, Math.max(0, x + width - viewport.x - current.rowsWidth)) * sx}px ${Math.min(height, Math.max(0, y + height - viewport.y - viewport.height)) * sy}px ${Math.min(width, Math.max(0, viewport.x - x)) * sx}px)`;
+  }
+
+  function beginRename(id: string): void {
+    if (state.active === false || state.gesture !== null || drag || pressed || rename?.id === id) return;
+    finishRename(true);
+    if (!findNode(currentScene, id)) return;
+    actions.selectLayers([id]);
+    const node = findNode(currentScene, id);
+    if (!node || selectedIds.length !== 1 || selectedIds[0] !== id) return;
+    revealAncestors(currentScene, [id]);
+    refreshRows();
+    rovingId = anchorId = id;
+    updateTabStops();
+    reveal(id);
+    const input = document.createElement('input');
+    input.id = 'editor-layer-name';
+    input.type = 'text';
+    input.className = 'layer-name-input';
+    input.dataset.layerId = id;
+    input.setAttribute('aria-label', 'Layer name');
+    input.setAttribute('autocomplete', 'off');
+    input.spellcheck = false;
+    input.value = layerName(node);
+    const inputEvents = new AbortController();
+    const options = { signal: inputEvents.signal };
+    rename = { id, input, events: inputEvents, scene: currentScene, initialValue: input.value };
+    let composing = false;
+    input.addEventListener('compositionstart', () => { composing = true; }, options);
+    input.addEventListener('compositionend', () => { composing = false; }, options);
+    input.addEventListener('blur', () => finishRename(true), options);
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (composing || event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault();
+        finishRename(event.key === 'Enter', true);
+      }
+    }, options);
+    for (const type of ['pointerdown', 'pointerup', 'pointermove', 'dblclick'] as const) {
+      input.addEventListener(type, (event) => event.stopPropagation(), options);
+    }
+    input.addEventListener('wheel', (event) => { event.preventDefault(); event.stopPropagation(); }, { ...options, passive: false });
+    document.body.append(input);
+    positionRename();
+    input.focus({ preventScroll: true });
+    input.select();
+  }
 
   function flattenRows(scene: Scene): LayerTreeRow[] {
     const result: LayerTreeRow[] = [];
@@ -120,6 +204,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
     const previousIds = nodes.map((node) => node.id).join('\0');
     rows = flattenRows(currentScene);
     nodes = rows.map((row) => row.node);
+    disclosureWidth = nodes.some((node) => node.type === 'frame') ? 20 : 0;
     const ids = new Set(nodes.map((node) => node.id));
     for (const id of buttons.keys()) if (!ids.has(id)) buttons.delete(id);
     for (const row of rows) {
@@ -306,6 +391,12 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.layerId = node.id;
+    button.setAttribute('aria-keyshortcuts', 'F2');
+    button.addEventListener('dblclick', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      beginRename(node.id);
+    }, { signal: events.signal });
     button.addEventListener('click', (event) => {
       const keepFocus = document.activeElement === button;
       activate(node.id, { range: event.shiftKey, toggle: event.metaKey || event.ctrlKey });
@@ -352,12 +443,42 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
   }
 
   window.addEventListener('blur', () => {
+    finishRename(true);
     release();
     hovered = focused = undefined;
     orderingHovered = orderingFocused = undefined;
     pointer = undefined;
   }, { signal: events.signal });
+  window.addEventListener('pointerdown', (event) => {
+    if (rename && event.target !== rename.input) finishRename(true);
+  }, { signal: events.signal, capture: true });
+  window.addEventListener('resize', positionRename, { signal: events.signal });
+  surface.addEventListener('dblclick', (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const point = pointFromEvent(event);
+    const current = layout();
+    const index = pickLayerRow(current, point);
+    if (index === undefined) return;
+    const bounds = layerRowBounds(current, index);
+    if (point.x < bounds.x + 8 + rowIndent(index) || point.x >= bounds.x + bounds.width - 8) return;
+    event.preventDefault();
+    beginRename(nodes[index].id);
+  }, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'F2' && !event.defaultPrevented && !event.isComposing && !event.repeat
+      && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable
+        || target.closest('input,textarea,select,[role="combobox"],[role="listbox"],#theme-panel,[data-theme-panel]'))) return;
+      const activeElement = document.activeElement;
+      const id = activeElement instanceof HTMLButtonElement && semanticList.contains(activeElement)
+        ? activeElement.dataset.layerId : selectedIds.length === 1 ? selectedIds[0] : undefined;
+      if (id && state.active !== false && state.gesture === null && !drag && !pressed && !rename) {
+        event.preventDefault();
+        beginRename(id);
+      }
+      return;
+    }
     if (event.key === 'Escape' && pressed) {
       event.preventDefault();
       release();
@@ -377,6 +498,8 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       return wasDragging;
     },
     update(scene: Scene, nextSelectedIds: readonly string[], nextState: EditorViewState): void {
+      if (rename && (scene !== rename.scene || nextState.active === false || nextState.gesture !== null
+        || nextState.tool !== 'select' || nextSelectedIds.length !== 1 || nextSelectedIds[0] !== rename.id)) finishRename(false);
       const selectionChanged = nextSelectedIds.length !== selectedIds.length || nextSelectedIds.some((id) => !selected.has(id));
       const nextRows = flattenRows(scene);
       const sceneChanged = nodes.length !== nextRows.length || nodes.some((node, index) => node !== nextRows[index]?.node);
@@ -530,6 +653,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       return true;
     },
     get overlay(): UiOverlay {
+      positionRename();
       const current = layout();
       if (drag) updateDragTarget();
       const panel = renderPanel('ui-layers-panel', current.panel, 'Layers');
@@ -559,10 +683,9 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       const rectangles: RectNode[] = [];
       const labels = [];
       const { first, end } = visibleLayerRange(current);
-      const disclosureWidth = nodes.some((node) => node.type === 'frame') ? 20 : 0;
       for (let index = first; index < end; index++) {
         const node = nodes[index];
-        const indent = rows[index].depth * INDENT + disclosureWidth;
+        const indent = rowIndent(index);
         const bounds = layerRowBounds(current, index);
         const row = renderListRow(`ui-layer-${node.id}`, bounds, fitLabel(layerName(node), Math.max(0, current.rowsWidth - 16 - indent), LIST_ROW_FONT), {
           selected: drag ? drag.selected.has(node.id) : selected.has(node.id), hovered: node.id === hovered,
@@ -570,7 +693,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
           focused: node.id === focused, disabled: state.gesture !== null || drag?.selected.has(node.id) === true,
         });
         rectangles.push(...row.rectangles);
-        labels.push(...row.labels.map((label) => ({ ...label, x: label.x + indent })));
+        if (rename?.id !== node.id) labels.push(...row.labels.map((label) => ({ ...label, x: label.x + indent })));
         if (node.type === 'frame') {
           const x = bounds.x + 6 + rows[index].depth * INDENT;
           const y = bounds.y + (bounds.height - 16) / 2;
@@ -628,6 +751,7 @@ export function createLayersPanel(surface: SVGSVGElement, actions: Pick<EditorAc
       return { ...panel, layers, tooltipTargets };
     },
     destroy(): void {
+      finishRename(false);
       events.abort();
       release();
       semanticList.replaceChildren();

@@ -26,6 +26,7 @@ import { selectionRoots } from './scene-tree';
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
   selectLayers(ids: readonly string[]): void;
+  renameLayer(id: string, name: string): boolean;
   setTool(tool: EditorTool): void;
   duplicate(): void;
   frameSelection(): void;

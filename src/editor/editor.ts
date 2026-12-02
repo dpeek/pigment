@@ -28,6 +28,7 @@ import type { OrderingAction } from './ordering';
 import { snapTranslation } from '../core/snapping';
 import type { SnapGuide } from '../core/snapping';
 import { snapResize } from './resize-snapping';
+import { normalizeLayerName } from './layer-name';
 import { resolveScene, findNode, mapNodes, replaceWorldNodes, removeNodes, selectionRoots,
   siblingSelection, setChildren, canFrameSelection, frameSelection as wrapSelection,
   canUnframeSelection, unframeSelection as unwrapSelection, canMoveSceneNodes, moveSceneNodes } from './scene-tree';
@@ -89,7 +90,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
   const events = new AbortController();
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
-    select, selectLayers, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
+    select, selectLayers, renameLayer, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
     previewText, endTextEdit, setTextSizing, setIcon,
@@ -445,6 +446,25 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     syncScope();
     publish();
     surface.focus({ preventScroll: true });
+  }
+
+  /** The panel owns its draft; only the final display name enters document history. */
+  function renameLayer(id: string, value: string): boolean {
+    if (!active || view.isLayerDragging || gesture || pan || marquee || tool !== 'select') return false;
+    if (!findNode(scene, id)) return false;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    const node = findNode(scene, id);
+    if (!node) return false;
+    const name = normalizeLayerName(value);
+    if (node.name === name) return true;
+    const renamed = { ...node };
+    if (name === undefined) delete renamed.name;
+    else renamed.name = name;
+    record(snapshot());
+    scene = { ...scene, children: mapNodes(scene.children, (child) => child.id === id ? renamed : child) };
+    publish();
+    return true;
   }
 
   function setTool(next: EditorTool): void {

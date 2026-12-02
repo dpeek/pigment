@@ -1448,3 +1448,252 @@ test('Unframe handles multiple frame parents together and keeps selected ordinar
   assert.deepEqual(editor.scene, before);
   assert.equal(element('editor-undo').disabled, true);
 });
+
+function renameKey(input, key, extra = {}) {
+  return emit(input, 'keydown', { key, repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra });
+}
+
+test('double-clicking a layer name edits a local draft and Enter commits one undoable rename', (t) => {
+  const { editor, element, surface, point, row, key } = treeFixture(t);
+  const before = structuredClone(editor.scene);
+  const [x, y] = point('b');
+  emit(surface, 'dblclick', { clientX: x, clientY: y, button: 0 });
+  const input = element('editor-layer-name');
+  assert.ok(input);
+  assert.equal(input.attributes.get('aria-label'), 'Layer name');
+  assert.equal(input.dataset.layerId, 'b');
+  assert.equal(input.value, 'B');
+  assert.equal(document.activeElement, input);
+  assert.equal(surface.dataset.selectedId, 'b');
+  input.value = '  Hero artwork  '; emit(input, 'input');
+  assert.deepEqual(editor.scene, before, 'draft text does not mutate the document');
+  assert.equal(element('editor-undo').disabled, true);
+  renameKey(input, 'Enter');
+  assert.equal(element('editor-layer-name'), undefined);
+  assert.equal(findNode(editor.scene, 'b').name, 'Hero artwork');
+  assert.equal(row('b').textContent, 'Hero artwork');
+  const expected = structuredClone(before);
+  findNode(expected, 'b').name = 'Hero artwork';
+  assert.deepEqual(editor.scene, expected, 'renaming changes only the node display name');
+  assert.equal(document.activeElement, row('b'));
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene, before);
+  assert.equal(row('b').textContent, 'B');
+  assert.equal(element('editor-undo').disabled, true);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(row('b').textContent, 'Hero artwork');
+});
+
+test('F2 targets the focused layer and Escape cancels without changing its name or undo history', (t) => {
+  const { editor, element, row, select, key, surface } = treeFixture(t);
+  select('a');
+  row('c').focus();
+  assert.equal(key('keydown', 'F2').defaultPrevented, true);
+  const input = element('editor-layer-name');
+  assert.ok(input);
+  assert.equal(input.dataset.layerId, 'c');
+  assert.equal(surface.dataset.selectedId, 'c');
+  input.value = 'Discard me'; emit(input, 'input');
+  renameKey(input, 'Escape');
+  assert.equal(element('editor-layer-name'), undefined);
+  assert.equal(row('c').textContent, 'C');
+  assert.equal(findNode(editor.scene, 'c').name, undefined);
+  assert.equal(element('editor-undo').disabled, true);
+  assert.equal(document.activeElement, row('c'));
+});
+
+test('renaming a text layer changes its label independently and clearing the name restores its generated label', (t) => {
+  const text = { type: 'text', id: 'copy-layer', name: 'Custom title', text: 'Visible copy\nSecond line',
+    x: 100, y: 100, width: 100, height: 30, fontSize: 20,
+    fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } };
+  const { editor, element, row, select, key, surface } = treeFixture(t, [text]);
+  assert.equal(row(text.id).textContent, 'Custom title');
+  select(text.id); surface.focus(); key('keydown', 'F2');
+  let input = element('editor-layer-name');
+  assert.equal(input.value, 'Custom title');
+  input.value = '   '; renameKey(input, 'Enter');
+  assert.equal(findNode(editor.scene, text.id).name, undefined);
+  assert.equal(Object.hasOwn(findNode(editor.scene, text.id), 'name'), false);
+  assert.equal(row(text.id).textContent, 'Visible copy');
+  assert.equal(findNode(editor.scene, text.id).text, text.text);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(row(text.id).textContent, 'Custom title');
+  surface.focus(); key('keydown', 'F2');
+  input = element('editor-layer-name');
+  input.value = 'Custom title'; renameKey(input, 'Enter');
+  assert.equal(element('editor-undo').disabled, true, 'an unchanged name does not add history');
+  assert.equal(element('editor-redo').disabled, false, 'an unchanged name does not discard redo');
+});
+
+test('rename Enter and Escape respect IME composition and ordinary input keys do not edit geometry', (t) => {
+  const { editor, element, select, key, surface } = treeFixture(t);
+  select('b'); surface.focus(); key('keydown', 'F2');
+  const input = element('editor-layer-name');
+  const before = structuredClone(editor.scene);
+  emit(input, 'compositionstart');
+  input.value = '漢字'; emit(input, 'input');
+  renameKey(input, 'Enter', { isComposing: true });
+  renameKey(input, 'Escape');
+  assert.equal(element('editor-layer-name'), input);
+  assert.deepEqual(editor.scene, before);
+  for (const key of ['ArrowLeft', 'ArrowRight', 'Backspace', 'Delete', 'r', ' ']) renameKey(input, key);
+  assert.deepEqual(editor.scene, before);
+  assert.equal(surface.hasPointerCapture(1), false);
+  emit(input, 'compositionend');
+  renameKey(input, 'Enter');
+  assert.equal(findNode(editor.scene, 'b').name, '漢字');
+  assert.equal(element('editor-layer-name'), undefined);
+});
+
+test('blur commits a layer rename while keeping focus on the newly focused control', (t) => {
+  const { editor, element, select, key, surface } = treeFixture(t);
+  select('b'); surface.focus(); key('keydown', 'F2');
+  const input = element('editor-layer-name');
+  input.value = 'Sidebar title';
+  const target = element('editor-rectangle-tool');
+  target.focus();
+  assert.equal(findNode(editor.scene, 'b').name, 'Sidebar title');
+  assert.equal(element('editor-layer-name'), undefined);
+  assert.equal(document.activeElement, target);
+  assert.equal(surface.dataset.selectedId, 'b');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(findNode(editor.scene, 'b').name, undefined);
+});
+
+test('F2 reveals a selected child inside a collapsed frame and positions the input with its row', (t) => {
+  const { editor, element, select, row, key, surface, bounds } = treeFixture(t);
+  select('b');
+  row('frame').focus(); emit(row('frame'), 'keydown', { key: 'ArrowLeft' });
+  assert.equal(row('b'), undefined);
+  surface.focus(); key('keydown', 'F2');
+  const input = element('editor-layer-name');
+  assert.ok(input);
+  assert.equal(input.dataset.layerId, 'b');
+  assert.equal(row('frame').attributes.get('aria-expanded'), 'true');
+  const current = bounds('b');
+  assert.ok(parseFloat(input.style.left) >= current.x);
+  assert.ok(parseFloat(input.style.top) >= current.y);
+  assert.ok(parseFloat(input.style.top) + parseFloat(input.style.height) <= current.y + current.height);
+  assert.ok(parseFloat(input.style.left) + parseFloat(input.style.width) <= current.x + current.width);
+  const top = input.style.top;
+  surface.clientWidth = 960;
+  void editor.overlay;
+  assert.ok(parseFloat(input.style.left) < current.x, 'resize follows the sidebar position');
+  assert.equal(input.style.top, top);
+  renameKey(input, 'Escape');
+});
+
+test('custom layer names appear in both GPU labels and drag destination feedback', (t) => {
+  const frame = { ...reparentFrame('frame-id', orderingShapes('a')), name: 'Card' };
+  const loose = { ...orderingShapes('x')[0], name: 'Badge' };
+  const { editor, pointer, point, key, row } = treeFixture(t, [frame, loose]);
+  assert.equal(row(frame.id).textContent, 'Card');
+  assert.equal(row(loose.id).textContent, 'Badge');
+  assert.ok(editor.overlay.layers.flatMap((layer) => layer.labels).some((label) => label.text === 'Card'));
+  pointer('pointerdown', ...point(loose.id)); pointer('pointermove', ...point(frame.id));
+  assert.ok(editor.overlay.layers.flatMap((layer) => layer.labels).some((label) => label.text.includes('Badge') && label.text.includes('Card')));
+  key('keydown', 'Escape');
+  assert.equal(findNode(editor.scene, loose.id).name, 'Badge');
+});
+
+test('changing screens cancels an unfinished rename so a later blur cannot commit a stale draft', (t) => {
+  const { editor, element, select, key, surface } = treeFixture(t);
+  select('b'); surface.focus(); key('keydown', 'F2');
+  const input = element('editor-layer-name');
+  input.value = 'Stale draft';
+  editor.setActive(false);
+  assert.equal(element('editor-layer-name'), undefined);
+  emit(input, 'blur');
+  assert.equal(findNode(editor.scene, 'b').name, undefined);
+  assert.equal(element('editor-undo').disabled, true);
+  editor.setActive(true);
+  assert.equal(element('editor-layer-name'), undefined);
+});
+
+test('accepting an unchanged generated name leaves it dynamic and adds no history', (t) => {
+  const text = { type: 'text', id: 'generated-copy', text: 'Generated title', x: 100, y: 100, width: 100, height: 30,
+    fontSize: 20, fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } };
+  const { editor, element, select, key, surface, row } = treeFixture(t, [text]);
+  select(text.id); surface.focus(); key('keydown', 'F2');
+  let input = element('editor-layer-name');
+  assert.equal(input.value, text.text);
+  renameKey(input, 'Enter');
+  assert.equal(Object.hasOwn(findNode(editor.scene, text.id), 'name'), false);
+  assert.equal(element('editor-undo').disabled, true);
+  surface.focus(); key('keydown', 'F2');
+  input = element('editor-layer-name');
+  input.blur();
+  assert.equal(Object.hasOwn(findNode(editor.scene, text.id), 'name'), false);
+  assert.equal(element('editor-undo').disabled, true);
+  surface.focus(); key('keydown', 'Enter');
+  const textInput = document.activeElement;
+  assert.equal(textInput.tagName, 'textarea');
+  textInput.value = 'Updated content'; emit(textInput, 'input');
+  renameKey(textInput, 'Enter', { metaKey: true });
+  assert.equal(row(text.id).textContent, 'Updated content');
+});
+
+test('an outside pointer press saves the draft before a different layer is selected', (t) => {
+  const { editor, element, select, key, surface, point, pointer } = treeFixture(t);
+  select('b'); surface.focus(); key('keydown', 'F2');
+  const input = element('editor-layer-name');
+  input.value = 'Saved before selection';
+  const [x, y] = point('a');
+  // Browser capture reaches the window before dispatching to the surface.
+  emit(window, 'pointerdown', { clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true });
+  pointer('pointerdown', x, y); pointer('pointerup', x, y);
+  assert.equal(findNode(editor.scene, 'b').name, 'Saved before selection');
+  assert.equal(surface.dataset.selectedId, 'a');
+  assert.equal(element('editor-layer-name'), undefined);
+  assert.equal(surface.hasPointerCapture(1), false);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(findNode(editor.scene, 'b').name, undefined);
+});
+
+test('external undo cancels a rename draft and a later input blur cannot overwrite restored history', (t) => {
+  const { editor, element, select, key, surface, row } = treeFixture(t);
+  select('b'); surface.focus(); key('keydown', 'F2');
+  let input = element('editor-layer-name');
+  input.value = 'Saved title'; renameKey(input, 'Enter');
+  surface.focus(); key('keydown', 'F2');
+  input = element('editor-layer-name');
+  input.value = 'Unsaved replacement';
+  emit(element('editor-undo'), 'click');
+  assert.equal(element('editor-layer-name'), undefined);
+  assert.equal(row('b').textContent, 'B');
+  emit(input, 'blur');
+  assert.equal(findNode(editor.scene, 'b').name, undefined);
+  assert.equal(element('editor-undo').disabled, true);
+  assert.equal(element('editor-redo').disabled, false);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(row('b').textContent, 'Saved title');
+});
+
+test('double-clicking a frame disclosure and F2 on an unfocused multi-selection do not start renaming', (t) => {
+  const { element, surface, bounds, select, key } = treeFixture(t);
+  const frame = bounds('frame');
+  emit(surface, 'dblclick', { clientX: frame.x + 10, clientY: frame.y + frame.height / 2, button: 0 });
+  assert.equal(element('editor-layer-name'), undefined);
+  select('a'); select('b', { metaKey: true });
+  surface.focus(); key('keydown', 'F2');
+  assert.equal(element('editor-layer-name'), undefined);
+});
+
+test('a scrolling layer list keeps its native rename field aligned and clipped to the row viewport', (t) => {
+  const { editor, element, select, key, surface, wheel } = dragFixture(t, 'abcdefghijklmnopqrstuvwxyz');
+  select('z'); surface.focus(); key('keydown', 'F2');
+  const input = element('editor-layer-name');
+  assert.ok(input);
+  const startTop = parseFloat(input.style.top);
+  const layout = layoutLayers(surface.clientWidth, surface.clientHeight, 26, 0);
+  // Scroll outside the input, while it keeps focus and owns its draft.
+  wheel(layout.scroll.viewport.x + 3, layout.scroll.viewport.y + 80, { deltaY: 120 });
+  void editor.overlay;
+  assert.ok(parseFloat(input.style.top) < startTop);
+  assert.match(input.style.clipPath, /^inset\(/);
+  const clippedTop = Number(input.style.clipPath.match(/^inset\(([\d.]+)px/)[1]);
+  assert.ok(clippedTop > 0, 'the offscreen part of the native field cannot overlap the list heading');
+  assert.equal(document.activeElement, input);
+  assert.equal(element('editor-undo').disabled, true);
+  renameKey(input, 'Escape');
+});

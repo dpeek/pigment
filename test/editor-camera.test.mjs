@@ -2567,3 +2567,111 @@ test('unframing inside an ancestor keeps editing there and undo restores the ori
   key('keydown', 'Escape');
   assert.deepEqual(view.selectedIds, ['outer']);
 });
+
+test('renaming a nested layer changes only its display name in one undoable edit', (t) => {
+  const { editor, view, key, pointer } = fixture(t, nestedScene);
+  view.actions.select('child-a');
+  const childBefore = structuredClone(findNode(editor.scene, 'child-a'));
+  const parentTransform = structuredClone(findNode(editor.scene, 'frame').transform);
+  const sibling = findNode(editor.scene, 'child-b');
+  assert.equal(view.actions.renameLayer('child-a', '  Hero card  '), true);
+  assert.deepEqual(findNode(editor.scene, 'child-a'), { ...childBefore, name: 'Hero card' });
+  assert.deepEqual(findNode(editor.scene, 'frame').transform, parentTransform);
+  assert.equal(findNode(editor.scene, 'child-b'), sibling);
+  assert.deepEqual(view.selectedIds, ['child-a']);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, nestedScene);
+  assert.equal(view.state.canUndo, false);
+  key('keydown', 'z', { ctrlKey: true, shiftKey: true });
+  assert.equal(findNode(editor.scene, 'child-a').name, 'Hero card');
+  pointer('pointerdown', 440, 280);
+  pointer('pointerup', 440, 280);
+  assert.equal(view.selectedId, 'child-b', 'renaming preserves the nested canvas editing scope');
+});
+
+test('clearing a name removes the optional field and no-op renames preserve redo', (t) => {
+  const { editor, view, key } = fixture(t, initialScene);
+  view.actions.select('shape');
+  assert.equal(view.actions.renameLayer('shape', 'Card'), true);
+  assert.equal(view.actions.renameLayer('shape', '  \n '), true);
+  assert.equal(Object.hasOwn(editor.scene.children[0], 'name'), false);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(editor.scene.children[0].name, 'Card');
+  assert.equal(view.actions.renameLayer('shape', ' Card '), true);
+  assert.equal(view.actions.renameLayer('missing', 'Missing'), false);
+  assert.equal(view.state.canRedo, true);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene, initialScene);
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.actions.renameLayer('shape', '  '), true);
+  assert.equal(view.state.canUndo, false);
+  assert.equal(view.state.canRedo, true);
+});
+
+test('duplicating named frames retains names throughout the subtree with independent IDs', (t) => {
+  const { editor, view } = fixture(t, nestedScene);
+  view.actions.select('frame');
+  view.actions.renameLayer('frame', 'Card');
+  view.actions.renameLayer('child-a', 'Title');
+  view.actions.duplicate();
+  const copy = editor.scene.children[1];
+  assert.equal(copy.name, 'Card');
+  assert.notEqual(copy.id, 'frame');
+  assert.equal(copy.children[0].name, 'Title');
+  assert.notEqual(copy.children[0].id, 'child-a');
+  view.actions.renameLayer(copy.children[0].id, 'Copy title');
+  assert.equal(findNode(editor.scene, 'child-a').name, 'Title');
+  assert.deepEqual(view.selectedIds, [copy.id], 'renaming by ID leaves selection unchanged');
+});
+
+test('renaming cannot interrupt gestures, layer dragging, drawing tools, or inactive editors', (t) => {
+  const { editor, view, pointer, key } = fixture(t, initialScene);
+  pointer('pointerdown', 200, 160);
+  assert.equal(view.actions.renameLayer('shape', 'Moved'), false);
+  key('keydown', 'Escape');
+  view.isLayerDragging = true;
+  assert.equal(view.actions.renameLayer('shape', 'Dragging'), false);
+  view.isLayerDragging = false;
+  view.actions.setTool('rectangle');
+  assert.equal(view.actions.renameLayer('shape', 'Drawing'), false);
+  view.actions.setTool('select');
+  editor.setActive(false);
+  assert.equal(view.actions.renameLayer('shape', 'Inactive'), false);
+  assert.deepEqual(editor.scene, initialScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('a rename commits an open property session first without folding it into name history', (t) => {
+  const { editor, view, key } = fixture(t, initialScene);
+  view.actions.select('shape');
+  view.actions.beginPropertyEdit('width');
+  view.actions.previewPropertyEdit(240);
+  view.actions.renameLayer('shape', 'Wide card');
+  assert.equal(editor.scene.children[0].width, 240);
+  assert.equal(editor.scene.children[0].name, 'Wide card');
+  key('keydown', 'z', { ctrlKey: true });
+  assert.equal(editor.scene.children[0].width, 240);
+  assert.equal(editor.scene.children[0].name, undefined);
+  key('keydown', 'z', { ctrlKey: true });
+  assert.deepEqual(editor.scene, initialScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('names survive icon changes, and singular ancestors do not affect metadata edits', (t) => {
+  const fill = { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } };
+  const scene = { background: initialScene.background, children: [
+    { type: 'icon', id: 'symbol', x: 200, y: 200, width: 24, height: 24, iconId: 'check', fill },
+    { type: 'frame', id: 'collapsed-transform', x: 0, y: 0, width: 100, height: 100,
+      transform: { a: 0, b: 0, c: 0, d: 1, tx: 10, ty: 20 },
+      children: [{ type: 'rect', id: 'nested-metadata', x: 10, y: 10, width: 20, height: 20 }] },
+  ] };
+  const { editor, view } = fixture(t, scene);
+  view.actions.select('symbol');
+  view.actions.renameLayer('symbol', 'Status');
+  view.actions.setIcon('rectangle');
+  assert.equal(findNode(editor.scene, 'symbol').name, 'Status');
+  const before = structuredClone(findNode(editor.scene, 'nested-metadata'));
+  assert.equal(view.actions.renameLayer('nested-metadata', 'Hidden content'), true);
+  assert.deepEqual(findNode(editor.scene, 'nested-metadata'), { ...before, name: 'Hidden content' });
+  assert.deepEqual(findNode(editor.scene, 'collapsed-transform').transform, scene.children[1].transform);
+});

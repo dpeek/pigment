@@ -449,6 +449,11 @@ travel with its geometry. History includes modes in its edit key; rendering cach
 keys exclude them, so a constraint-only change reuses prepared geometry or masks.
 
 The layers panel lists frontmost shapes first. Click a row to select its shape.
+Double-click a layer name, or press **F2** with a row focused or one layer selected,
+to rename it inline. **Enter** saves, **Escape** cancels, and clicking elsewhere
+saves before the next action. Clearing the name restores its generated label.
+Custom names are independent of stable layer IDs, survive duplication, and support
+undo/redo. Text and icon layers retain their content-based labels until renamed.
 **Frame selection** in the toolbar, or **⌘/Ctrl+Alt+G**, wraps selected siblings
 in a transparent frame without changing their canvas positions. The frame takes
 the frontmost selected layer's stacking position, and its children retain their

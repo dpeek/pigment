@@ -168,3 +168,27 @@ canvas {
   background: var(--theme-accent, #1687ff);
 }
 
+
+/* Native caret, selection and IME remain inline with the GPU Layers row. */
+.layer-name-input {
+  position: fixed;
+  z-index: 4;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--theme-accent, #1687ff);
+  border-radius: 3px;
+  outline: none;
+  background: var(--theme-surface, #252525);
+  color: var(--theme-text, white);
+  font: 13px system-ui, sans-serif;
+  caret-color: var(--theme-text, white);
+  text-box-trim: none;
+  user-select: text;
+  cursor: text;
+}
+
+.layer-name-input::selection {
+  color: var(--theme-text, white);
+  background: var(--theme-accent, #1687ff);
+}
