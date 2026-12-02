@@ -726,6 +726,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     if (!active) return;
     if (event.isComposing || event.defaultPrevented) return;
     const target = event.target;
+    if (target instanceof Element && target.closest('#theme-panel,[data-theme-panel]')) return;
     if (target instanceof HTMLElement
       && (target.isContentEditable || target.closest('input, textarea, select'))) return;
     if (applySnapModifier(event.key, true)) {

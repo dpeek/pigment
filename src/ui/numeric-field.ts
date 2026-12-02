@@ -4,10 +4,12 @@ import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons';
 import { containsFieldPoint, fieldFitsClip, scrubNumericValue } from './numeric-field-layout';
 import type { NumericFieldLayout } from './numeric-field-layout';
+import { themeColor } from '../theme.ts';
 
 const FONT = '13px system-ui, sans-serif';
-const WHITE = { r: 1, g: 1, b: 1, a: 1 };
-const BLUE = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
+const WHITE = themeColor('text');
+const MUTED = themeColor('text-muted');
+const BLUE = themeColor('accent');
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
 export type NumericFieldOptions = {
@@ -262,7 +264,7 @@ export function createNumericField(surface: HTMLElement | SVGSVGElement, options
       const labels: TextLabel[] = [];
       const valueLabels: TextLabel[] = [];
       const icons: UiIcon[] = [];
-      const labelColor = { ...WHITE, a: disabled ? 0.3 : hover === 'label' ? 1 : 0.65 };
+      const labelColor = disabled ? { ...WHITE, a: WHITE.a * 0.3 } : hover === 'label' ? WHITE : MUTED;
       if (options.icon) {
         const size = Math.max(0, Math.min(16, layout.label.width - 4, layout.label.height - 4));
         icons.push({ source: iconCatalog[options.icon], x: layout.label.x + (layout.label.width - size) / 2,
@@ -273,14 +275,12 @@ export function createNumericField(surface: HTMLElement | SVGSVGElement, options
       });
       if (!editing) valueLabels.push({
         text: displayValue ?? format(value) + (options.suffix ?? ''), font: FONT, x: layout.value.x + 4,
-        y: layout.row.y + layout.row.height / 2 + 4.5, color: { ...WHITE, a: disabled ? 0.4 : 1 },
+        y: layout.row.y + layout.row.height / 2 + 4.5, color: { ...WHITE, a: WHITE.a * (disabled ? 0.4 : 1) },
       });
       return {
         rectangles: [{
           type: 'rect', id: options.id, ...layout.row, cornerRadius: 4,
-          fill: { type: 'solid', color: hover && !disabled
-            ? { r: 53 / 255, g: 53 / 255, b: 53 / 255, a: 1 }
-            : { r: 29 / 255, g: 29 / 255, b: 29 / 255, a: 1 } },
+          fill: { type: 'solid', color: themeColor(hover && !disabled ? 'hover' : 'field-background') },
           stroke: editing || pressed?.kind === 'scrub' ? {
             width: 1, paint: { type: 'solid', color: invalid ? { r: 1, g: 0.35, b: 0.35, a: 1 } : BLUE },
           } : undefined,

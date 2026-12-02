@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
-  background: #101014;
-  color: white;
+  background: var(--theme-canvas-background, #161616);
+  color: var(--theme-text, white);
 }
 
 html,
@@ -38,12 +38,26 @@ canvas {
 }
 
 #icon-catalog-screen,
-#icon-editor-screen {
+#icon-editor-screen,
+#components-screen {
   position: fixed;
   inset: 0;
   z-index: 1;
   outline: none;
   touch-action: none;
+}
+
+#theme-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  outline: none;
+  touch-action: none;
+}
+
+.gpu-number-input[data-theme-panel] {
+  z-index: 8;
 }
 
 #editor-surface {
@@ -107,9 +121,9 @@ canvas {
   overflow: hidden;
   pointer-events: none;
   background: transparent;
-  color: white;
+  color: var(--theme-text, white);
   font: 13px system-ui, sans-serif;
-  caret-color: white;
+  caret-color: var(--theme-text, white);
 }
 
 .gpu-number-input[data-editing] {
@@ -125,7 +139,7 @@ canvas {
 }
 
 .gpu-number-input::selection {
-  color: white;
-  background: #1687ff;
+  color: var(--theme-text, white);
+  background: var(--theme-accent, #1687ff);
 }
 

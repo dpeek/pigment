@@ -1,12 +1,10 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { containsPoint } from './toolbar-layout.ts';
-import { layoutTopPanel, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
+import { layoutEditorPanels, layoutTopPanelBody, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
 
-export const LAYER_ROW_HEIGHT = 32;
-export const LAYER_ROW_GAP = 2;
-export const LAYER_ROW_STRIDE = LAYER_ROW_HEIGHT + LAYER_ROW_GAP;
+export { LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 
 export type LayersLayout = {
   panel: Rect;
@@ -15,11 +13,10 @@ export type LayersLayout = {
   rowCount: number;
 };
 
-/** Top-left panel with a fixed heading above its clipped row viewport. */
+/** First sidebar panel with a fixed heading above its clipped row viewport. */
 export function layoutLayers(viewportWidth: number, viewportHeight: number, rowCount: number, offset: number): LayersLayout {
   const contentHeight = Math.max(0, rowCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
-  const desiredListHeight = Math.floor(Math.min(Math.max(32, contentHeight), 224, Math.max(0, viewportHeight * 0.3)));
-  const panel = layoutTopPanel(viewportWidth, viewportHeight, 'left', measureTopPanelHeight(desiredListHeight));
+  const panel = layoutEditorPanels(viewportWidth, viewportHeight, rowCount).layers;
   const viewport = layoutTopPanelBody(panel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
   return { panel, scroll, rowsWidth: Math.max(0, viewport.width - (scroll.track ? 12 : 0)), rowCount };

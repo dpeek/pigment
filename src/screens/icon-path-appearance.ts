@@ -8,6 +8,7 @@ import type { UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
 import { containsFieldPoint, layoutNumericField } from '../ui/numeric-field-layout';
 import { renderPanel, UI_TEXT_COLOR } from '../ui/panel';
+import { themeColor } from '../theme.ts';
 
 type Target = 'fill' | 'stroke';
 type State = {
@@ -22,7 +23,7 @@ type Options = {
 type ToggleState = boolean | 'mixed';
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 const EMPTY_BOUNDS: Rect = { x: 0, y: 0, width: 0, height: 0 };
-const BLUE = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
+const BLUE = themeColor('accent');
 const FONT = '12px system-ui, sans-serif';
 
 function checkLine(id: string, from: Point, to: Point): RectNode {
@@ -191,10 +192,10 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         const size = Math.min(14, row.height - 6);
         const toggle = { x: row.x + 4, y: row.y + (row.height - size) / 2, width: size, height: size };
         if (hovered === target && !disabled) rectangles.push({ type: 'rect', id: `icon-path-${target}-hover`, ...row,
-          cornerRadius: 4, fill: { type: 'solid', color: { r: 53 / 255, g: 53 / 255, b: 53 / 255, a: 1 } } });
+          cornerRadius: 4, fill: { type: 'solid', color: themeColor('hover') } });
         rectangles.push({ type: 'rect', id: `icon-path-${target}-box`, ...toggle, cornerRadius: 3,
-          fill: { type: 'solid', color: value === false ? { r: 29 / 255, g: 29 / 255, b: 29 / 255, a: 1 } : BLUE },
-          stroke: { width: focused === target ? 1.5 : 1, paint: { type: 'solid', color: { ...UI_TEXT_COLOR, a: focused === target ? 1 : disabled ? 0.2 : 0.45 } } } });
+          fill: { type: 'solid', color: value === false ? themeColor('field-background') : BLUE },
+          stroke: { width: focused === target ? 1.5 : 1, paint: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (focused === target ? 1 : disabled ? 0.2 : 0.45) } } } });
         if (value === 'mixed') rectangles.push({ type: 'rect', id: `icon-path-${target}-mixed`,
           x: toggle.x + size * 0.25, y: toggle.y + size / 2 - 0.75, width: size / 2, height: 1.5,
           fill: { type: 'solid', color: UI_TEXT_COLOR } });
@@ -208,7 +209,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         }
         labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', font: FONT,
           x: toggle.x + size + 8, y: row.y + row.height / 2 + 4,
-          color: { ...UI_TEXT_COLOR, a: disabled ? 0.4 : 1 } });
+          color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.4 : 1) } });
       }
       return { rectangles, labels, icons: [], clip: bounds, layers: uiLayers(field.overlay) };
     },

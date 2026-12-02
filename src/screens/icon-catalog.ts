@@ -4,8 +4,10 @@ import { iconIds } from '../icons';
 import type { IconId } from '../icons';
 import { renderIconTile } from '../ui/icon-tile';
 import { layoutIconCatalog } from './icon-catalog-layout';
+import { themeColor } from '../theme.ts';
 
-const BACKGROUND = { r: 22 / 255, g: 22 / 255, b: 22 / 255, a: 1 };
+const BACKGROUND = themeColor('canvas-background');
+const TEXT = themeColor('text');
 
 /** Native card hit areas share the layout used to render each editable catalog icon. */
 export function createIconCatalog(
@@ -146,7 +148,7 @@ export function createIconCatalog(
       const thumb = current.scroll.thumb;
       return { rectangles, icons: renderedIcons, labels, clip: current.scroll.viewport,
         layers: thumb ? [{ rectangles: [{ type: 'rect', id: 'catalog-scrollbar', ...thumb, cornerRadius: 2,
-          fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 0.25 } } }], icons: [], labels: [] }] : [],
+          fill: { type: 'solid', color: { ...TEXT, a: TEXT.a * 0.25 } } }], icons: [], labels: [] }] : [],
       };
     },
     setActive(next: boolean) {

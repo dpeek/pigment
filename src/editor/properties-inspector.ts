@@ -18,6 +18,7 @@ const FIELD_LABELS: Record<RectProperty, string> = { x: 'X', y: 'Y', width: 'W',
 export function createPropertiesInspector(
   surface: SVGSVGElement,
   actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit'>,
+  layerCount: () => number = () => 3,
 ) {
   let node: RectNode | undefined;
   let bounds: Rect = { x: 0, y: 0, width: 0, height: 0 };
@@ -43,7 +44,7 @@ export function createPropertiesInspector(
   const paints = createPaintControls(surface, actions);
 
   function getLayout() {
-    return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset);
+    return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount());
   }
 
   function refresh() {

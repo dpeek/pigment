@@ -4,7 +4,7 @@ import { appContentBounds } from '../app-layout.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import { fieldFitsClip } from '../ui/numeric-field-layout.ts';
-import { layoutTopPanel, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
+import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
 import { containsPoint } from './toolbar-layout.ts';
 import type { ArrangementAction } from './arrangement.ts';
 
@@ -29,9 +29,9 @@ const content = column([
 export type ArrangementButton = Rect & { action: ArrangementAction; icon: IconId };
 
 /** The same content rectangles drive rendering, scrolling and pointer hit testing. */
-export function layoutArrangementPanel(viewportWidth: number, viewportHeight: number, offset = 0) {
+export function layoutArrangementPanel(viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3) {
   const contentHeight = measureLayout(content).height;
-  const panel = layoutTopPanel(viewportWidth, viewportHeight, 'right', measureTopPanelHeight(contentHeight));
+  const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight)).detail;
   const viewport = layoutTopPanelBody(panel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
   const clip = { ...viewport, width: Math.max(0, viewport.width - (scroll.track ? 12 : 0)) };

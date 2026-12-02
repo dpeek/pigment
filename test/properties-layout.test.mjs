@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutProperties, layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
 import { fieldFitsClip, containsFieldPoint, scrubNumericValue } from '../src/ui/numeric-field-layout.ts';
+import { layoutLayers } from '../src/editor/layers-layout.ts';
+import { SIDEBAR_GAP } from '../src/app-layout.ts';
 
 test('property fields keep label and value hit regions separate at narrow and normal widths', () => {
   for (const width of [24, 80, 164, 204]) {
@@ -64,18 +66,32 @@ test('scrolling a short properties panel reaches the last paint field without mo
 
 test('compact geometry and paint rows derive a shorter inspector from their content', () => {
   const result = layoutPropertiesPanel(1280, 720);
-  assert.deepEqual(result.panel, { x: 1044, y: 16, width: 220, height: 376 });
+  assert.deepEqual(result.panel, { x: 992, y: 164, width: 276, height: 376 });
   assert.equal(result.scroll.contentHeight, 336);
-  assert.deepEqual(result.fields.map((field) => field.row.y), [48, 48, 88, 88, 128, 168]);
-  assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [98, 98, 98, 98]);
+  assert.deepEqual(result.fields.map((field) => field.row.y), [196, 196, 236, 236, 276, 316]);
+  assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [126, 126, 126, 126]);
   const { fill, stroke } = result.appearance.sections;
-  assert.deepEqual(fill.toggle, { x: 1232, y: 212, width: 20, height: 20 });
-  assert.deepEqual(fill.input, { x: 1052, y: 236, width: 98, height: 32 });
+  assert.deepEqual(fill.toggle, { x: 1236, y: 360, width: 20, height: 20 });
+  assert.deepEqual(fill.input, { x: 1000, y: 384, width: 126, height: 32 });
   assert.equal(fill.opacity.row.y, fill.input.y);
   assert.equal(stroke.opacity.row.y, stroke.input.y);
-  assert.equal(stroke.strokeWidth.row.y, 344);
+  assert.equal(stroke.strokeWidth.row.y, 492);
   for (const control of [...result.fields.map((field) => field.row), fill.opacity.row, stroke.opacity.row, stroke.strokeWidth.row]) {
     assert.equal(fieldFitsClip(control, result.clip), true);
+  }
+});
+
+test('properties remain below a changing layer list and scroll through every field on short screens', () => {
+  for (const count of [0, 1, 3, 100]) {
+    for (const height of [200, 300, 720]) {
+      const layers = layoutLayers(1280, height, count, 0);
+      const top = layoutPropertiesPanel(1280, height, 0, count);
+      const bottom = layoutPropertiesPanel(1280, height, 1e6, count);
+      assert.equal(top.panel.y, layers.panel.y + layers.panel.height + SIDEBAR_GAP);
+      assert.equal(fieldFitsClip(top.fields[0].row, top.clip), true);
+      assert.equal(fieldFitsClip(bottom.appearance.sections.stroke.strokeWidth.row, bottom.clip), true);
+      assert.ok(bottom.panel.y + bottom.panel.height <= height - 12);
+    }
   }
 });
 

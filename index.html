@@ -8,7 +8,7 @@
   </head>
   <body>
     <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
-    <nav id="screen-navigation" role="tablist" aria-label="Screens" aria-orientation="vertical"></nav>
+    <nav id="screen-navigation" aria-label="Workspace"></nav>
     <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
     <svg id="editor-surface" aria-label="Scene editor" role="group" tabindex="0">
       <rect width="100%" height="100%" fill="transparent" />
@@ -32,6 +32,8 @@
     </section>
     <section id="icon-catalog-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <section id="icon-editor-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
+    <section id="components-screen" role="tabpanel" aria-labelledby="screen-components" tabindex="0" hidden inert></section>
+    <aside id="theme-panel" aria-label="Theme" tabindex="0" hidden inert></aside>
     <p id="error" role="alert" hidden></p>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -4,14 +4,22 @@ import { createRenderer } from './renderer';
 import { createEditor } from './editor/editor';
 import { createIconCatalog } from './screens/icon-catalog';
 import { createIconEditor } from './screens/icon-editor';
+import { createComponentsScreen } from './screens/components';
+import { createThemePanel } from './ui/theme-panel';
+import { uiLayers } from './ui';
+import type { UiLayer } from './ui';
 import { createScreenNavigation } from './screen-navigation';
 import type { Screen } from './app-layout';
+import { appSidebarBounds } from './app-layout';
 import { isIconId } from './icons';
 import type { IconId } from './icons';
+import { colorTokenIds, themeColor, themeRevision } from './theme';
 
 type Route = { screen: Screen; icon?: IconId };
 
 function readRoute(): Route {
+  if (location.hash === '#components') return { screen: 'components' };
+  if (location.hash === '#colors') return { screen: 'components' };
   if (location.hash === '#icons') return { screen: 'icons' };
   if (location.hash.startsWith('#icons/')) {
     const id = location.hash.slice('#icons/'.length);
@@ -32,6 +40,8 @@ async function start(): Promise<void> {
   const editorScreen = document.querySelector<HTMLElement>('#editor-screen')!;
   const catalogScreen = document.querySelector<HTMLElement>('#icon-catalog-screen')!;
   const iconEditorScreen = document.querySelector<HTMLElement>('#icon-editor-screen')!;
+  const componentsScreen = document.querySelector<HTMLElement>('#components-screen')!;
+  const themeSurface = document.querySelector<HTMLElement>('#theme-panel')!;
   const navigationElement = document.querySelector<HTMLElement>('#screen-navigation')!;
   const events = new AbortController();
   let frameId = 0;
@@ -49,6 +59,9 @@ async function start(): Promise<void> {
   const editor = createEditor(canvas, scene);
   const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }));
   const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }));
+  const components = createComponentsScreen(componentsScreen);
+  const theme = createThemePanel(themeSurface);
+  let appliedThemeRevision = -1;
   let activeScreen: Screen = 'editor';
   let activeIcon: IconId | undefined;
   const navigation = createScreenNavigation(navigationElement, (screen) => navigate({ screen }));
@@ -65,31 +78,41 @@ async function start(): Promise<void> {
     // Paint controls and native editing inputs can live outside the screen wrapper.
     const restoreFocus = focused !== null && focused !== document.body && focused !== document.documentElement
       && !navigationElement.contains(focused);
+    if (changed) theme.finishEditing();
     const isEditor = screen === 'editor';
-    const isIconEditor = !isEditor && icon !== undefined;
-    // End edits before hiding their controls; keep both screens' state alive.
+    const isIconEditor = screen === 'icons' && icon !== undefined;
+    const isCatalog = screen === 'icons' && !isIconEditor;
+    const isComponents = screen === 'components';
+    // End edits before hiding their controls; keep each screen's state alive.
     if (!isEditor) editor.setActive(false);
     if (!isIconEditor) iconEditor.setActive(false);
+    if (!isComponents) components.setActive(false);
+    theme.setActive(isComponents);
     editorScreen.hidden = !isEditor;
     editorScreen.inert = !isEditor;
-    catalogScreen.hidden = isEditor || isIconEditor;
-    catalogScreen.inert = isEditor || isIconEditor;
+    catalogScreen.hidden = !isCatalog;
+    catalogScreen.inert = !isCatalog;
     iconEditorScreen.hidden = !isIconEditor;
     iconEditorScreen.inert = !isIconEditor;
-    catalog.setActive(!isEditor && !isIconEditor);
+    componentsScreen.hidden = !isComponents;
+    componentsScreen.inert = !isComponents;
+    catalog.setActive(isCatalog);
     if (isIconEditor) { iconEditor.open(icon); iconEditor.setActive(true); }
     if (isEditor) editor.setActive(true);
+    if (isComponents) components.setActive(true);
     activeScreen = screen;
     activeIcon = isIconEditor ? icon : undefined;
     navigation.setScreen(screen);
     document.body.dataset.screen = screen;
     document.title = isEditor ? 'Renderer playground'
-      : isIconEditor ? `${icon} · Icon editor` : 'Icons · Renderer playground';
+      : isIconEditor ? `${icon} · Icon editor`
+      : isComponents ? 'Components · Renderer playground' : 'Icons · Renderer playground';
     canvas.setAttribute('aria-label', isEditor ? 'WebGPU canvas'
-      : isIconEditor ? `Editing ${icon} path points` : 'Icon catalog');
+      : isIconEditor ? `Editing ${icon} path points`
+      : isComponents ? 'Component explorer' : 'Icon catalog');
     if (restoreFocus && changed) {
       (isEditor ? editorScreen.querySelector<SVGSVGElement>('#editor-surface')!
-        : isIconEditor ? iconEditorScreen : catalogScreen)
+        : isIconEditor ? iconEditorScreen : isComponents ? componentsScreen : catalogScreen)
         .focus({ preventScroll: true });
     }
   }
@@ -100,12 +123,27 @@ async function start(): Promise<void> {
     if (stopped) return;
 
     try {
+      if (appliedThemeRevision !== themeRevision()) {
+        for (const id of colorTokenIds) {
+          const { r, g, b, a } = themeColor(id);
+          document.documentElement.style.setProperty(`--theme-${id}`, `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`);
+        }
+        appliedThemeRevision = themeRevision();
+      }
+      const themeOverlay = theme.overlay;
       const navigationOverlay = navigation.overlay;
-      editor.setUiOccluders(navigationOverlay.rectangles);
-      const current = activeScreen === 'editor' ? editor : activeIcon ? iconEditor : catalog;
+      const sidebar = appSidebarBounds(canvas.clientWidth, canvas.clientHeight);
+      const sidebarOverlay: UiLayer = {
+        rectangles: activeScreen === 'editor' || activeScreen === 'components' ? [{
+          type: 'rect', id: 'app-sidebar', ...sidebar, fill: { type: 'solid', color: themeColor('surface') },
+        }] : [], labels: [], icons: [],
+      };
+      editor.setUiOccluders([...navigationOverlay.rectangles, ...sidebarOverlay.rectangles]);
+      const current = activeScreen === 'editor' ? editor : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
       const overlay = current.overlay;
       renderer.render(current.scene, {
-        ...overlay, layers: [...(overlay.layers ?? []), navigationOverlay],
+        rectangles: [], labels: [], icons: [],
+        layers: [sidebarOverlay, ...uiLayers(overlay), navigationOverlay, ...uiLayers(themeOverlay)],
       }, activeScreen === 'editor' ? editor.camera : undefined);
     } catch (error) {
       stop();
@@ -122,6 +160,8 @@ async function start(): Promise<void> {
     navigation.destroy();
     catalog.destroy();
     iconEditor.destroy();
+    components.destroy();
+    theme.destroy();
     editor.destroy();
     renderer.destroy();
   });

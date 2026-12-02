@@ -4,7 +4,7 @@ Vite, TypeScript, and WebGPU. A full-window canvas renders a small scene:
 a blue background gradient, two bordered rounded rectangles, and a gradient outline.
 It now has a small editor for drawing, selecting, and transforming rectangles.
 
-Use the **Editor / Icons** icon buttons in the left dock to switch screens; hover
+Use the **Editor / Icons / Components** icon buttons in the left dock to switch screens; hover
 to see their labels or use Up/Down while focused to switch. **Icons** shows the
 shared icon catalog in a responsive grid, with semantic names below each icon.
 It uses the same WebGPU renderer, browser-rasterized vector icons, and text as the editor.
@@ -73,6 +73,37 @@ unfinished pen paths are discarded.
 The `#icons` URL opens the catalog, and `#icons/rectangle` opens that icon's editor.
 Browser Back/Forward switches screens. Reloading also resets the example document.
 
+The editor and Components screen reserve a persistent right sidebar with the
+`surface` background color and padded panel sections. The editor stacks **Layers**
+above **Properties** or **Arrange**, depending on the selection. Components keeps
+**Theme** open beside the examples, with no toggle or floating panel.
+Its **Colors** tab edits nine named tokens:
+`canvas-background`, `surface`, `field-background`, `hover`, `pressed`, `accent`,
+`text`, `text-muted`, and `border`. The shared color picker previews changes live.
+**Spacing** edits control height, icon sizes, padding, gaps, and corner radii used
+by shared buttons, toolbars, the dock, and component examples. Native hit areas
+follow the same updated geometry.
+
+The panel has its own Undo, Redo, and Reset covering colors and spacing. Each picker
+or numeric edit is one history step. Done or clicking outside commits a color edit;
+Escape cancels the active edit while the inspector stays in place. Reset restores all
+built-in colors and dimensions and can itself be undone. Theme changes are
+session-only. The old `#colors` URL opens Components with its Theme sidebar.
+
+The same tokens appear as swatches in the shape paint picker. Choosing one copies
+its current color and opacity into the solid paint or selected gradient stop.
+Later theme edits do not change document paints. Components resolve token names
+through `themeColor()` in `src/theme.ts`; document paints remain plain RGBA data.
+
+**Components** (`#components`) is an explorer for the UI controls, beginning with
+Button. The interactive examples support pointer and keyboard input and toggle
+their selected state. Icon, text, and icon + text specimens also show fixed Default,
+Hover, Pressed, Selected, Focus, and Disabled states for comparison. The examples,
+app dock, and shared action toolbars all use `renderButton()` from `src/ui/button.ts`;
+theme and catalog icon edits flow through to them. Control size, padding, spacing,
+and corner radii are live theme values in `src/ui/metrics.ts`. The explorer reviews
+components; it does not edit their definitions.
+
 Requires Node.js 22.12+ and a browser with WebGPU support.
 
 ```sh
@@ -86,8 +117,9 @@ no GPU resources embedded in its nodes.
 
 Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
 either direction. **Shift+wheel** scrolls horizontally. Pinch or **Ctrl/⌘+wheel**
-zooms around the pointer, from 10% to 800%. Layers sits at the top left, Properties
-at the top right, and the toolbar at the bottom center. These remain fixed, and
+zooms around the pointer, from 10% to 800%. Layers sits above Properties in the
+right sidebar, and the toolbar sits at the bottom center of the remaining canvas.
+These remain fixed, and
 selection handles and hit areas retain their screen size. Wheel input
 over the layers panel scrolls its list; input over UI never moves the camera.
 Camera motion stays outside document history. **Escape** cancels an active pan;
@@ -134,7 +166,7 @@ or reports a guide that the constrained geometry did not reach. Alt/Option and S
 update the preview immediately when pressed or released. Clicking a handle or moving
 along an edge without resizing does not pull the shape into a snap.
 
-With two or more shapes selected, the top-right **Arrange** panel aligns their left,
+With two or more shapes selected, the **Arrange** panel below Layers aligns their left,
 horizontal center, right, top, vertical center, or bottom against the selection's
 combined bounds. Bounds follow each shape's transformed geometry in document space.
 With three or more selected, **Distribute horizontal spacing** and **Distribute vertical

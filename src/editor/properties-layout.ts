@@ -6,7 +6,7 @@ import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
 import { RECT_PROPERTIES } from './properties.ts';
 import type { RectProperty } from './properties.ts';
 import type { PaintTarget } from './appearance.ts';
-import { layoutTopPanel, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
+import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 
 const FIELD_HEIGHT = 32;
@@ -77,11 +77,11 @@ function paintBounds(result: LayoutResult, target: PaintTarget): PaintSectionLay
 
 /** Panel anchoring and scrolling wrap the pure content layout. */
 export function layoutPropertiesPanel(
-  viewportWidth: number, viewportHeight: number, offset = 0,
+  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3,
 ) {
   const tree = propertiesContent();
   const contentHeight = measureLayout(tree).height;
-  const panel = layoutTopPanel(viewportWidth, viewportHeight, 'right', measureTopPanelHeight(contentHeight));
+  const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight)).detail;
   const viewport = layoutTopPanelBody(panel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
   const width = Math.max(0, viewport.width - (scroll.track ? 12 : 0));

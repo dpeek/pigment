@@ -1,9 +1,12 @@
 import type { Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
-import { layoutToolbar } from './toolbar-layout.ts';
-import { appContentBounds } from '../app-layout.ts';
+import { appSidebarBounds, SIDEBAR_GAP, SIDEBAR_PADDING } from '../app-layout.ts';
 
-/** Shared fixed heading, padded body, and bottom inset for the two top panels. */
+export const LAYER_ROW_HEIGHT = 32;
+export const LAYER_ROW_GAP = 2;
+export const LAYER_ROW_STRIDE = LAYER_ROW_HEIGHT + LAYER_ROW_GAP;
+
+/** Shared fixed heading, padded body, and bottom inset for sidebar panels. */
 function panelContent(contentHeight: number, headerHeight = 32, inset = 8) {
   return column([
     box('heading', { width: 'fill', height: headerHeight }),
@@ -22,17 +25,25 @@ export function layoutTopPanelBody(panel: Rect): Rect {
   return findLayout(layout(tree, panel), 'body').bounds;
 }
 
-/** Independent top panels share the available width and leave room for the toolbar. */
-export function layoutTopPanel(
-  viewportWidth: number, viewportHeight: number, side: 'left' | 'right', desiredHeight: number,
-): Rect {
-  const content = appContentBounds(viewportWidth, viewportHeight);
-  const margin = Math.min(content.width / 3, content.width <= 420 ? 8 : 16);
-  const width = Math.min(220, Math.max(0, (content.width - margin * 3) / 2));
-  const toolbar = layoutToolbar(viewportWidth, viewportHeight).panel;
+/** Stack both inspectors from the same layer count so their bounds never overlap. */
+export function layoutEditorPanels(
+  viewportWidth: number, viewportHeight: number, layerCount: number, detailHeight = Infinity,
+): { layers: Rect; detail: Rect } {
+  const sidebar = appSidebarBounds(viewportWidth, viewportHeight);
+  const insetX = Math.min(SIDEBAR_PADDING, sidebar.width / 2);
+  const insetY = Math.min(SIDEBAR_PADDING, sidebar.height / 2);
+  const availableHeight = Math.max(0, sidebar.height - insetY * 2);
+  const contentHeight = Math.max(0, layerCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
+  const desiredLayersHeight = measureTopPanelHeight(Math.min(224, Math.max(LAYER_ROW_HEIGHT, contentHeight)));
+  // Short windows keep room for at least one detail control; each panel scrolls independently.
+  const layersHeight = Math.min(desiredLayersHeight, availableHeight, Math.max(72, Math.floor(availableHeight * 0.4)));
+  const gap = Math.min(SIDEBAR_GAP, Math.max(0, availableHeight - layersHeight));
+  const common = { x: sidebar.x + insetX, width: Math.max(0, sidebar.width - insetX * 2) };
   return {
-    x: content.x + (side === 'left' ? margin : Math.max(margin, content.width - margin - width)),
-    y: margin, width,
-    height: Math.min(desiredHeight, Math.max(0, toolbar.y - margin * 2)),
+    layers: { ...common, y: insetY, height: layersHeight },
+    detail: {
+      ...common, y: insetY + layersHeight + gap,
+      height: Math.min(Math.max(0, detailHeight), Math.max(0, availableHeight - layersHeight - gap)),
+    },
   };
 }

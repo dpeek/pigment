@@ -7,7 +7,7 @@ register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { iconCatalog, iconIds, isIconId, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 25);
+  assert.equal(iconIds.length, 27);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -52,7 +52,7 @@ test('catalog icons preserve their viewBox and independently painted round strok
     'distribute-x': 4, 'distribute-y': 4,
     editor: 6, icons: 3, snap: 3,
     'handles-free': 5, 'handles-aligned': 5, 'handles-mirrored': 5,
-    pen: 4,
+    pen: 4, colors: 4, components: 4,
   };
   for (const id of iconIds) {
     const graphic = iconCatalog[id].graphic;

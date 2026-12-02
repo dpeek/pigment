@@ -1,5 +1,5 @@
 import type { Point, Rect } from '../core/geometry';
-import { appContentBounds } from '../app-layout';
+import { appContentBounds, appSidebarBounds } from '../app-layout';
 import { worldToScreen } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { SnapGuide } from '../core/snapping';
@@ -9,6 +9,7 @@ import type { UiOverlay } from '../ui';
 import { getNodeMetrics, getRectCorners, getRectEdgeCenters, pickResizeEdge } from './geometry';
 import type { Corner, Edge } from './geometry';
 import { createToolbar } from './toolbar';
+import { containsPoint } from './toolbar-layout';
 import { createLayersPanel } from './layers-panel';
 import { createPropertiesInspector } from './properties-inspector';
 import type { RectProperty } from './properties';
@@ -79,14 +80,25 @@ export function createEditorView(actions: EditorActions): EditorView {
   const surface = document.querySelector<SVGSVGElement>('#editor-surface')!;
   const toolbar = createToolbar(surface, actions);
   const layers = createLayersPanel(surface, actions);
-  const properties = createPropertiesInspector(surface, actions);
-  const arrangement = createArrangementPanel(surface, actions);
+  let layerCount = 0;
+  const properties = createPropertiesInspector(surface, actions, () => layerCount);
+  const arrangement = createArrangementPanel(surface, actions, () => layerCount);
   const controls = [toolbar, properties, arrangement, layers];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
   let propertyNode: RectNode | undefined;
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
   let active = true;
+  function hitSidebar(point: Point): boolean {
+    return active && containsPoint(appSidebarBounds(surface.clientWidth, surface.clientHeight), point);
+  }
+  function pointFromEvent(event: MouseEvent): Point {
+    const bounds = surface.getBoundingClientRect();
+    return {
+      x: (event.clientX - bounds.left) * surface.clientWidth / bounds.width,
+      y: (event.clientY - bounds.top) * surface.clientHeight / bounds.height,
+    };
+  }
   function updateProperties(): void {
     properties.update(propertyNode, propertyDisabled, propertyEditId, active);
   }
@@ -108,7 +120,7 @@ export function createEditorView(actions: EditorActions): EditorView {
   const nodeOutlines = new Map<string, SVGPolygonElement>();
   const sharedOutline = svg('rect', {
     'data-selection-bounds': '', visibility: 'hidden',
-    fill: 'none', stroke: '#a3deff', 'stroke-width': '1',
+    fill: 'none', stroke: 'var(--theme-accent, #1687ff)', 'stroke-width': '1',
     'vector-effect': 'non-scaling-stroke',
   });
   selection.append(outlines, sharedOutline);
@@ -119,7 +131,7 @@ export function createEditorView(actions: EditorActions): EditorView {
     // Visuals only: the controller owns corner disks and edge hit bands.
     handle.append(svg('rect', {
       x: '-4', y: '-4', width: '8', height: '8',
-      fill: '#e8f6ff', stroke: '#3776ad', 'stroke-width': '1.5',
+      fill: 'var(--theme-text, white)', stroke: 'var(--theme-accent, #1687ff)', 'stroke-width': '1.5',
     }));
     selection.append(handle);
     handles.set(name, handle);
@@ -129,7 +141,7 @@ export function createEditorView(actions: EditorActions): EditorView {
     'data-selection-marquee': '', visibility: 'hidden',
     'pointer-events': 'none', 'aria-hidden': 'true',
     mask: 'url(#editor-selection-mask)',
-    fill: '#1687ff', 'fill-opacity': '0.12', stroke: '#1687ff', 'stroke-width': '1',
+    fill: 'var(--theme-accent, #1687ff)', 'fill-opacity': '0.12', stroke: 'var(--theme-accent, #1687ff)', 'stroke-width': '1',
     'vector-effect': 'non-scaling-stroke',
   });
   surface.append(marquee);
@@ -220,7 +232,7 @@ export function createEditorView(actions: EditorActions): EditorView {
       updateClip(overlay);
       return overlay;
     },
-    hitUi: (point) => controls.some((control) => control.hit(point)),
+    hitUi: (point) => controls.some((control) => control.hit(point)) || hitSidebar(point),
     handleUiPointer(event) {
       const wasCaptured = pointerOwner !== undefined;
       // Keep a captured press with its original control when crossing other UI.
@@ -238,14 +250,19 @@ export function createEditorView(actions: EditorActions): EditorView {
         if (event.type === 'pointerdown') pointerOwner = { control, pointerId: event.pointerId };
         return true;
       }
+      if (hitSidebar(pointFromEvent(event))) {
+        for (const control of controls) control.clearHover();
+        surface.style.cursor = 'default';
+        if (event.type === 'pointerdown') {
+          event.preventDefault();
+          surface.focus({ preventScroll: true });
+        }
+        return true;
+      }
       return wasCaptured;
     },
     handleUiWheel(event) {
-      const bounds = surface.getBoundingClientRect();
-      const point = {
-        x: (event.clientX - bounds.left) * surface.clientWidth / bounds.width,
-        y: (event.clientY - bounds.top) * surface.clientHeight / bounds.height,
-      };
+      const point = pointFromEvent(event);
       // A captured UI press never moves the document camera. Pinch/modified
       // wheel over controls also stays local rather than zooming the browser.
       if (pointerOwner || toolbar.hit(point)
@@ -253,10 +270,13 @@ export function createEditorView(actions: EditorActions): EditorView {
         event.preventDefault();
         return true;
       }
-      return properties.handleWheel(event) || arrangement.handleWheel(event) || layers.handleWheel(event);
+      if (properties.handleWheel(event) || arrangement.handleWheel(event) || layers.handleWheel(event)) return true;
+      if (hitSidebar(point)) { event.preventDefault(); return true; }
+      return false;
     },
     clearUiHover() { for (const control of controls) control.clearHover(); },
     update(scene, selectedIds, state, camera) {
+      layerCount = scene.children.length;
       active = state.active !== false;
       if (!active) pointerOwner = undefined;
       const controlState = active ? state : {
@@ -294,7 +314,7 @@ export function createEditorView(actions: EditorActions): EditorView {
         if (!outline) {
           outline = svg('polygon', {
             'data-selection-node': selected.id,
-            fill: 'none', stroke: '#a3deff', 'stroke-width': '1',
+            fill: 'none', stroke: 'var(--theme-accent, #1687ff)', 'stroke-width': '1',
             'vector-effect': 'non-scaling-stroke',
           });
           outlines.append(outline);

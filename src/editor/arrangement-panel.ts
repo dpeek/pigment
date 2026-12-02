@@ -1,7 +1,7 @@
 import type { Point } from '../core/geometry';
 import type { RectNode } from '../scene';
 import type { TextLabel, UiLayer, UiOverlay } from '../ui';
-import { iconCatalog } from '../icons';
+import { iconCatalog } from '../icons/index.ts';
 import { renderPanel, PANEL_COLOR, UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
 import { fieldFitsClip } from '../ui/numeric-field-layout';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
@@ -9,15 +9,17 @@ import { containsPoint } from './toolbar-layout';
 import { ARRANGEMENT_ACTIONS, ARRANGEMENT_LABELS, layoutArrangementPanel, layoutArrangementTooltip, pickArrangementButton } from './arrangement-layout';
 import type { ArrangementAction } from './arrangement';
 import type { EditorActions, EditorViewState } from './view';
+import { themeColor } from '../theme.ts';
 
 const FONT = '12px system-ui, sans-serif';
-const DISABLED = { r: 1, g: 1, b: 1, a: 0.4 };
-const HOVER = { r: 53 / 255, g: 53 / 255, b: 53 / 255, a: 1 };
-const PRESSED = { r: 64 / 255, g: 64 / 255, b: 64 / 255, a: 1 };
+const HOVER = themeColor('hover');
+const PRESSED = themeColor('pressed');
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
 /** Contextual arrangement controls share the editor's GPU visuals and native semantics. */
-export function createArrangementPanel(surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>) {
+export function createArrangementPanel(
+  surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>, layerCount: () => number = () => 3,
+) {
   const events = new AbortController();
   const group = document.createElement('div');
   group.id = 'editor-arrangement';
@@ -43,7 +45,7 @@ export function createArrangementPanel(surface: SVGSVGElement, actions: Pick<Edi
       && (!action.startsWith('distribute-') || state.selectionCount >= 3);
   }
   function layout() {
-    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset);
+    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount());
     offset = current.scroll.offset;
     return current;
   }
@@ -185,12 +187,13 @@ export function createArrangementPanel(surface: SVGSVGElement, actions: Pick<Edi
         });
         const size = Math.max(0, Math.min(20, button.width - 4, button.height - 4));
         return { source: iconCatalog[button.icon], x: button.x + (button.width - size) / 2,
-          y: button.y + (button.height - size) / 2, width: size, height: size, color: active ? UI_TEXT_COLOR : DISABLED };
+          y: button.y + (button.height - size) / 2, width: size, height: size,
+          color: active ? UI_TEXT_COLOR : { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * 0.4 } };
       });
       const labels: TextLabel[] = [{ text: 'Distribute', font: FONT, x: current.heading.x + 4, y: current.heading.y + 15, color: UI_MUTED_COLOR }];
       const layers: UiLayer[] = [{ rectangles, icons, labels, clip: current.clip }];
       if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: 'ui-arrangement-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
-        fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: pressed?.thumbGrab !== undefined ? 0.65 : 0.3 } } }], icons: [], labels: [], clip: current.scroll.viewport });
+        fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [], clip: current.scroll.viewport });
       const tooltipAction = !pressed && state?.gesture === null ? focused ?? (hover && performance.now() - hoverAt >= 400 ? hover : undefined) : undefined;
       const target = current.buttons.find((button) => button.action === tooltipAction);
       if (target && fieldFitsClip(target, current.clip)) {

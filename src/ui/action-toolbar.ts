@@ -1,11 +1,12 @@
 import type { Point } from '../core/geometry';
 import type { RectNode } from '../scene';
 import type { TextLabel, UiIcon, UiOverlay } from '../ui';
-import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons';
 import { createKeyboardShortcut } from './keyboard-shortcut';
 import { containsPoint, layoutActionToolbarTooltipContents, pickActionToolbarButton } from './action-toolbar-layout';
 import type { ActionToolbarLayout } from './action-toolbar-layout';
+import { themeColor } from '../theme.ts';
+import { BUTTON_FONT, renderButton } from './button.ts';
 
 export type ActionToolbarItem<Action extends string> = {
   action: Action;
@@ -25,12 +26,8 @@ type Options<Action extends string> = {
   defaultAction?: Action;
 };
 
-const WHITE = { r: 1, g: 1, b: 1, a: 1 };
-const DISABLED = { ...WHITE, a: 0.4 };
-const BACKGROUND = { r: 36 / 255, g: 36 / 255, b: 36 / 255, a: 1 };
-const HOVER = { r: 53 / 255, g: 53 / 255, b: 53 / 255, a: 1 };
-const PRESSED = { r: 64 / 255, g: 64 / 255, b: 64 / 255, a: 1 };
-const SELECTED = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
+const WHITE = themeColor('text');
+const BACKGROUND = themeColor('surface');
 const TOOLTIP_FONT = '12px system-ui, sans-serif';
 const TOOLTIP_DELAY = 400;
 
@@ -178,18 +175,17 @@ export function createActionToolbar<Action extends string>(
         if (!item || item.hidden) continue;
         const isEnabled = enabled(button.action);
         const isHover = button.action === hover && isEnabled;
-        rectangles.push({ type: 'rect', id: `${options.id}-${button.action}`, ...button,
-          fill: { type: 'solid', color: item.selected ? SELECTED
-            : isHover && pressed?.action === button.action ? PRESSED : isHover ? HOVER : BACKGROUND },
-          stroke: button.action === focused && isEnabled
-            ? { width: 2, paint: { type: 'solid', color: WHITE } } : undefined });
-        const color = isEnabled ? WHITE : DISABLED;
-        if (item.icon) icons.push({ source: iconCatalog[item.icon],
-          x: button.x + (button.width - layout.iconSize) / 2,
-          y: button.y + (button.height - layout.iconSize) / 2,
-          width: layout.iconSize, height: layout.iconSize, color });
-        else if (item.text) labels.push({ text: item.text, font: '500 12px system-ui, sans-serif',
-          x: button.x + button.width / 2, y: button.y + button.height / 2 + 4, align: 'center', color });
+        const drawing = renderButton({
+          id: `${options.id}-${button.action}`, bounds: button, icon: item.icon, text: item.text,
+          textWidth: item.icon && item.text ? measureText(item.text, BUTTON_FONT) : undefined,
+          iconSize: item.text ? undefined : layout.iconSize, cornerRadius: button.cornerRadius,
+        }, {
+          selected: item.selected, hovered: isHover, pressed: isHover && pressed?.action === button.action,
+          focused: button.action === focused, disabled: !isEnabled,
+        });
+        rectangles.push(...drawing.rectangles);
+        icons.push(...drawing.icons);
+        labels.push(...drawing.labels);
       }
       const tooltipAction = !pressed && !busy
         ? focused ?? (hover && performance.now() - hoverStartedAt >= TOOLTIP_DELAY ? hover : undefined) : undefined;

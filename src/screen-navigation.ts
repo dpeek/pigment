@@ -1,61 +1,80 @@
 import { APP_DOCK_WIDTH, layoutScreenNavigation, SCREENS } from './app-layout';
-import type { Screen } from './app-layout';
+import type { DockItem, Screen } from './app-layout';
 import type { UiOverlay } from './ui';
 import { PANEL_COLOR, UI_TEXT_COLOR } from './ui/panel';
-import { iconCatalog } from './icons';
+import { renderButton } from './ui/button';
+import { metricsRevision } from './ui/metrics';
 
-const LABELS: Record<Screen, string> = { editor: 'Editor', icons: 'Icons' };
-const SELECTED = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
-const HOVER = { r: 53 / 255, g: 53 / 255, b: 53 / 255, a: 1 };
+const LABELS: Record<DockItem, string> = { editor: 'Editor', icons: 'Icons', components: 'Components' };
 const TOOLTIP_DELAY = 400;
 
-/** Visible chrome uses the GPU; real buttons provide focus, semantics, and hit areas. */
+/** Screen tabs share GPU visuals and native hit areas. */
 export function createScreenNavigation(element: HTMLElement, change: (screen: Screen) => void) {
   const events = new AbortController();
-  const geometry = layoutScreenNavigation(element.clientHeight);
   let selected: Screen = 'editor';
-  let hovered: Screen | undefined;
+  let hovered: DockItem | undefined;
   let hoverStartedAt = 0;
-  let focused: Screen | undefined;
-  const buttons = new Map<Screen, HTMLButtonElement>();
+  let focused: DockItem | undefined;
+  let pressed: DockItem | undefined;
+  let textContext: OffscreenCanvasRenderingContext2D | null | undefined;
+  const buttons = new Map<DockItem, HTMLButtonElement>();
+  const tabs = document.createElement('div');
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Screens');
+  tabs.setAttribute('aria-orientation', 'vertical');
+  element.append(tabs);
   element.style.width = `${APP_DOCK_WIDTH}px`;
-  for (const bounds of geometry.buttons) {
-    const { screen } = bounds;
+  for (const { action } of layoutScreenNavigation(element.clientHeight).buttons) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.id = `screen-${screen}`;
+    button.id = `screen-${action}`;
+    button.setAttribute('aria-label', LABELS[action]);
     button.setAttribute('role', 'tab');
-    button.setAttribute('aria-controls', `${screen === 'icons' ? 'icon-catalog' : 'editor'}-screen`);
-    button.setAttribute('aria-label', LABELS[screen]);
-    button.style.cssText = `left:${bounds.x}px;top:${bounds.y}px;width:${bounds.width}px;height:${bounds.height}px`;
+    button.setAttribute('aria-controls', `${action === 'icons' ? 'icon-catalog' : action}-screen`);
+    tabs.append(button);
     const label = document.createElement('span');
     label.className = 'visually-hidden';
-    label.textContent = LABELS[screen];
+    label.textContent = LABELS[action];
     button.append(label);
-    element.append(button);
-    buttons.set(screen, button);
-    button.addEventListener('click', () => change(screen), { signal: events.signal });
-    button.addEventListener('pointerenter', () => { hovered = screen; hoverStartedAt = performance.now(); }, { signal: events.signal });
+    buttons.set(action, button);
+    button.addEventListener('click', () => change(action), { signal: events.signal });
+    button.addEventListener('pointerenter', () => { hovered = action; hoverStartedAt = performance.now(); }, { signal: events.signal });
     button.addEventListener('pointerleave', () => { hovered = undefined; }, { signal: events.signal });
-    button.addEventListener('focus', () => { focused = screen; }, { signal: events.signal });
-    button.addEventListener('blur', () => { focused = undefined; }, { signal: events.signal });
+    button.addEventListener('pointerdown', (event) => {
+      if (event.isPrimary && event.button === 0) pressed = action;
+    }, { signal: events.signal });
+    button.addEventListener('focus', () => { focused = action; }, { signal: events.signal });
+    button.addEventListener('blur', () => { focused = undefined; pressed = undefined; }, { signal: events.signal });
     button.addEventListener('keydown', (event) => {
       if (event.altKey || event.metaKey || event.ctrlKey) return;
-      // Horizontal arrows have no tab destination and must not nudge the document.
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        return;
-      }
+      if (event.key === ' ' || event.key === 'Enter') pressed = action;
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); return; }
       if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? SCREENS.length - 1
-        : (SCREENS.indexOf(screen) + (event.key === 'ArrowUp' ? -1 : 1) + SCREENS.length) % SCREENS.length;
+        : (SCREENS.indexOf(action) + (event.key === 'ArrowUp' ? -1 : 1) + SCREENS.length) % SCREENS.length;
       change(SCREENS[index]);
       buttons.get(SCREENS[index])!.focus({ preventScroll: true });
     }, { signal: events.signal });
   }
-  // The dock never pans/zooms the editor or the browser.
+  for (const type of ['pointerup', 'pointercancel', 'keyup'] as const) {
+    window.addEventListener(type, () => { pressed = undefined; }, { signal: events.signal });
+  }
+  window.addEventListener('blur', () => { hovered = focused = pressed = undefined; }, { signal: events.signal });
   element.addEventListener('wheel', (event) => event.preventDefault(), { signal: events.signal, passive: false });
+  let layoutKey = '';
+  function currentLayout() {
+    const current = layoutScreenNavigation(element.clientHeight);
+    const key = `${element.clientHeight},${metricsRevision()}`;
+    if (key !== layoutKey) {
+      layoutKey = key;
+      for (const bounds of current.buttons) {
+        buttons.get(bounds.action)!.style.cssText = `left:${bounds.x}px;top:${bounds.y}px;width:${bounds.width}px;height:${bounds.height}px`;
+      }
+    }
+    return current;
+  }
+  currentLayout();
   return {
     setScreen(screen: Screen) {
       selected = screen;
@@ -65,35 +84,37 @@ export function createScreenNavigation(element: HTMLElement, change: (screen: Sc
       }
     },
     get overlay(): UiOverlay {
-      const current = layoutScreenNavigation(element.clientHeight);
+      const current = currentLayout();
       const keyboardFocus = focused && buttons.get(focused)?.matches(':focus-visible') ? focused : undefined;
-      const tooltipScreen = keyboardFocus
+      const tooltipAction = keyboardFocus
         ?? (hovered && performance.now() - hoverStartedAt >= TOOLTIP_DELAY ? hovered : undefined);
-      const target = current.buttons.find((button) => button.screen === tooltipScreen);
+      const target = current.buttons.find((button) => button.action === tooltipAction);
+      const drawings = current.buttons.map((bounds) => renderButton({
+        id: `app-tab-${bounds.action}`, bounds, icon: bounds.icon, iconSize: current.iconSize,
+      }, {
+        selected: selected === bounds.action,
+        hovered: hovered === bounds.action,
+        pressed: pressed === bounds.action && (hovered === bounds.action || keyboardFocus === bounds.action),
+        focused: keyboardFocus === bounds.action,
+      }));
       const overlay: UiOverlay = {
         rectangles: [
-          { type: 'rect', id: 'app-navigation', ...current.bounds,
-            fill: { type: 'solid', color: PANEL_COLOR } },
-          ...current.buttons.map((bounds) => ({
-            type: 'rect' as const, id: `app-tab-${bounds.screen}`, ...bounds, cornerRadius: 3,
-            fill: { type: 'solid' as const, color: selected === bounds.screen ? SELECTED
-              : hovered === bounds.screen ? HOVER : PANEL_COLOR },
-            stroke: keyboardFocus === bounds.screen ? { width: 1, paint: { type: 'solid' as const, color: UI_TEXT_COLOR } } : undefined,
-          })),
+          { type: 'rect', id: 'app-navigation', ...current.bounds, fill: { type: 'solid', color: PANEL_COLOR } },
+          ...drawings.flatMap((drawing) => drawing.rectangles),
         ],
-        icons: current.buttons.map((bounds) => ({ source: iconCatalog[bounds.icon],
-          x: bounds.x + (bounds.width - current.iconSize) / 2,
-          y: bounds.y + (bounds.height - current.iconSize) / 2,
-          width: current.iconSize, height: current.iconSize, color: UI_TEXT_COLOR })),
-        labels: [],
+        icons: drawings.flatMap((drawing) => drawing.icons), labels: [],
       };
-      if (target) {
-        const tooltip = { x: APP_DOCK_WIDTH + 8, y: target.y + 2, width: 52, height: 28 };
+      if (target && !pressed) {
+        if (textContext === undefined) textContext = new OffscreenCanvas(1, 1).getContext('2d');
+        if (!textContext) throw new Error('Canvas2D is unavailable for measuring navigation labels.');
+        textContext.font = '12px system-ui, sans-serif';
+        const tooltip = { x: APP_DOCK_WIDTH + 8, y: target.y + 2,
+          width: Math.ceil(textContext.measureText(LABELS[target.action]).width) + 16, height: 28 };
         overlay.rectangles = [...overlay.rectangles, {
           type: 'rect', id: 'app-navigation-tooltip', ...tooltip, cornerRadius: 6,
           fill: { type: 'solid', color: PANEL_COLOR },
         }];
-        overlay.labels = [{ text: LABELS[target.screen], font: '12px system-ui, sans-serif',
+        overlay.labels = [{ text: LABELS[target.action], font: '12px system-ui, sans-serif',
           x: tooltip.x + tooltip.width / 2, y: tooltip.y + 18, color: UI_TEXT_COLOR, align: 'center' }];
       }
       return overlay;

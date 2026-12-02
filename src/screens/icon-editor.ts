@@ -22,12 +22,13 @@ import { createIconPathAppearance } from './icon-path-appearance';
 import { renderIconPen } from './icon-pen-overlay';
 import { draggedIconPoint, iconPointToScreen, layoutIconEditor } from './icon-editor-layout';
 import type { IconEditorAction } from './icon-editor-layout';
+import { themeColor } from '../theme.ts';
 
-const BLUE = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
-const HANDLE = { r: 0.4, g: 0.72, b: 1, a: 1 };
-const BACKGROUND = { r: 22 / 255, g: 22 / 255, b: 22 / 255, a: 1 };
-const BOARD = { r: 29 / 255, g: 29 / 255, b: 29 / 255, a: 1 };
-const HOVER = { r: 53 / 255, g: 53 / 255, b: 53 / 255, a: 1 };
+const BLUE = themeColor('accent');
+const HANDLE = themeColor('accent');
+const BACKGROUND = themeColor('canvas-background');
+const BOARD = themeColor('field-background');
+const HOVER = themeColor('hover');
 const HISTORY_LIMIT = 100;
 const ACTIONS = ['select', 'pen', 'handles-free', 'handles-aligned', 'handles-mirrored', 'delete', 'undo', 'redo', 'reset', 'snap'] as const;
 const HANDLE_MODES: Partial<Record<IconEditorAction, PathHandleMode>> = {
@@ -556,6 +557,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
   window.addEventListener('blur', () => { finishPenPress(false); finishGesture(true); }, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
     if (!active || event.defaultPrevented || event.isComposing) return;
+    if (event.target instanceof Element && event.target.closest('#theme-panel,[data-theme-panel]')) return;
     if (event.key === 'Alt' && gesture?.kind === 'points') { preview(gesture.latest, true); return; }
     if (event.key === 'Alt' && penPress) { previewPen(penPress.latest, true); return; }
     const target = event.target;
@@ -645,8 +647,9 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
         fill: { type: 'solid', color: BOARD }, stroke: { width: 1, paint: { type: 'solid', color: HOVER } } }];
       const labels: TextLabel[] = [];
       const icons: UiIcon[] = [];
-      const gridColor = { r: 1, g: 1, b: 1, a: 0.045 };
-      const majorColor = { r: 1, g: 1, b: 1, a: 0.11 };
+      const border = themeColor('border');
+      const gridColor = { ...border, a: border.a * 0.225 };
+      const majorColor = { ...border, a: border.a * 0.55 };
       if (current.scale >= 4) {
         for (let x = Math.ceil(viewBox.x), count = 0; x <= viewBox.x + viewBox.width && count < 256; x++, count++) {
           const position = iconPointToScreen({ x, y: viewBox.y }, viewBox, current.artboard);
@@ -660,7 +663,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
         }
       }
       if (current.scale > 0) icons.push({ source: iconCatalog[id], ...current.artboard,
-        color: { ...UI_TEXT_COLOR, a: 0.55 } });
+        color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * 0.55 } });
 
       const handles: RectNode[] = [];
       if (insertion && !gesture) {
@@ -689,7 +692,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
       }
       if (gesture?.kind === 'marquee' && gesture.moved) {
         handles.push({ type: 'rect', id: 'icon-selection-marquee', ...marqueeBounds(gesture.start, gesture.latest),
-          fill: { type: 'solid', color: { ...BLUE, a: 0.12 } },
+          fill: { type: 'solid', color: { ...BLUE, a: BLUE.a * 0.12 } },
           stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
       }
 

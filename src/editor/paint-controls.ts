@@ -12,12 +12,15 @@ import type { AppearanceChange, PaintTarget } from './appearance';
 import type { PaintControlsLayout } from './properties-layout';
 import { parsePropertyValue } from './properties';
 import type { EditorActions } from './view';
+import { themeColor } from '../theme.ts';
 
 type Actions = Pick<EditorActions, 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'endPropertyEdit'>;
 type Button = { id: string; target: PaintTarget; kind: 'toggle' | 'paint'; bounds: Rect; visible: boolean; disabled: boolean; label: string };
 type Popup = { target: PaintTarget; nodeId: string; sessionId: number; buttonId: string };
-const WHITE = { r: 1, g: 1, b: 1, a: 1 };
-const BLUE = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
+const WHITE = themeColor('text');
+const BLUE = themeColor('accent');
+const FIELD = themeColor('field-background');
+const BORDER = themeColor('border');
 const FONT = '13px system-ui, sans-serif';
 const EMPTY: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
@@ -51,7 +54,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     if (focus) semanticButtons.get(previous.buttonId)?.focus({ preventScroll: true });
   }
 
-  let pickerPaint: Paint = { type: 'solid', color: BLUE };
+  let pickerPaint: Paint = { type: 'solid', color: { ...BLUE } };
   const picker = createPaintPicker(surface, {
     change(change) {
       const target = popup?.target;
@@ -253,17 +256,17 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
       const rect = (id: string, box: Rect, color: Color, radius = 0) => rectangles.push({ type: 'rect', id, ...box, cornerRadius: radius, fill: { type: 'solid', color } });
       for (const target of ['fill', 'stroke'] as const) {
         const section = layout.sections[target];
-        rect(`ui-${target}-divider`, { x: section.bounds.x, y: section.bounds.y - 4, width: section.bounds.width, height: 1 }, { ...WHITE, a: 0.1 });
-        labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', x: section.title.x, y: section.title.y + 15, font: '500 12px system-ui, sans-serif', color: { ...WHITE, a: 0.65 } });
+        rect(`ui-${target}-divider`, { x: section.bounds.x, y: section.bounds.y - 4, width: section.bounds.width, height: 1 }, { ...BORDER, a: BORDER.a * 0.5 });
+        labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', x: section.title.x, y: section.title.y + 15, font: '500 12px system-ui, sans-serif', color: themeColor('text-muted') });
       }
       for (const button of buttons) {
         if (!button.visible) continue;
         const { x, y, width, height } = button.bounds;
         const isHover = hovered === button.id && !button.disabled;
         const active = button.kind === 'toggle' ? isPaintEnabled(node, button.target) : popup?.buttonId === button.id;
-        rect(button.id, button.bounds, button.kind === 'toggle' && active ? BLUE : { r: isHover ? 0.21 : 0.114, g: isHover ? 0.21 : 0.114, b: isHover ? 0.21 : 0.114, a: 1 }, 4);
+        rect(button.id, button.bounds, button.kind === 'toggle' && active ? BLUE : themeColor(isHover ? 'hover' : 'field-background'), 4);
         if (button.kind === 'toggle') {
-          labels.push({ text: active ? '✓' : '−', x: x + width / 2, y: y + 15, align: 'center', font: FONT, color: { ...WHITE, a: button.disabled ? 0.4 : 1 } });
+          labels.push({ text: active ? '✓' : '−', x: x + width / 2, y: y + 15, align: 'center', font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.4 : 1) } });
         } else {
           const showLabel = width >= 76;
           const box = { x: x + (showLabel ? 4 : (width - 24) / 2), y: y + 4, width: 24, height: height - 8 };
@@ -276,8 +279,8 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
             fill: paint?.type === 'linear-gradient'
               ? { ...paint, start: { x: 0, y: 0 }, end: { x: box.width, y: 0 } }
               : paint ?? { type: 'solid', color: getPaintColor(node, button.target) } });
-          if (button.disabled) rect(`${button.id}-dim`, box, { r: 0.114, g: 0.114, b: 0.114, a: 0.6 }, 2);
-          if (showLabel) labels.push({ text: paint?.type === 'linear-gradient' ? 'Linear' : 'Solid', x: x + 36, y: y + 21, font: FONT, color: { ...WHITE, a: button.disabled ? 0.3 : 1 } });
+          if (button.disabled) rect(`${button.id}-dim`, box, { ...FIELD, a: FIELD.a * 0.6 }, 2);
+          if (showLabel) labels.push({ text: paint?.type === 'linear-gradient' ? 'Linear' : 'Solid', x: x + 36, y: y + 21, font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
         }
         if ((focused === button.id || popup?.buttonId === button.id) && !button.disabled) rectangles.push({ type: 'rect', id: `${button.id}-focus`, ...button.bounds, cornerRadius: 4, stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
       }

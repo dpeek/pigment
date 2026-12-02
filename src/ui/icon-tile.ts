@@ -3,11 +3,12 @@ import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons';
 import type { UiLayer } from '../ui';
 import { UI_MUTED_COLOR, UI_TEXT_COLOR } from './panel';
+import { themeColor } from '../theme.ts';
 
 export type IconTileLayout = { bounds: Rect; icon: Rect; label: Rect };
-const BACKGROUND = { r: 32 / 255, g: 32 / 255, b: 32 / 255, a: 1 };
-const HOVER = { r: 43 / 255, g: 43 / 255, b: 43 / 255, a: 1 };
-const FOCUS = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
+const BACKGROUND = themeColor('surface');
+const HOVER = themeColor('hover');
+const FOCUS = themeColor('accent');
 
 /** The catalog and editor preview share the same live icon and semantic name tile. */
 export function renderIconTile(

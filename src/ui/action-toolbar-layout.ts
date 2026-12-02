@@ -1,6 +1,7 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { appContentBounds } from '../app-layout.ts';
 import { box, findLayout, layout, measureLayout, row } from '../core/layout.ts';
+import { uiMetrics } from './metrics.ts';
 
 type RoundedRect = Rect & { cornerRadius: number };
 type Size = { width: number; height: number };
@@ -17,8 +18,8 @@ function toolbarContent<Action extends string>(
   widths: Partial<Record<Action, number>>,
 ) {
   return row(groups.map((group) => row(group.actions.map((action) =>
-    box(action, { width: (widths[action] ?? 32) * scale, height: 32 * scale }),
-  ), { gap: 4 * scale, padding: { left: group.gapBefore * scale } })), { padding });
+    box(action, { width: (widths[action] ?? uiMetrics.controlHeight) * scale, height: uiMetrics.controlHeight * scale }),
+  ), { gap: uiMetrics.toolbarGap * scale, padding: { left: group.gapBefore * scale } })), { padding });
 }
 
 /** Shared floating toolbar geometry, including group spacing and nested corner radii. */
@@ -30,24 +31,24 @@ export function layoutActionToolbar<Action extends string>(
   const compact = content.width <= 420;
   const margin = Math.min(content.width / 2, compact ? 8 : 16);
   const natural = measureLayout(toolbarContent(groups, 1, 0, widths));
-  const panelWidth = Math.min(natural.width + 14, Math.max(0, content.width - margin * 2));
-  const padding = Math.min(7, panelWidth / 2);
+  const panelWidth = Math.min(natural.width + uiMetrics.toolbarPadding * 2, Math.max(0, content.width - margin * 2));
+  const padding = Math.min(uiMetrics.toolbarPadding, panelWidth / 2);
   const available = Math.max(0, panelWidth - padding * 2);
   const scale = natural.width > 0 ? Math.min(1, available / natural.width) : 0;
-  const buttonSize = 32 * scale;
+  const buttonSize = uiMetrics.controlHeight * scale;
   const tree = toolbarContent(groups, scale, padding, widths);
   const panelHeight = measureLayout(tree).height;
   const panel = {
     x: content.x + (content.width - panelWidth) / 2, y: Math.max(0, content.height - margin - panelHeight),
     width: panelWidth, height: panelHeight,
-    cornerRadius: Math.min(10, panelWidth / 2, buttonSize / 2 + padding),
+    cornerRadius: Math.min(uiMetrics.toolbarRadius, panelWidth / 2, buttonSize / 2 + padding),
   };
   const buttonRadius = Math.max(0, panel.cornerRadius - padding);
   const resolved = layout(tree, panel);
   const buttons = groups.flatMap((group) => group.actions).map((action) => ({
     action, ...findLayout(resolved, action).bounds, cornerRadius: buttonRadius,
   }));
-  return { panel, buttons, iconSize: 20 * scale };
+  return { panel, buttons, iconSize: uiMetrics.iconSize * scale };
 }
 
 /** Tooltips sit above the toolbar and stay within both content edges. */
@@ -62,7 +63,7 @@ export function layoutActionToolbarTooltip<Action extends string>(
   const width = Math.min(Math.max(0, content.width - margin * 2), Math.ceil(natural.width));
   const x = Math.max(content.x + margin, Math.min(button.x + button.width / 2 - width / 2, content.x + content.width - margin - width));
   const height = Math.ceil(natural.height);
-  return { x, y: Math.max(margin, button.y - 7 - 8 - height), width, height };
+  return { x, y: Math.max(margin, button.y - uiMetrics.toolbarPadding - 8 - height), width, height };
 }
 
 /** Text measurements enter as data; the same row places the label and keycap. */

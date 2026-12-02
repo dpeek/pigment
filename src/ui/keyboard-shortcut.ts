@@ -1,4 +1,5 @@
 import type { UiOverlay } from '../ui';
+import { themeColor } from '../theme.ts';
 
 export type MeasureText = (text: string, font: string) => number;
 
@@ -23,12 +24,12 @@ export function createKeyboardShortcut(text: string, measureText: MeasureText): 
       return {
         rectangles: [{
           type: 'rect', id, x, y, width, height: HEIGHT, cornerRadius: 4,
-          fill: { type: 'solid', color: { r: 58 / 255, g: 58 / 255, b: 58 / 255, a: 1 } },
-          stroke: { width: 1, paint: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 0.18 } } },
+          fill: { type: 'solid', color: themeColor('hover') },
+          stroke: { width: 1, paint: { type: 'solid', color: themeColor('border') } },
         }],
         labels: [{
           text, font: FONT, x: x + width / 2, y: y + 14,
-          align: 'center', color: { r: 1, g: 1, b: 1, a: 1 },
+          align: 'center', color: themeColor('text'),
         }],
         icons: [],
       };

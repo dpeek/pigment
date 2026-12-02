@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { colorPickerPosition, layoutColorPicker, pickColorPickerPart } from '../src/ui/color-picker-layout.ts';
 import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
+import { colorTokenIds } from '../src/theme.ts';
 
 test('both paint modes fit beside their owner or inside compact viewports above the toolbar', () => {
   for (const mode of ['solid', 'linear-gradient']) {
@@ -20,6 +21,13 @@ test('both paint modes fit beside their owner or inside compact viewports above 
       assert.ok(bounds.y + bounds.height <= panel.y + panel.height + 1e-9);
       assert.equal(pickColorPickerPart(layout, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }), part);
     }
+    assert.deepEqual(layout.swatches.map(({ token }) => token), colorTokenIds);
+    for (const { token, bounds } of layout.swatches) {
+      assert.ok(bounds.width > 0 && bounds.height > 0);
+      assert.ok(bounds.x >= panel.x && bounds.x + bounds.width <= panel.x + panel.width + 1e-9);
+      assert.ok(bounds.y >= panel.y && bounds.y + bounds.height <= panel.y + panel.height + 1e-9);
+      assert.equal(pickColorPickerPart(layout, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }), `swatch:${token}`);
+    }
     if (width >= 556) assert.ok(panel.x + panel.width < anchor.x);
     assert.equal(pickColorPickerPart(layout, { x: panel.x, y: panel.y }), 'panel');
     assert.equal(pickColorPickerPart(layout, { x: panel.x - 1, y: panel.y }), undefined);
@@ -37,8 +45,9 @@ test('color control coordinates clamp captures beyond every edge', () => {
 
 test('solid paint lays out mode choices above the existing color controls', () => {
   const result = layoutColorPicker(1280, 720, { x: 1044, y: 236, width: 220, height: 32 });
-  assert.deepEqual(result, {
-    panel: { x: 788, y: 236, width: 244, height: 324 },
+  const { swatches, swatchLabel, ...controls } = result;
+  assert.deepEqual(controls, {
+    panel: { x: 788, y: 236, width: 244, height: 374 },
     scale: 1,
     header: { x: 800, y: 236, width: 220, height: 32 },
     solid: { x: 800, y: 268, width: 108, height: 28 },
@@ -46,14 +55,16 @@ test('solid paint lays out mode choices above the existing color controls', () =
     sv: { x: 800, y: 306, width: 220, height: 156 },
     hue: { x: 800, y: 472, width: 220, height: 16 },
     alpha: { x: 800, y: 498, width: 220, height: 16 },
-    footer: { x: 800, y: 524, width: 220, height: 28 },
-    done: { x: 964, y: 524, width: 56, height: 28 },
+    footer: { x: 800, y: 574, width: 220, height: 28 },
+    done: { x: 964, y: 574, width: 56, height: 28 },
   });
+  assert.ok(swatchLabel.y > result.alpha.y + result.alpha.height);
+  assert.ok(swatches.every(({ bounds }) => bounds.y > swatchLabel.y && bounds.y + bounds.height < result.footer.y));
 });
 
 test('linear paint adds a gradient preview and independent stop hit regions in the same popup', () => {
-  const result = layoutColorPicker(1280, 720, { x: 1044, y: 236, width: 220, height: 32 }, 'linear-gradient');
-  assert.equal(result.panel.height, 388);
+  const result = layoutColorPicker(1280, 900, { x: 1044, y: 236, width: 220, height: 32 }, 'linear-gradient');
+  assert.equal(result.panel.height, 438);
   assert.deepEqual(result.gradient, { x: 800, y: 306, width: 220, height: 18 });
   assert.deepEqual(result.start, { x: 800, y: 332, width: 106, height: 28 });
   assert.deepEqual(result.end, { x: 914, y: 332, width: 106, height: 28 });
@@ -77,7 +88,8 @@ test('short paint editors preserve separation and shrink their color area before
     near(result.alpha.height, result.hue.height);
     near(result.hue.y - (result.sv.y + result.sv.height), 10 * scale);
     near(result.alpha.y - (result.hue.y + result.hue.height), 10 * scale);
-    near(result.footer.y - (result.alpha.y + result.alpha.height), 10 * scale);
+    near(result.swatchLabel.y - (result.alpha.y + result.alpha.height), 10 * scale);
+    near(result.footer.y - (result.swatches[0].bounds.y + result.swatches[0].bounds.height), 10 * scale);
     near(result.done.y + result.done.height + 8 * scale, result.panel.y + result.panel.height);
     near(result.done.x + result.done.width, result.footer.x + result.footer.width);
     assert.equal(result.done.height, result.footer.height);
@@ -90,7 +102,7 @@ test('short paint editors preserve separation and shrink their color area before
       near(result.sv.y - (result.start.y + result.start.height), 10 * scale);
     }
   }
-  const compact = layoutColorPicker(320, 400, { x: 164, y: 214, width: 148, height: 20 }, mode);
+  const compact = layoutColorPicker(320, 450, { x: 164, y: 214, width: 148, height: 20 }, mode);
   assert.equal(compact.scale, 1);
   assert.ok(compact.sv.height <= 156);
   }
@@ -104,6 +116,29 @@ test('narrow picker footers keep Done inside the available width', () => {
     assert.ok(result.done.width <= result.footer.width);
     assert.equal(result.done.x + result.done.width, result.footer.x + result.footer.width);
     assert.equal(result.sv.width, result.footer.width);
+    for (const { bounds } of result.swatches) {
+      assert.ok(bounds.width >= 0 && bounds.height >= 0);
+      assert.ok(bounds.x >= result.panel.x && bounds.x + bounds.width <= result.panel.x + result.panel.width + 1e-9);
+    }
   }
+  }
+});
+
+test('solid-only pickers omit modes and stops while retaining every color and theme control', () => {
+  for (const mode of ['solid', 'linear-gradient']) {
+    for (const [width, height] of [[1280, 720], [320, 240], [120, 200]]) {
+      const result = layoutColorPicker(width, height, { x: width - 40, y: 40, width: 20, height: 20 }, mode, { solidOnly: true });
+      assert.equal(result.solid, undefined);
+      assert.equal(result.linear, undefined);
+      assert.equal(result.gradient, undefined);
+      assert.equal(result.start, undefined);
+      assert.equal(result.end, undefined);
+      assert.equal(result.sv.y, result.header.y + result.header.height);
+      for (const bounds of [result.sv, result.hue, result.alpha, result.done, ...result.swatches.map(({ bounds }) => bounds)]) {
+        assert.ok(bounds.width > 0 && bounds.height > 0);
+        assert.ok(bounds.x >= result.panel.x && bounds.x + bounds.width <= result.panel.x + result.panel.width + 1e-9);
+        assert.ok(bounds.y >= result.panel.y && bounds.y + bounds.height <= result.panel.y + result.panel.height + 1e-9);
+      }
+    }
   }
 });

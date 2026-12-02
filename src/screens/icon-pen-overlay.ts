@@ -4,11 +4,12 @@ import type { PenAnchor } from '../core/path-pen.ts';
 import type { RectNode } from '../scene';
 import type { UiOverlay } from '../ui';
 import { iconPointToScreen } from './icon-editor-layout.ts';
+import { themeColor } from '../theme.ts';
 
-const BLUE = { r: 22 / 255, g: 135 / 255, b: 1, a: 1 };
-const HANDLE = { r: 0.4, g: 0.72, b: 1, a: 1 };
-const WHITE = { r: 1, g: 1, b: 1, a: 1 };
-const BOARD = { r: 29 / 255, g: 29 / 255, b: 29 / 255, a: 1 };
+const BLUE = themeColor('accent');
+const HANDLE = themeColor('accent');
+const WHITE = themeColor('text');
+const BOARD = themeColor('field-background');
 const finite = (point: Point) => Number.isFinite(point.x) && Number.isFinite(point.y);
 
 function tether(id: string, from: Point, to: Point): RectNode {

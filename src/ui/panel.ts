@@ -1,9 +1,10 @@
 import type { Rect } from '../core/geometry.ts';
 import type { UiLayer } from '../ui';
+import { themeColor } from '../theme.ts';
 
-export const PANEL_COLOR = { r: 36 / 255, g: 36 / 255, b: 36 / 255, a: 1 };
-export const UI_TEXT_COLOR = { r: 1, g: 1, b: 1, a: 1 };
-export const UI_MUTED_COLOR = { r: 1, g: 1, b: 1, a: 0.65 };
+export const PANEL_COLOR = themeColor('surface');
+export const UI_TEXT_COLOR = themeColor('text');
+export const UI_MUTED_COLOR = themeColor('text-muted');
 
 /** A screen-space panel made from the same rectangles and text as other controls. */
 export function renderPanel(id: string, bounds: Rect, title: string): UiLayer {

@@ -21,6 +21,8 @@ import { iconsGraphic } from './icons';
 import { snapGraphic } from './snap';
 import { handlesFreeGraphic, handlesAlignedGraphic, handlesMirroredGraphic } from './handle-modes';
 import { penGraphic } from './pen';
+import { colorsGraphic } from './colors';
+import { componentsGraphic } from './components';
 import { isValidVectorGraphic } from '../core/path';
 import type { VectorGraphic } from '../core/path';
 import type { IconSource } from './types';
@@ -40,7 +42,7 @@ const sources = {
   snap: path(snapGraphic),
   'handles-free': path(handlesFreeGraphic), 'handles-aligned': path(handlesAlignedGraphic),
   'handles-mirrored': path(handlesMirroredGraphic),
-  pen: path(penGraphic),
+  pen: path(penGraphic), colors: path(colorsGraphic), components: path(componentsGraphic),
 };
 
 export const iconCatalog: Readonly<typeof sources> = sources;

@@ -1,22 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange } from '../src/editor/layers-layout.ts';
-import { layoutTopPanel, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
+import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
 import { clampScrollOffset, layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal } from '../src/ui/scroll-container.ts';
-import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
+import { appSidebarBounds, SIDEBAR_PADDING, SIDEBAR_GAP } from '../src/app-layout.ts';
 
-test('layers panel stays top left with its heading outside the scroll viewport across sizes', () => {
+test('layers panel stays at the top of the sidebar with its heading outside the scroll viewport', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720], [1920, 1080]]) {
     for (const count of [0, 3, 100]) {
       const { panel, scroll } = layoutLayers(width, height, count, 0);
-      const margin = width - APP_DOCK_WIDTH <= 420 ? 8 : 16;
-      assert.ok(panel.width <= 220);
-      assert.equal(panel.x, APP_DOCK_WIDTH + margin);
-      assert.equal(panel.y, margin);
+      const sidebar = appSidebarBounds(width, height);
+      assert.ok(panel.width <= sidebar.width - SIDEBAR_PADDING * 2);
+      assert.equal(panel.x, sidebar.x + SIDEBAR_PADDING);
+      assert.equal(panel.y, SIDEBAR_PADDING);
       assert.ok(panel.x + panel.width <= width);
-      assert.ok(panel.y + panel.height <= height - margin);
+      assert.ok(panel.y + panel.height <= height - SIDEBAR_PADDING);
       assert.ok(scroll.viewport.y >= panel.y + 32);
-      assert.ok(scroll.viewport.height <= 224 && scroll.viewport.height <= height * 0.3);
+      assert.ok(scroll.viewport.height <= 224);
       assert.equal(scroll.viewport.y + scroll.viewport.height + 8, panel.y + panel.height);
     }
   }
@@ -34,7 +34,7 @@ test('scrolled hit testing follows visible rows and excludes clipped areas, gaps
   assert.equal(pickLayerRow(layout, { x: viewport.x + viewport.width - 4, y: viewport.y + 10 }), undefined);
   const { first, end } = visibleLayerRange(layout);
   assert.equal(first, 0);
-  assert.equal(end, 7);
+  assert.equal(end, 8);
   assert.ok(layerRowBounds(layout, first).y < viewport.y);
   assert.ok(layerRowBounds(layout, end - 1).y + 32 > viewport.y + viewport.height);
 });
@@ -66,14 +66,33 @@ test('scrollbar thumb movement maps to the complete content range', () => {
   assert.equal(scrollOffsetFromThumb(scroll, scroll.thumb.y), scroll.offset);
 });
 
-test('layers leave the right properties panel clear across viewport sizes', () => {
+test('details follow the actual layer list height with a consistent gap across viewport sizes', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720]]) {
     for (const count of [1, 3, 100]) {
       const layers = layoutLayers(width, height, count, 1e6);
-      const properties = layoutTopPanel(width, height, 'right', 200);
-      assert.ok(layers.panel.x + layers.panel.width < properties.x);
-      assert.equal(layers.panel.y, properties.y);
+      const properties = layoutEditorPanels(width, height, count, 200).detail;
+      assert.equal(layers.panel.x, properties.x);
+      assert.equal(layers.panel.width, properties.width);
+      assert.equal(layers.panel.y + layers.panel.height + SIDEBAR_GAP, properties.y);
+      assert.ok(properties.y + properties.height <= height - SIDEBAR_PADDING);
       assert.equal(pickLayerRow(layers, { x: properties.x + 10, y: properties.y + 33 }), undefined);
+    }
+  }
+});
+
+test('sidebar stack remains bounded even when the viewport cannot fit headings', () => {
+  for (const width of [0, 24, 48, 60, 100, 1280]) {
+    for (const height of [0, 8, 24, 50, 100]) {
+      const sidebar = appSidebarBounds(width, height);
+      const { layers, detail } = layoutEditorPanels(width, height, 100, 376);
+      for (const panel of [layers, detail]) {
+        assert.ok(Object.values(panel).every(Number.isFinite));
+        assert.ok(panel.width >= 0 && panel.height >= 0);
+        assert.ok(panel.x >= sidebar.x && panel.y >= 0);
+        assert.ok(panel.x + panel.width <= sidebar.x + sidebar.width);
+        assert.ok(panel.y + panel.height <= height);
+      }
+      assert.ok(layers.y + layers.height <= detail.y);
     }
   }
 });

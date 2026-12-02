@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { containsPoint, layoutToolbar, layoutToolbarTooltip, layoutToolbarTooltipContents, pickToolbarButton } from '../src/editor/toolbar-layout.ts';
-import { APP_DOCK_WIDTH } from '../src/app-layout.ts';
+import { APP_DOCK_WIDTH, appWorkspaceBounds } from '../src/app-layout.ts';
 
 test('toolbar stays in one nonoverlapping row across narrow and wide viewports', () => {
-  for (const width of [180, 320, 375, 420, 515, 1280]) {
+  for (const width of [420, 515, 620, 675, 720, 1280]) {
     for (const hasSelection of [false, true]) {
       const { panel, buttons, iconSize } = layoutToolbar(width, 720, hasSelection);
+      const workspace = appWorkspaceBounds(width, 720);
       assert.equal(buttons.length, hasSelection ? 7 : 5);
-      assert.equal(panel.x + panel.width / 2, APP_DOCK_WIDTH + (width - APP_DOCK_WIDTH) / 2);
+      assert.equal(panel.x + panel.width / 2, workspace.x + workspace.width / 2);
+      assert.ok(panel.x + panel.width <= workspace.x + workspace.width);
       assert.ok(panel.x >= APP_DOCK_WIDTH);
-      assert.equal(panel.y + panel.height, 720 - (width - APP_DOCK_WIDTH <= 420 ? 8 : 16));
+      assert.equal(panel.y + panel.height, 720 - (workspace.width <= 420 ? 8 : 16));
       assert.ok(panel.width <= (hasSelection ? 274 : 194));
       for (let i = 0; i < buttons.length; i++) {
         const button = buttons[i];
         assert.ok(button.width > 0);
         assert.equal(button.width, button.height);
         assert.ok(iconSize < button.width);
-        if (width >= 368) {
+        if (workspace.width >= 320) {
           assert.equal(button.width, 32);
           assert.equal(iconSize, 20);
         }
@@ -53,7 +55,7 @@ test('tooltips stay above the toolbar and within both viewport edges', () => {
 
 test('toolbar hit regions match button rectangles and gaps block only the panel', () => {
   for (const hasSelection of [false, true]) {
-    const layout = layoutToolbar(515, 720, hasSelection);
+    const layout = layoutToolbar(1280, 720, hasSelection);
     for (const button of layout.buttons) {
       assert.equal(pickToolbarButton(layout, { x: button.x + button.width / 2, y: button.y + button.height / 2 })?.action, button.action);
     }
@@ -66,8 +68,8 @@ test('toolbar hit regions match button rectangles and gaps block only the panel'
 });
 
 test('selection actions disappear from layout and hit testing when selection clears', () => {
-  const selected = layoutToolbar(515, 720, true);
-  const empty = layoutToolbar(515, 720, false);
+  const selected = layoutToolbar(1280, 720, true);
+  const empty = layoutToolbar(1280, 720, false);
   assert.deepEqual(selected.buttons.map((button) => button.action), ['select', 'rectangle', 'duplicate', 'delete', 'undo', 'redo', 'reset']);
   assert.deepEqual(empty.buttons.map((button) => button.action), ['select', 'rectangle', 'undo', 'redo', 'reset']);
   for (const button of selected.buttons.filter((button) => ['duplicate', 'delete'].includes(button.action))) {
@@ -84,14 +86,14 @@ test('measured toolbar groups preserve their natural sizes, spacing and nested r
     [true, 274, [7, 43, 87, 123, 163, 199, 235]],
   ]) {
     const result = layoutToolbar(1280, 720, selected);
-    assert.deepEqual(result.panel, { x: APP_DOCK_WIDTH + (1280 - APP_DOCK_WIDTH - width) / 2, y: 658, width, height: 46, cornerRadius: 10 });
+    assert.deepEqual(result.panel, { x: APP_DOCK_WIDTH + (1280 - APP_DOCK_WIDTH - 300 - width) / 2, y: 658, width, height: 46, cornerRadius: 10 });
     assert.deepEqual(result.buttons.map((button) => button.x - result.panel.x), offsets);
     for (const button of result.buttons) {
       assert.equal(button.y, 665);
       assert.equal(button.cornerRadius, 3);
     }
   }
-  for (const width of [0, 8, 16, 24, 40, 120]) {
+  for (const width of [0, 8, 16, 24, 40, 120, 180, 320, 348, 375]) {
     for (const selected of [false, true]) {
       const result = layoutToolbar(width, 720, selected);
       assert.ok([result.panel, ...result.buttons].every((bounds) =>
