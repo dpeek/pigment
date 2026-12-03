@@ -204,8 +204,8 @@ reduced motion enabled, the layout settles immediately.
 **Numeric Field** (`#components/numeric-field`) compares unitless values (`20`), pixels
 (`20 px`), and em units (`1.4 em`). Columns show Default, Hover, Focus, Invalid, and
 Disabled. Invalid values give the field a red glow, even while it has focus.
-Correcting the value restores the focus glow. Use the Columns or Rows menu to swap state and value format. Each cell
-holds its state so the examples can be compared side by side.
+Correcting the value restores the focus glow. Use the Columns or Rows menu to swap
+state and value format. Each cell holds its state so the examples can be compared side by side.
 
 Requires Node.js 22.12+ and a browser with WebGPU support.
 
@@ -218,10 +218,10 @@ Open the local URL printed by Vite. Edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
 
-Scene text uses the Latin subset of Katagami Sans. The app loads it alongside
-WebGPU and waits before measuring its first frame. The theme can also use Latin
-subsets of Katagami Serif and Mono. The browser fetches each when needed and
-uses system fallbacks for other characters or a failed font request.
+Scene text defaults to Katagami Sans at weight 400. The app loads its Latin subset
+alongside WebGPU and waits before measuring its first frame. Scene layers and
+the UI theme can also request Katagami Serif and Mono. The browser fetches each
+when needed and uses system fallbacks for other characters or a failed request.
 
 The runtime assets are checked in. To regenerate them from the vendored source,
 run `npm run fonts:build` with `uv` installed. Use `npm run fonts:build -- --check`
@@ -257,7 +257,11 @@ text a wrapping width. Resizing the height or dragging a corner sets a fixed box
 These operations preserve the font size. **Enter** adds a line break. Click outside the text or
 press **⌘/Ctrl+Enter** to finish. **Escape** cancels the session. Double-click
 a text layer to edit it again, or press **Enter** with the layer selected.
-Properties lets you change its font size, line height, position, rotation, fill color, and opacity.
+In **Properties**, choose a font family and type or scrub its weight. Katagami Sans
+and Serif support weights from 100 to 900. Katagami Mono supports 100 to 700.
+Family and weight belong to the selected layer. The editor uses them for drawing,
+wrapping, and the native caret. Undo restores the previous setting. Properties
+also lets you change its font size, line height, position, rotation, fill color, and opacity.
 The **Line height** field beside font size sets the distance between baselines in pixels.
 Auto follows the font size at 120%. Type or scrub a pixel value for fixed spacing,
 or clear the field to return to Auto. The first and last lines keep their trimmed edges.

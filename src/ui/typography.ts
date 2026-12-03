@@ -1,4 +1,4 @@
-import { fontFamilies, fontForFamily } from '../font.ts';
+import { fontFamilies, fontFamilyOptions, fontForFamily, isFontFamily } from '../font.ts';
 import { invalidateAppearance } from '../app-invalidation.ts';
 import type { FontFamilyId, MonoFamilyId } from '../font.ts';
 
@@ -10,14 +10,11 @@ export type TypographySettings = {
   monoFamily: MonoFamilyId;
 };
 
-const option = <T extends FontFamilyId>(value: T) => ({ value, label: fontFamilies[value].label });
-const isFamily = (value: unknown): value is FontFamilyId => typeof value === 'string' && Object.hasOwn(fontFamilies, value);
-const allFamilies = (Object.keys(fontFamilies) as FontFamilyId[]).map(option);
 const monoFamilies = ['katagami-mono', 'system-mono'] as const satisfies readonly MonoFamilyId[];
 export const typographyFamilyOptions = {
-  bodyFamily: allFamilies,
-  headingFamily: [{ value: 'body', label: 'Same as body' }, ...allFamilies],
-  monoFamily: monoFamilies.map(option),
+  bodyFamily: fontFamilyOptions,
+  headingFamily: [{ value: 'body', label: 'Same as body' }, ...fontFamilyOptions],
+  monoFamily: monoFamilies.map((value) => ({ value, label: fontFamilies[value].label })),
 } as const;
 
 export const typographyBaseRange = { minimum: 14, maximum: 28 } as const;
@@ -75,8 +72,8 @@ export function restoreTypography(settings: StoredTypography): void {
   const { baseSize, interval } = settings;
   const { bodyFamily, headingFamily, monoFamily } = { ...defaultTypographySettings, ...settings };
   if (!Number.isFinite(baseSize) || baseSize < typographyBaseRange.minimum || baseSize > typographyBaseRange.maximum
-    || typeof interval !== 'string' || !Object.hasOwn(ratios, interval) || !isFamily(bodyFamily)
-    || (headingFamily !== 'body' && !isFamily(headingFamily))
+    || typeof interval !== 'string' || !Object.hasOwn(ratios, interval) || !isFontFamily(bodyFamily)
+    || (headingFamily !== 'body' && !isFontFamily(headingFamily))
     || !monoFamilies.includes(monoFamily)) throw new RangeError('Invalid typography settings.');
   const size = Math.round(baseSize);
   if (size === values.baseSize && interval === values.interval && bodyFamily === values.bodyFamily

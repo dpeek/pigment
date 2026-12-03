@@ -14,10 +14,16 @@ type FontBox = { capHeight: number; lineHeight?: number; untrimmedBaseline?: num
 export const AUTO_LINE_HEIGHT_RATIO = 1.2;
 const fontBoxes = new Map<string, FontBox>();
 export let fontMetricsRevision = 0;
+const fontChanges = new EventTarget();
+
+export function onFontMetricsChange(listener: () => void, signal: AbortSignal): void {
+  fontChanges.addEventListener('change', listener, { signal });
+}
 
 export function clearFontMetrics(): void {
   fontBoxes.clear();
   fontMetricsRevision++;
+  fontChanges.dispatchEvent(new Event('change'));
 }
 
 /** Layout uses the font's cap and alphabetic edges. Raster coverage uses the actual string's ink. */

@@ -24,7 +24,11 @@ function geometry(type: SceneNode['type']): LayoutNode {
     ...(type === 'text' ? [row(TEXT_SIZING_MODES.map((mode) =>
       box(`sizing-${mode}`, { width: 'fill', height: FIELD_HEIGHT })), { width: 'fill', gap: 4 })] : []),
     propertyBox('rotation'),
-    ...(type === 'text' ? [row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP })] : []),
+    ...(type === 'text' ? [
+      box('font-selector', { width: 'fill', height: resolveSelectSize(inspectorLabelStyle).height }),
+      propertyBox('fontWeight'),
+      row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP }),
+    ] : []),
     ...(type === 'rect' ? [propertyBox('cornerRadius')] : []),
   ], { id: 'geometry', width: 'fill', gap: GAP, padding: { bottom: GAP } });
 }
@@ -81,7 +85,8 @@ function propertiesContent(type: SceneNode['type']): LayoutNode {
 function propertyFields(result: LayoutResult, type: SceneNode['type']): PropertyFieldLayout[] {
   const properties = type === 'rect' ? RECT_PROPERTIES : type === 'text' ? TEXT_PROPERTIES : GEOMETRY_PROPERTIES;
   return properties.map((property) => ({
-    property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds),
+    property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds, 'start',
+      property === 'fontWeight' ? 56 : undefined),
   }));
 }
 
@@ -111,7 +116,7 @@ export function layoutPropertiesPanel(
   const width = Math.max(0, viewport.width - (scroll.track ? 12 : 0));
   const clip = { ...viewport, width };
   const appearance: PaintControlsLayout = { bounds: clip, sections: {} };
-  if (!tree) return { panel, header, fields: [], sizing: [], iconSelector: undefined, appearance, clip, scroll };
+  if (!tree) return { panel, header, fields: [], sizing: [], iconSelector: undefined, fontSelector: undefined, appearance, clip, scroll };
   const content = layout(tree, { x: viewport.x, y: viewport.y - scroll.offset, width, height: contentHeight });
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
   appearance.bounds = findLayout(content, 'appearance').bounds;
@@ -122,7 +127,8 @@ export function layoutPropertiesPanel(
   }
   const sizing = type === 'text' ? TEXT_SIZING_MODES.map((mode) => ({ mode, bounds: findLayout(content, `sizing-${mode}`).bounds })) : [];
   const iconSelector = type === 'icon' ? findLayout(content, 'icon-selector').bounds : undefined;
-  return { panel, header, fields: propertyFields(content, type), sizing, iconSelector, appearance, clip, scroll };
+  const fontSelector = type === 'text' ? findLayout(content, 'font-selector').bounds : undefined;
+  return { panel, header, fields: propertyFields(content, type), sizing, iconSelector, fontSelector, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */

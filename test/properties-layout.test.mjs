@@ -49,6 +49,23 @@ test('vertical padding on the icon selector moves the property fields below it',
   assert.equal(after.scroll.contentHeight - before.scroll.contentHeight, after.iconSelector.height - before.iconSelector.height);
 });
 
+test('text family and weight sit together above type size and scroll into a short inspector', () => {
+  const top = layoutPropertiesPanel(700, 360, 0, 3, 'text');
+  const current = layoutPropertiesPanel(700, 360, top.fontSelector.y - top.clip.y, 3, 'text');
+  const weight = current.fields.find((field) => field.property === 'fontWeight');
+  const size = current.fields.find((field) => field.property === 'fontSize');
+  assert.ok(current.scroll.offset > 0);
+  assert.ok(fieldFitsClip(current.fontSelector, current.clip));
+  assert.equal(weight.row.y, current.fontSelector.y + current.fontSelector.height + 8);
+  assert.equal(size.row.y, weight.row.y + weight.row.height + 8);
+  assert.ok(weight.label.width >= 48 && weight.value.width > 0);
+  for (const type of ['rect', 'frame', 'icon']) {
+    const other = layoutPropertiesPanel(700, 360, 0, 3, type);
+    assert.equal(other.fontSelector, undefined);
+    assert.ok(!other.fields.some((field) => field.property === 'fontWeight'));
+  }
+});
+
 test('property fields keep label and value hit regions separate at narrow and normal widths', () => {
   for (const width of [24, 80, 164, 204]) {
     const bounds = { x: 20, y: 400, width, height: 160 };

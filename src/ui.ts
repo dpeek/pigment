@@ -29,18 +29,18 @@ export type UiIcon = {
   transform?: Affine2D;
 };
 
-const fieldGlow = { offsetX: 0, offsetY: 0, blur: 6 } as const;
+const controlGlow = { offsetX: 0, offsetY: 0, blur: 6 } as const;
 
 /** Drop shadow dimensions are in screen-space CSS pixels. */
 export const UI_SHADOWS = {
   focus: {
-    ...fieldGlow,
+    ...controlGlow,
     get color(): Color {
       const accent = themeColor('accent');
       return { ...accent, a: accent.a * 0.55 };
     },
   },
-  invalid: { ...fieldGlow, color: { r: 1, g: 0.35, b: 0.35, a: 0.55 } },
+  invalid: { ...controlGlow, color: { r: 1, g: 0.35, b: 0.35, a: 0.55 } },
   panel: DEFAULT_DROP_SHADOW,
   tooltip: { offsetX: 0, offsetY: 2, blur: 6, color: { r: 0, g: 0, b: 0, a: 0.26 } },
 } as const satisfies Record<string, DropShadow>;

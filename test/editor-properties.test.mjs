@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { compose, rotation, scaling, translation } from '../src/core/geometry.ts';
 import { getNodeMetrics, getRectCenter, getRectCorners, resizeNode } from '../src/editor/geometry.ts';
 import {
-  getRectProperty, MAX_PROPERTY_VALUE, parsePropertyValue, propertyMinimum, setRectProperty,
+  getNodeProperty, getRectProperty, MAX_PROPERTY_VALUE, parsePropertyValue, propertyMinimum, setNodeProperty, setRectProperty,
 } from '../src/editor/properties.ts';
 
 const node = { type: 'rect', id: 'properties', x: 12, y: -8, width: 80, height: 40 };
@@ -47,6 +47,23 @@ test('dimensions and radius enforce their own finite ranges', () => {
   assert.equal(parsePropertyValue('-0', 'cornerRadius'), 0);
   assert.equal(setRectProperty(node, 'width', 0), node);
   assert.equal(setRectProperty(node, 'height', 0.009), node);
+});
+
+test('weights retain fractional coordinates and respect the selected family’s available axis', () => {
+  const text = { ...node, type: 'text', text: 'Sample', sizing: 'fixed', fontSize: 14 };
+  assert.equal(getNodeProperty(text, 'fontWeight'), 400);
+  assert.equal(setNodeProperty(text, 'fontWeight', 400), text);
+  for (const [family, maximum] of [['katagami-sans', 900], ['katagami-serif', 900], ['katagami-mono', 700]]) {
+    const styled = { ...text, fontFamily: family };
+    for (const value of [100, 537.5, maximum]) {
+      assert.equal(parsePropertyValue(String(value), 'fontWeight', family), value);
+      assert.equal(setNodeProperty(styled, 'fontWeight', value).fontWeight, value);
+    }
+    for (const value of [99, maximum + 1, Infinity, NaN]) {
+      assert.equal(parsePropertyValue(String(value), 'fontWeight', family), null);
+      assert.equal(setNodeProperty(styled, 'fontWeight', value), styled);
+    }
+  }
 });
 
 test('position accepts zero and signed document coordinates within finite limits', () => {

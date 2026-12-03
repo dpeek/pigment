@@ -1,7 +1,7 @@
-import { defaultFont } from '../src/font';
+import { defaultFont, fontForFamily } from '../src/font';
 import type { SolidPaint } from '../src/core/paint';
 import { createRenderer } from '../src/renderer';
-import type { RectNode, SceneNode } from '../src/scene';
+import type { RectNode, SceneNode, TextNode } from '../src/scene';
 import { layoutText, sizeTextNode, styleTextBox } from '../src/text-layout';
 import { measureTextRun, supportsTextBoxTrim } from '../src/text-metrics';
 import { renderButton } from '../src/ui/button';
@@ -61,6 +61,20 @@ export async function verifyTextRendering(): Promise<void> {
       throw new Error('Text sizing modes produced incorrect box dimensions');
     }
     const view = { x: 0, y: 0, zoom: 1 };
+    const styled: TextNode = { ...unwrapped, text: 'Ag 15', x: 6, y: 12, fontFamily: 'katagami-serif', fontWeight: 425.5 };
+    const serifFont = fontForFamily('katagami-serif', styled.fontSize, 425.5);
+    if (!(await document.fonts.load(serifFont, styled.text)).length) throw new Error('The scene text test requires Katagami Serif');
+    const serif = layoutText(styled);
+    if (serif.font !== serifFont || Math.abs(serif.width - measureTextRun(styled.text, serifFont).width) > 0.01) {
+      throw new Error('Scene text measurement ignored its family or fractional weight');
+    }
+    const regular = capture([styled], view);
+    styled.fontWeight = 850;
+    const bold = capture([styled], view);
+    if (regular.every((byte, i) => byte === bold[i])) throw new Error('Changing scene text weight reused stale glyph coverage');
+    styled.fontFamily = 'katagami-sans';
+    const sans = capture([styled], view);
+    if (bold.every((byte, i) => byte === sans[i])) throw new Error('Changing scene text family reused stale glyph coverage');
     if (supportsTextBoxTrim) {
       const reference = document.createElement('div');
       reference.style.cssText = 'position:fixed;left:-400px;top:0;visibility:hidden;white-space:pre;text-box-trim:trim-both;text-box-edge:cap alphabetic';
@@ -132,6 +146,10 @@ export async function verifyTextRendering(): Promise<void> {
     input.wrap = 'soft';
     document.body.append(input);
     try {
+      styleTextBox(input, serif.font, serif.lineHeight, false);
+      if (!input.style.fontFamily.includes('Pigment Serif') || input.style.fontWeight !== '425.5') {
+        throw new Error('Native editing lost the scene text family or fractional weight');
+      }
       for (const width of [8, 40.5, 76, 180]) {
         for (const value of ['a b  c  \n\nZ\n', '👩‍💻e\u0301長い単語', 'a\tb\tc', 'soft\u00adhyphen andaverylongword']) {
           const layout = layoutText({ ...fixed, text: value, width });

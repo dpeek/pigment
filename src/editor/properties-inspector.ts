@@ -1,11 +1,13 @@
 import type { Point, Rect } from '../core/geometry';
 import type { Motion } from '../core/motion';
+import { fontFamilyOptions, resolveFontFamily } from '../font';
 import { TEXT_SIZING_MODES } from '../scene';
 import type { SceneNode, TextSizing } from '../scene';
 import type { IconId } from '../icons';
 import { clipUiLayers, uiLayers } from '../ui';
 import type { UiLayer, UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
+import { createSelect } from '../ui/select';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
 import { renderButton } from '../ui/button';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
@@ -15,19 +17,19 @@ import { surfaceRect } from '../ui/panel';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
 import { createPaintControls } from './paint-controls';
 import { createIconSelector } from './icon-selector';
-import { getNodeProperty, MAX_PROPERTY_VALUE, parsePropertyValue, propertyMinimum, RECT_PROPERTIES } from './properties';
+import { getNodeProperty, parsePropertyValue, propertyMaximum, propertyMinimum, RECT_PROPERTIES } from './properties';
 import type { NodeProperty } from './properties';
 import { layoutPropertiesPanel } from './properties-layout';
 import type { EditorActions } from './view';
 
-const LABELS: Record<NodeProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height', rotation: 'Rotation', cornerRadius: 'Radius', fontSize: 'Font size', lineHeight: 'Line height' };
-const FIELD_LABELS: Record<NodeProperty, string> = { x: 'X', y: 'Y', width: 'W', height: 'H', rotation: '', cornerRadius: '', fontSize: '', lineHeight: '' };
+const LABELS: Record<NodeProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height', rotation: 'Rotation', cornerRadius: 'Radius', fontWeight: 'Font weight', fontSize: 'Font size', lineHeight: 'Line height' };
+const FIELD_LABELS: Record<NodeProperty, string> = { x: 'X', y: 'Y', width: 'W', height: 'H', rotation: '', cornerRadius: '', fontWeight: 'Weight', fontSize: '', lineHeight: '' };
 const FIELD_ICONS: Partial<Record<NodeProperty, IconId>> = { rotation: 'rotation', cornerRadius: 'corner-radius', fontSize: 'text', lineHeight: 'line-height' };
 const SIZING_LABELS: Record<TextSizing, string> = { 'auto-width': 'Auto width', 'auto-height': 'Auto height', fixed: 'Fixed size' };
 
 export function createPropertiesInspector(
   surface: SVGSVGElement,
-  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'setTextSizing' | 'setIcon'>,
+  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'setTextSizing' | 'setIcon' | 'setFontFamily'>,
   layerCount: () => number = () => 3,
   layersExpansion: () => number | boolean = () => 1,
   motion?: Motion,
@@ -40,7 +42,7 @@ export function createPropertiesInspector(
   let offset = 0;
   let panelPress: { pointerId: number; grab?: number; mode?: TextSizing } | undefined;
   let sizingRegions: { mode: TextSizing; bounds: Rect }[] = [];
-  let iconSelectorVisible = false;
+  let selectorVisible = false;
   let hoveredMode: TextSizing | undefined;
   const fills = createInteractionFills(motion);
   const events = new AbortController();
@@ -53,14 +55,21 @@ export function createPropertiesInspector(
         releasePress();
         for (const field of fields.values()) field.finish(true);
         paints.finish();
-        iconSelector.close();
+        selector.close();
       }
       refresh();
     },
   });
   const iconSelector = createIconSelector(surface, actions.setIcon, () => paints.closePicker(true), accordion.content, motion);
-  iconSelector.trigger.addEventListener('focus', () => {
-    const row = iconSelector.fieldBounds;
+  const fontGroup = document.createElement('div');
+  const fontSelector = createSelect(surface, {
+    id: 'editor-property-fontFamily', label: 'Font family', options: fontFamilyOptions,
+    labelStyle: inspectorLabelStyle, semanticParent: fontGroup, motion, onChange: actions.setFontFamily,
+    onOpen: () => paints.closePicker(true),
+  });
+  let selector: typeof iconSelector | typeof fontSelector = iconSelector;
+  for (const control of [iconSelector, fontSelector]) control.trigger.addEventListener('focus', () => {
+    const row = control.fieldBounds;
     if (row) reveal(row);
   }, { signal: events.signal });
   const sizingGroup = document.createElement('div');
@@ -81,10 +90,12 @@ export function createPropertiesInspector(
     sizingGroup.append(input);
     return [mode, input] as const;
   }));
-  const properties = [...RECT_PROPERTIES, 'fontSize', 'lineHeight'] as const;
+  const selectedFamily = () => resolveFontFamily(node?.type === 'text' ? node.fontFamily : undefined);
+  const properties = [...RECT_PROPERTIES, 'fontWeight', 'fontSize', 'lineHeight'] as const;
   const fields = new Map(properties.map((property) => {
     // Keep keyboard traversal in the same order as the geometry rows.
     if (property === 'rotation') accordion.content.append(sizingGroup);
+    if (property === 'fontWeight') accordion.content.append(fontGroup);
     return [property, createNumericField(surface, {
       id: `editor-property-${property}`, motion,
       semanticParent: accordion.content, revealOnFocus: reveal,
@@ -93,8 +104,10 @@ export function createPropertiesInspector(
       accessibleLabel: property === 'cornerRadius' ? 'Corner radius' : property === 'rotation' ? 'Rotation in degrees' : LABELS[property],
       hint: property === 'lineHeight' ? 'Enter pixels or clear for Auto (120% of font size).' : undefined,
       suffix: property === 'rotation' ? '°' : property === 'lineHeight' ? ' px' : undefined,
-      minimum: propertyMinimum(property), maximum: MAX_PROPERTY_VALUE,
-      parse: (text) => parsePropertyValue(text, property),
+      get minimum() { return propertyMinimum(property, selectedFamily()); },
+      get maximum() { return propertyMaximum(property, selectedFamily()); },
+      format: property === 'fontWeight' ? String : undefined,
+      parse: (text) => parsePropertyValue(text, property, selectedFamily()),
       begin: () => actions.beginPropertyEdit(property),
       preview: actions.previewPropertyEdit,
       end: actions.endPropertyEdit,
@@ -129,11 +142,14 @@ export function createPropertiesInspector(
     const displayedNode = visible && (accordion.expanded || accordion.expansion > 0) ? node : undefined;
     if (displayedNode) offset = current.scroll.offset;
     const icon = displayedNode?.type === 'icon' ? displayedNode.iconId : undefined;
-    const selectorBounds = icon && current.iconSelector && current.iconSelector.width > 0 && current.iconSelector.height <= current.clip.height
-      ? current.iconSelector : undefined;
-    iconSelectorVisible = !!selectorBounds && fieldFitsClip(selectorBounds, current.clip);
-    if (!iconSelectorVisible && iconSelector.isOpen) iconSelector.close();
-    iconSelector.update(icon, selectorBounds, disabled, displayedNode?.id);
+    const family = displayedNode?.type === 'text' ? selectedFamily() : undefined;
+    selector = family ? fontSelector : iconSelector;
+    const row = family ? current.fontSelector : current.iconSelector;
+    const selectorBounds = row && row.width > 0 && row.height <= current.clip.height ? row : undefined;
+    selectorVisible = !!selectorBounds && fieldFitsClip(selectorBounds, current.clip);
+    if (!selectorVisible && selector.isOpen) selector.close();
+    iconSelector.update(icon, icon ? selectorBounds : undefined, disabled, displayedNode?.id);
+    fontSelector.update(family, family ? selectorBounds : undefined, disabled, displayedNode?.id);
     sizingRegions = displayedNode?.type === 'text' ? current.sizing.filter(({ bounds }) => fieldFitsClip(bounds, current.clip)) : [];
     sizingGroup.hidden = displayedNode?.type !== 'text';
     for (const [mode, input] of sizingInputs) {
@@ -173,7 +189,7 @@ export function createPropertiesInspector(
 
   return {
     trigger: accordion.trigger,
-    get popupBounds() { return iconSelector.popupBounds ?? paints.popupBounds; },
+    get popupBounds() { return selector.popupBounds ?? paints.popupBounds; },
     update(nextNode: SceneNode | undefined, nextDisabled: boolean, nextEditId?: number, nextVisible = true): void {
       if (node?.id !== nextNode?.id) { offset = 0; hoveredMode = undefined; releasePress(); }
       if (!nextVisible || nextDisabled) releasePress();
@@ -184,19 +200,19 @@ export function createPropertiesInspector(
       semanticPanel.hidden = !visible || !node;
       refresh();
     },
-    hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point) || iconSelector.hitPopup(point)); },
-    hitPopup: (point: Point) => iconSelector.hitPopup(point) || paints.hitPopup(point),
-    get popupLayers(): readonly UiLayer[] { return iconSelector.isOpen ? iconSelector.popupLayers : paints.popupLayers; },
-    clearHover(): void { hoveredMode = undefined; clearFieldHover(); paints.clearHover(); iconSelector.clearHover(); },
+    hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point) || selector.hitPopup(point)); },
+    hitPopup: (point: Point) => selector.hitPopup(point) || paints.hitPopup(point),
+    get popupLayers(): readonly UiLayer[] { return selector.isOpen ? selector.popupLayers : paints.popupLayers; },
+    clearHover(): void { hoveredMode = undefined; clearFieldHover(); paints.clearHover(); selector.clearHover(); },
     handlePointer(event: PointerEvent): boolean {
       const point = pointFromEvent(event);
       if (!visible || !node) return false;
       if (!accordion.expanded) return containsFieldPoint(bounds, point);
-      if (iconSelector.pointerId !== undefined || iconSelector.hitPopup(point)) {
+      if (selector.pointerId !== undefined || selector.hitPopup(point)) {
         hoveredMode = undefined;
         clearFieldHover();
         paints.clearHover();
-        return iconSelector.handlePointer(event);
+        return selector.handlePointer(event);
       }
       hoveredMode = sizingRegions.find(({ bounds }) => containsFieldPoint(bounds, point))?.mode;
       if (panelPress) {
@@ -214,7 +230,7 @@ export function createPropertiesInspector(
       if (paints.pointerId !== undefined || paints.hitPopup(point)) {
         hoveredMode = undefined;
         clearFieldHover();
-        iconSelector.clearHover();
+        selector.clearHover();
         return paints.handlePointer(event);
       }
       const owner = [...fields.values()].find((field) => field.pointerId !== undefined);
@@ -223,10 +239,10 @@ export function createPropertiesInspector(
         hoveredMode = undefined;
         clearFieldHover();
         paints.clearHover();
-        iconSelector.clearHover();
+        selector.clearHover();
         return false;
       }
-      if (iconSelectorVisible && iconSelector.handlePointer(event)) {
+      if (selectorVisible && selector.handlePointer(event)) {
         clearFieldHover();
         paints.clearHover();
         return true;
@@ -237,7 +253,7 @@ export function createPropertiesInspector(
         paints.clearHover();
         return true;
       }
-      if (paints.handlePointer(event)) { if (paints.popupOpen) iconSelector.close(); return true; }
+      if (paints.handlePointer(event)) { if (paints.popupOpen) selector.close(); return true; }
       const inside = node !== undefined && containsFieldPoint(bounds, point);
       if (inside) {
         surface.style.cursor = hoveredMode && !disabled ? 'pointer' : 'default';
@@ -258,13 +274,13 @@ export function createPropertiesInspector(
       return inside;
     },
     handleWheel(event: WheelEvent): boolean {
-      if (iconSelector.handleWheel(event)) return true;
+      if (selector.handleWheel(event)) return true;
       const point = pointFromEvent(event);
       if (!visible || !node || !containsFieldPoint(bounds, point) && !paints.hitPopup(point)) return false;
       event.preventDefault();
       if (!accordion.expanded || paints.hitPopup(point) || disabled || event.ctrlKey || event.metaKey) return true;
       paints.closePicker(true);
-      iconSelector.close();
+      selector.close();
       const { scroll } = getLayout();
       const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 40
         : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.viewport.height : 1);
@@ -295,15 +311,15 @@ export function createPropertiesInspector(
           pressed: panelPress?.mode === mode || input.matches(':active'), focused: input.matches(':focus-visible'), disabled });
         return { ...button, clip: current.clip };
       });
-      const selector = iconSelectorVisible ? iconSelector.fieldLayers({}, current.clip) : [];
-      const body = [...selector, ...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)];
+      const selectorLayers = selectorVisible ? selector.fieldLayers({}, current.clip) : [];
+      const body = [...selectorLayers, ...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)];
       if (accordion.expanded && accordion.expansion === 1) return { ...panel, layers: body };
       const reveal = { ...bounds, y: bounds.y + current.header.height, height: bounds.height - current.header.height };
       return { ...panel, layers: clipUiLayers(body, reveal, accordion.expanded) };
     },
     destroy(): void {
       fills.clear();
-      events.abort(); releasePress(); iconSelector.destroy(); paints.destroy();
+      events.abort(); releasePress(); iconSelector.destroy(); fontSelector.destroy(); paints.destroy();
       for (const field of fields.values()) field.destroy();
       accordion.destroy();
     },

@@ -1258,6 +1258,38 @@ test('text inspector edits size and solid fill and restores rectangle controls o
   assert.equal(element('editor-stroke-toggle').hidden, false);
 });
 
+test('a selected text layer exposes its own family choices and editable variable weight', (t) => {
+  const { editor, surface, pointer, key, element } = setup(t);
+  key('keydown', 't');
+  pointer('pointerdown', 350, 220); pointer('pointerup', 350, 220);
+  const textarea = document.activeElement;
+  textarea.value = 'Title'; emit(textarea, 'input'); emit(textarea, 'keydown', { key: 'Enter', ctrlKey: true });
+  const family = element('editor-property-fontFamily'), weight = element('editor-property-fontWeight');
+  const selected = () => editor.scene.children.at(-1);
+  assert.equal(family.attributes.get('aria-label'), 'Font family');
+  assert.equal(family.value, 'katagami-sans');
+  assert.equal(weight.value, '400');
+  assert.equal(element('editor-property-fontFamily-listbox').children.length, 6);
+  surface.clientHeight = 410; void editor.overlay;
+  family.focus(); emit(family, 'click'); key('keydown', 'ArrowDown');
+  key('keydown', 'Escape');
+  assert.equal(family.value, 'katagami-sans');
+  emit(family, 'click');
+  const row = editor.overlay.layers.flatMap((layer) => layer.rectangles)
+    .find((rect) => rect.id === 'editor-property-fontFamily-row-2');
+  const x = row.x + row.width / 2, y = row.y + row.height / 2;
+  pointer('pointerdown', x, y); pointer('pointerup', x, y);
+  assert.equal(selected().fontFamily, 'katagami-mono');
+  assert.equal(family.attributes.get('aria-expanded'), 'false');
+  weight.focus(); weight.value = '701'; emit(weight, 'input');
+  assert.equal(weight.attributes.get('aria-invalid'), 'true');
+  emit(weight, 'keydown', { key: 'Escape' }); assert.equal(weight.value, '400');
+  weight.focus(); weight.value = '583.25'; emit(weight, 'input'); emit(weight, 'keydown', { key: 'Enter' });
+  assert.equal(weight.value, '583.25'); assert.equal(selected().fontWeight, 583.25);
+  const layer = element('editor-layers').children.find((entry) => entry.dataset.layerId === 'shape');
+  emit(layer, 'click'); assert.equal(family.hidden, true); assert.equal(weight.hidden, true);
+});
+
 test('line height previews, scrubs, and returns to automatic spacing through the text inspector', (t) => {
   const { editor, element, key, pointer, surface } = setup(t);
   key('keydown', 't');

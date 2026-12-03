@@ -6,7 +6,10 @@ import type { Motion } from '../core/motion';
 import type { FrameClock } from '../core/frame-clock';
 import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
 import type { IconId } from '../icons';
-import { sizeTextNode } from '../text-layout';
+import { isFontFamily, normalizeFontWeight, resolveFontFamily } from '../font';
+import type { FontFamilyId } from '../font';
+import { refreshTextBounds, sizeTextNode } from '../text-layout';
+import { fontMetricsRevision, onFontMetricsChange } from '../text-metrics';
 import { toolForKey } from './toolbar-layout';
 import type { EditorTool } from './toolbar-layout';
 import {
@@ -18,7 +21,7 @@ import { createIconNode, createRectNode, createTextNode, duplicateNode, getDrawB
 import { createEditorView } from './view';
 import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
-import { isValidPropertyValue, setNodeProperty } from './properties';
+import { getNodeProperty, isValidPropertyValue, setNodeProperty } from './properties';
 import type { NodeProperty, PropertyValue } from './properties';
 import { isValidAppearanceChange, setAppearance } from './appearance';
 import type { AppearanceChange } from './appearance';
@@ -35,7 +38,7 @@ import { resolveScene, findNode, mapNodes, replaceWorldNodes, removeNodes, selec
   siblingSelection, setChildren, canFrameSelection, frameSelection as wrapSelection,
   canUnframeSelection, unframeSelection as unwrapSelection, canMoveSceneNodes, moveSceneNodes } from './scene-tree';
 
-type Snapshot = { scene: Scene; selectedIds: string[]; scopeId: string | null };
+type Snapshot = { scene: Scene; selectedIds: string[]; scopeId: string | null; fontRevision: number };
 type PanGesture = { pointerId: number; start: Point; original: Camera };
 type MarqueeGesture = {
   pointerId: number; start: Point; current: Point;
@@ -68,6 +71,10 @@ export type Editor = {
 
 export type EditorOptions = { motion?: Motion; clock?: FrameClock };
 
+function refreshNodeBounds(node: SceneNode): SceneNode {
+  return node.type === 'text' ? refreshTextBounds(node) : node;
+}
+
 /** The editor owns a mutable document; selection and gestures stay out of the scene. */
 export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, options: EditorOptions = {}): Editor {
   const initial = structuredClone(initialScene);
@@ -97,12 +104,12 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     select, selectLayers, renameLayer, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
-    previewText, endTextEdit, setTextSizing, setIcon,
+    previewText, endTextEdit, setTextSizing, setFontFamily, setIcon,
   }, options);
   const { surface } = view;
 
   function snapshot(): Snapshot {
-    return { scene: structuredClone(scene), selectedIds: [...selectedIds], scopeId };
+    return { scene: structuredClone(scene), selectedIds: [...selectedIds], scopeId, fontRevision: fontMetricsRevision };
   }
 
   function worldNode(id: string): SceneNode | undefined {
@@ -215,6 +222,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
 
   function restoreDocument(state: Snapshot): void {
     scene = structuredClone(state.scene);
+    if (state.fontRevision !== fontMetricsRevision) scene.children = mapNodes(scene.children, refreshNodeBounds);
     const ids = new Set(state.selectedIds);
     selectedIds = resolveScene(scene).filter(({ node }) => ids.has(node.id)).map(({ node }) => node.id);
     scopeId = state.scopeId && findNode(scene, state.scopeId)?.type === 'frame' ? state.scopeId : null;
@@ -250,6 +258,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (original.type === 'text' || current.type === 'text') {
       return original.type !== 'text' || current.type !== 'text'
         || original.text !== current.text || original.fontSize !== current.fontSize || original.lineHeight !== current.lineHeight
+        || original.fontFamily !== current.fontFamily || original.fontWeight !== current.fontWeight
         || (original.sizing ?? 'auto-width') !== (current.sizing ?? 'auto-width');
     }
     return Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
@@ -300,6 +309,18 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (node?.type !== 'text' || (node.sizing ?? 'auto-width') === sizing) return;
     record(snapshot());
     replaceNode(sizeTextNode({ ...node, sizing }));
+    publish();
+  }
+
+  function setFontFamily(family: FontFamilyId): void {
+    if (!active || tool !== 'select' || gesture || pan || marquee || !isFontFamily(family)) return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (node?.type !== 'text' || resolveFontFamily(node.fontFamily) === family) return;
+    const fontWeight = normalizeFontWeight(family, getNodeProperty(node, 'fontWeight'));
+    record(snapshot());
+    replaceNode(sizeTextNode({ ...node, fontFamily: family, fontWeight }));
     publish();
   }
 
@@ -370,20 +391,24 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   function beginPropertyEdit(property: NodeProperty): boolean {
     if (!active) return false;
     endTextEdit(true);
-    if (gesture || pan || marquee || !selectedNode()) return false;
+    if (gesture || pan || marquee) return false;
     endPropertyEdit(true);
+    const node = selectedNode();
+    if (!node || (property === 'fontWeight' && node.type !== 'text')) return false;
     propertyEdit = {
       id: nextPropertyEditId++, kind: 'geometry', property,
-      original: structuredClone(selectedNode()!), before: snapshot(),
+      original: structuredClone(node), before: snapshot(),
     };
     publish();
     return true;
   }
 
   function previewPropertyEdit(value: PropertyValue): void {
-    if (!active || propertyEdit?.kind !== 'geometry' || !isValidPropertyValue(propertyEdit.property, value)) return;
+    if (!active || propertyEdit?.kind !== 'geometry') return;
+    const { original, property } = propertyEdit;
+    if (!isValidPropertyValue(property, value, original.type === 'text' ? original.fontFamily : undefined)) return;
     // Every preview starts from the original geometry/paint to avoid cumulative drift.
-    replaceNode(setNodeProperty(propertyEdit.original, propertyEdit.property, value));
+    replaceNode(setNodeProperty(original, property, value));
     publish();
   }
 
@@ -664,6 +689,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     endMarquee(false);
     camera = { ...DEFAULT_CAMERA };
     tool = 'select';
+    initial.children = mapNodes(initial.children, refreshNodeBounds);
     if (JSON.stringify(scene) !== JSON.stringify(initial)) {
       record(snapshot());
       scene = structuredClone(initial);
@@ -682,7 +708,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     };
   }
 
-  function gestureSnapping(nodes: readonly SceneNode[], point: Point, event: PointerEvent): NonNullable<Gesture['snapping']> {
+  function gestureSnapping(nodes: readonly SceneNode[], point: Point, event: Pick<PointerEvent, 'altKey' | 'shiftKey'>): NonNullable<Gesture['snapping']> {
     const movingIds = new Set(nodes.map((node) => node.id));
     const viewport = {
       ...screenToWorld(camera, { x: 0, y: 0 }),
@@ -1159,6 +1185,25 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     replaceNodes(nodes.map((node) => translateNode(node, { x: delta.x * amount, y: delta.y * amount })));
     publish();
   }, { signal: events.signal });
+
+  // A downloaded face can change stored auto dimensions as well as the caret's
+  // baseline in a fixed box. Keep the originals used by later edit samples in sync.
+  onFontMetricsChange(() => {
+    const children = mapNodes(scene.children, refreshNodeBounds);
+    const resized = children !== scene.children;
+    if (resized) scene = { ...scene, children };
+    if (propertyEdit) propertyEdit.original = refreshNodeBounds(propertyEdit.original);
+    if (gesture) {
+      gesture.original = refreshNodeBounds(gesture.original);
+      gesture.originals = gesture.originals.map(refreshNodeBounds);
+      const snap = gesture.snapping;
+      if (resized && snap) {
+        gesture.snapping = { ...gestureSnapping(gesture.originals, snap.point, { altKey: snap.alt, shiftKey: snap.shift }),
+          dragged: snap.dragged };
+      }
+    }
+    if (resized || textEdit) publish();
+  }, events.signal);
 
   publish();
   return {

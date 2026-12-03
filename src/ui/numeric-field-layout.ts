@@ -4,8 +4,8 @@ export { rectFitsClip as fieldFitsClip } from '../core/geometry.ts';
 /** The label/icon is a scrub handle inside the field's shared background. */
 export type NumericFieldLayout = { row: Rect; label: Rect; value: Rect };
 
-export function layoutNumericField(row: Rect, placement: 'start' | 'end' = 'start'): NumericFieldLayout {
-  const labelWidth = Math.min(28, Math.max(0, row.width * 0.3));
+export function layoutNumericField(row: Rect, placement: 'start' | 'end' = 'start', maxLabelWidth = 28): NumericFieldLayout {
+  const labelWidth = Math.min(maxLabelWidth, Math.max(0, row.width * 0.3));
   const valueWidth = Math.max(0, row.width - labelWidth);
   return {
     row,

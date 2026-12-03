@@ -3,6 +3,7 @@ import type { Color } from './core/color';
 import type { Paint, SolidPaint } from './core/paint';
 import type { Stroke } from './core/stroke';
 import type { IconId } from './icons/index.ts';
+import type { FontFamilyId } from './font.ts';
 
 /** Offsets and blur are measured in the casting rectangle's local pixels. */
 export type DropShadow = {
@@ -53,6 +54,9 @@ export type TextSizing = typeof TEXT_SIZING_MODES[number];
 export type TextNode = NodeBounds & {
   type: 'text';
   text: string;
+  /** Omitted family and weight resolve to Katagami Sans Regular. */
+  fontFamily?: FontFamilyId;
+  fontWeight?: number;
   fontSize: number;
   /** Baseline spacing in local CSS pixels. Omit for automatic spacing at 120% of the font size. */
   lineHeight?: number;

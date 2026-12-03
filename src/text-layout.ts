@@ -1,11 +1,11 @@
-import { defaultFont } from './font.ts';
+import { fontForFamily, normalizeFontWeight, resolveFontFamily } from './font.ts';
 import type { TextNode } from './scene.ts';
 import type { Rect } from './core/geometry.ts';
 import { AUTO_LINE_HEIGHT_RATIO, fontMetricsRevision, measureFontBox, measureTextRun } from './text-metrics.ts';
 
 export { measureTextRun };
 
-type TextContent = Pick<TextNode, 'text' | 'fontSize' | 'lineHeight' | 'sizing'> & { width?: number };
+type TextContent = Pick<TextNode, 'text' | 'fontSize' | 'fontFamily' | 'fontWeight' | 'lineHeight' | 'sizing'> & { width?: number };
 type TextLayout = Pick<TextNode, 'text' | 'fontSize'> & {
   wrapWidth?: number;
   requestedLineHeight?: number;
@@ -118,13 +118,14 @@ function rangeWrappedLines(text: string, font: string, lineHeight: number, width
 /** Trim only the first and last edges. Interior lines, including blank ones, retain their full advance. */
 export function layoutText(node: TextContent): TextLayout {
   const wrapWidth = node.sizing === 'auto-height' || node.sizing === 'fixed' ? node.width : undefined;
+  const family = resolveFontFamily(node.fontFamily);
+  const font = fontForFamily(family, node.fontSize, normalizeFontWeight(family, node.fontWeight));
   const cached = layouts.get(node) ?? lastLayout;
   if (cached && cached.fontRevision === fontMetricsRevision && cached.text === node.text
-    && cached.fontSize === node.fontSize && cached.requestedLineHeight === node.lineHeight && cached.wrapWidth === wrapWidth) {
+    && cached.font === font && cached.requestedLineHeight === node.lineHeight && cached.wrapWidth === wrapWidth) {
     layouts.set(node, cached);
     return cached;
   }
-  const font = defaultFont(node.fontSize);
   const fontBox = measureFontBox(font, node.lineHeight);
   const { capHeight } = fontBox;
   const lineHeight = fontBox.lineHeight ?? getTextLineHeight(node);
@@ -187,4 +188,11 @@ export function sizeTextNode(node: Omit<TextNode, 'width' | 'height'> & Partial<
     height: node.sizing === 'fixed' ? node.height ?? layout.height : layout.height };
   layouts.set(sized, layout);
   return sized;
+}
+
+/** Reflow automatic dimensions after font loading while preserving unaffected scene branches. */
+export function refreshTextBounds(node: TextNode): TextNode {
+  if (node.sizing === 'fixed') return node;
+  const sized = sizeTextNode(node);
+  return sized.width === node.width && sized.height === node.height ? node : sized;
 }

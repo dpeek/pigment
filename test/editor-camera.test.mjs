@@ -118,6 +118,44 @@ function fixture(t, scene = initialScene) {
   return { editor, view, surface, window, pointer, windowPointer, key, wheel, drag, zoom2 };
 }
 
+test('layer font edits retain fixed bounds, cancel drafts and undo a family change with its weight clamp', (t) => {
+  const text = { type: 'text', id: 'text', x: 310, y: 100, width: 100, height: 30, sizing: 'fixed',
+    text: 'Sample', fontSize: 16, fill: initialScene.background };
+  const { editor, view } = fixture(t, { ...initialScene, children: [...initialScene.children, text] });
+  const { actions } = view;
+  const layer = () => findNode(editor.scene, 'text');
+  actions.select('text');
+  actions.setFontFamily('katagami-sans');
+  assert.equal(view.state.canUndo, false, 'choosing the implicit default is a no-op');
+  actions.beginPropertyEdit('fontWeight');
+  actions.previewPropertyEdit(485);
+  actions.previewPropertyEdit(637.5);
+  assert.equal(layer().fontWeight, 637.5);
+  actions.endPropertyEdit(false);
+  assert.deepEqual(layer(), text);
+  actions.beginPropertyEdit('fontWeight');
+  actions.previewPropertyEdit(815.5);
+  actions.endPropertyEdit(true);
+  actions.setFontFamily('katagami-mono');
+  assert.deepEqual(layer(), { ...text, fontFamily: 'katagami-mono', fontWeight: 700 });
+  actions.undo();
+  assert.deepEqual(layer(), { ...text, fontWeight: 815.5 });
+  actions.undo();
+  assert.deepEqual(layer(), text);
+  assert.equal(view.state.canUndo, false);
+  actions.redo();
+  actions.redo();
+  actions.beginPropertyEdit('fontWeight');
+  actions.previewPropertyEdit(587.25);
+  actions.previewPropertyEdit(701);
+  assert.equal(layer().fontWeight, 587.25, 'an invalid draft keeps the last valid preview');
+  actions.endPropertyEdit(true);
+  actions.select('shape');
+  assert.equal(actions.beginPropertyEdit('fontWeight'), false);
+  actions.setFontFamily('katagami-serif');
+  assert.deepEqual(layer(), { ...text, fontFamily: 'katagami-mono', fontWeight: 587.25 });
+});
+
 test('Space-drag preserves selection and history, even when Space is released before the pointer', (t) => {
   const { editor, view, surface, pointer, key, wheel } = fixture(t);
   pointer('pointerdown', 200, 160);
