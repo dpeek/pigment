@@ -55,7 +55,10 @@ function setup(t, items = options, initial = items[0]?.value, popupViewport, mot
   setMaxListeners(1000);
   const globals = { Element: ElementStub, window: new EventTarget(), document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
-  }, OffscreenCanvas: class { getContext() { return { measureText: (text) => ({ width: text.length * 6 }) }; } } };
+  }, OffscreenCanvas: class { getContext() { return { measureText(text) {
+    const size = Number(this.font.match(/([\d.]+)px/)[1]);
+    return { width: text.length * 6, actualBoundingBoxAscent: size * 0.72 };
+  } }; } } };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, globals);
   const surface = new ElementStub('svg'), changes = [], opens = [];
@@ -143,6 +146,18 @@ test('an open select uses the control radius for its field and the list item rad
     assert.equal(select.layers[0].rectangles[0].cornerRadius, 14);
     assert.deepEqual(rows().map((row) => row.rectangles[0].cornerRadius), options.map(() => radius));
   }
+});
+
+test('selected options keep their check while the active option controls row highlighting', (t) => {
+  const { open, key, rows } = setup(t);
+  open();
+  key('ArrowDown');
+  const [selected, active] = rows();
+  assert.equal(selected.rectangles[0].fill.color, themeColor('surface'));
+  assert.equal(active.rectangles[0].fill.color, themeColor('hover'));
+  assert.equal(selected.icons.at(-1).source, iconCatalog.check);
+  assert.equal(selected.icons.at(-1).color, themeColor('accent'));
+  assert.equal(selected.labels[0].x, rows()[2].labels[0].x, 'the check slot is reserved on unselected text rows too');
 });
 
 test('the field and option rows resolve padding and icon gaps from the label size', (t) => {

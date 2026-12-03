@@ -42,6 +42,7 @@ export const UI_SHADOWS = {
   },
   invalid: { ...controlGlow, color: { r: 1, g: 0.35, b: 0.35, a: 0.55 } },
   panel: DEFAULT_DROP_SHADOW,
+  glass: { offsetX: 0, offsetY: 2, blur: 10, color: { r: 0, g: 0, b: 0, a: 0.12 } },
   tooltip: { offsetX: 0, offsetY: 2, blur: 6, color: { r: 0, g: 0, b: 0, a: 0.26 } },
 } as const satisfies Record<string, DropShadow>;
 

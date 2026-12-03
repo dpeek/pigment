@@ -1,5 +1,5 @@
 import type { Point, Rect } from '../core/geometry';
-import { appContentBounds, appSidebarBounds } from '../app-layout';
+import { appContentBounds } from '../app-layout';
 import { worldToScreen } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { SnapGuide } from '../core/snapping';
@@ -11,8 +11,8 @@ import type { UiOverlay } from '../ui';
 import { getNodeMetrics, getRectCorners, getRectEdgeCenters, pickResizeEdge } from './geometry';
 import type { Corner, Edge } from './geometry';
 import { createToolbar } from './toolbar';
+import { createZoomToolbar } from './zoom-toolbar';
 import type { EditorOptions } from './editor';
-import { containsPoint } from './toolbar-layout';
 import type { EditorTool } from './toolbar-layout';
 import { createLayersPanel } from './layers-panel';
 import { createPropertiesInspector } from './properties-inspector';
@@ -41,6 +41,9 @@ export type EditorActions = {
   undo(): void;
   redo(): void;
   reset(): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  resetZoom(): void;
   previewText(text: string): void;
   endTextEdit(commit: boolean): void;
   setTextSizing(sizing: TextSizing): void;
@@ -103,24 +106,27 @@ function move(element: SVGElement, point: Point): void {
 
 export function createEditorView(actions: EditorActions, options: EditorOptions = {}): EditorView {
   const surface = document.querySelector<SVGSVGElement>('#editor-surface')!;
+  let toolbarState: EditorViewState | undefined;
+  let zoom = 1;
   const toolbar = createToolbar(surface, actions, options.motion);
-  const layers = createLayersPanel(surface, actions, options);
+  const zoomToolbar = createZoomToolbar(surface, actions, options.motion);
+  const layers = createLayersPanel(surface, actions, options, (dragging) => {
+    if (toolbarState) toolbar.update(toolbarState, dragging);
+    zoomToolbar.update(zoom, dragging || toolbarState?.gesture !== null);
+  });
   const layerCount = () => layers.visibleRowCount;
   const layersExpansion = () => layers.expansion;
   const properties = createPropertiesInspector(surface, actions, layerCount, layersExpansion, options.motion);
   const arrangement = createArrangementPanel(surface, actions, layerCount, layersExpansion, options.motion);
-  const controls = [toolbar, properties, arrangement, layers];
+  const controls = [toolbar, zoomToolbar, properties, arrangement, layers];
   const events = new AbortController();
-  const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!];
+  const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
   let propertyNode: SceneNode | undefined;
   let textInput: ReturnType<typeof openTextInput> | undefined;
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
   let active = true;
-  function hitSidebar(point: Point): boolean {
-    return active && containsPoint(appSidebarBounds(surface.clientWidth, surface.clientHeight), point);
-  }
   function pointFromEvent(event: MouseEvent): Point {
     const bounds = surface.getBoundingClientRect();
     return {
@@ -145,7 +151,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     }
   }
   layers.trigger.addEventListener('click', updateProperties, { signal: events.signal });
-  for (const panel of [layers, properties]) {
+  for (const panel of [layers, properties, arrangement]) {
     panel.trigger.addEventListener('wheel', (event) => {
       if (!pointerOwner && !event.ctrlKey && !event.metaKey) panel.handleWheel(event);
       event.preventDefault();
@@ -246,9 +252,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     const width = surface.clientWidth;
     const height = surface.clientHeight;
     const occluders = [...external, ...uiLayers(overlay).flatMap((layer) => layer.rectangles)
-      .filter((rect) => ['ui-toolbar', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel'].includes(rect.id)
+      .filter((rect) => ['ui-toolbar', 'ui-toolbar-secondary', 'ui-zoom-toolbar', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel'].includes(rect.id)
         || rect.id.endsWith('-select-popup'))];
-    const size = `${width},${height};${occluders.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height}`).join(';')}`;
+    const radius = (rect: Rect) => 'cornerRadius' in rect && typeof rect.cornerRadius === 'number' ? rect.cornerRadius : 0;
+    const size = `${width},${height};${occluders.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height},${radius(rect)}`).join(';')}`;
     if (size === clipSize) return;
     clipSize = size;
     // Black rectangles form a union, so overlapping panels never expose handles.
@@ -264,6 +271,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     maskOccluders.replaceChildren(...occluders.map((rect) => svg('rect', {
       x: String(rect.x), y: String(rect.y),
       width: String(rect.width), height: String(rect.height),
+      rx: String(radius(rect)), ry: String(radius(rect)),
     })));
   }
   return {
@@ -283,10 +291,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       updateHeaderHits();
       return {
         rectangles: [], labels: [], icons: [],
-        layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay), ...properties.popupLayers],
+        layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay), ...uiLayers(zoomToolbar.overlay), ...properties.popupLayers],
       };
     },
-    hitUi: (point) => controls.some((control) => control.hit(point)) || hitSidebar(point),
+    hitUi: (point) => active && controls.some((control) => control.hit(point)),
     handleUiPointer(event) {
       const wasCaptured = pointerOwner !== undefined;
       // Keep a captured press with its original control when crossing other UI.
@@ -298,20 +306,11 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
         if (event.type !== 'pointerup') return true;
         // A release over another panel should immediately adopt its hover/cursor.
       }
-      const ordered = properties.hitPopup(pointFromEvent(event)) ? [properties, toolbar, arrangement, layers] : controls;
+      const ordered = properties.hitPopup(pointFromEvent(event)) ? [properties, toolbar, zoomToolbar, arrangement, layers] : controls;
       for (const control of ordered) {
         if (!control.handlePointer(event)) continue;
         for (const other of controls) if (other !== control) other.clearHover();
         if (event.type === 'pointerdown') pointerOwner = { control, pointerId: event.pointerId };
-        return true;
-      }
-      if (hitSidebar(pointFromEvent(event))) {
-        for (const control of controls) control.clearHover();
-        surface.style.cursor = 'default';
-        if (event.type === 'pointerdown') {
-          event.preventDefault();
-          surface.focus({ preventScroll: true });
-        }
         return true;
       }
       return wasCaptured;
@@ -321,13 +320,12 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       // A captured UI press never moves the document camera. Pinch/modified
       // wheel over controls also stays local rather than zooming the browser.
       if (!pointerOwner && properties.hitPopup(point)) return properties.handleWheel(event);
-      if (pointerOwner || toolbar.hit(point)
+      if (pointerOwner || toolbar.hit(point) || zoomToolbar.hit(point)
         || ((event.ctrlKey || event.metaKey) && layers.hit(point))) {
         event.preventDefault();
         return true;
       }
       if (properties.handleWheel(event) || arrangement.handleWheel(event) || layers.handleWheel(event)) return true;
-      if (hitSidebar(point)) { event.preventDefault(); return true; }
       return false;
     },
     clearUiHover() { for (const control of controls) control.clearHover(); },
@@ -337,7 +335,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       const controlState = active ? state : {
         ...state, gesture: 'pan' as const, hasSelection: false, selectionCount: 0,
       };
-      toolbar.update(controlState);
+      toolbarState = controlState;
+      zoom = camera.zoom;
+      toolbar.update(controlState, layers.isDragging);
+      zoomToolbar.update(zoom, controlState.gesture !== null || layers.isDragging);
       layers.update(scene, selectedIds, controlState);
       arrangement.update(controlState);
       const nodes = selectionRoots(scene, selectedIds).map(({ world }) => world);
@@ -428,10 +429,12 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       events.abort();
       textInput?.close();
       pointerOwner = undefined;
+      toolbarState = undefined;
+      layers.destroy();
       toolbar.destroy();
+      zoomToolbar.destroy();
       properties.destroy();
       arrangement.destroy();
-      layers.destroy();
       definitions.remove();
       selection.remove();
       marquee.remove();

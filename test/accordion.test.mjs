@@ -23,9 +23,14 @@ class ElementStub extends EventTarget {
 }
 
 function stubDocument(t) {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const previous = new Map(['document', 'OffscreenCanvas'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   globalThis.document = { createElement: (tag) => new ElementStub(tag), activeElement: null };
-  t.after(() => { if (previous) Object.defineProperty(globalThis, 'document', previous); else delete globalThis.document; });
+  globalThis.OffscreenCanvas = class { getContext() { return { measureText(text) { return { width: text.length * 7 }; } }; } };
+  t.after(() => {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor); else delete globalThis[name];
+    }
+  });
 }
 
 test('a disclosure controls its own section, restores focus on collapse and retains its state while hidden', (t) => {
@@ -142,35 +147,93 @@ test('a header above the viewport can move visible content, and focusing the bod
   section.destroy();
 });
 
-test('header presses retarget the visible hover fill while focus is immediate', (t) => {
+test('header hover and presses animate independently of the expanded panel while focus is immediate', (t) => {
   stubDocument(t);
   let now = 0, requests = 0;
   const motion = createMotion(() => requests++, () => now);
   const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', motion });
-  const bounds = { x: 0, y: 0, width: 16, height: 32 };
-  section.update(bounds);
-  const rect = () => section.layer.rectangles[0];
+  const bounds = { x: 0, y: 0, width: 180, height: 32 };
+  const panel = { ...bounds, height: 160 };
+  section.update(bounds, bounds, undefined, panel);
+  const rect = () => {
+    const layer = section.layer;
+    assert.deepEqual(layer.rectangles[0].fill.color, themeColor('surface'));
+    assert.equal(layer.rectangles[0].height, panel.height);
+    const header = layer.rectangles.find((rect) => rect.id === 'sample-header');
+    assert.deepEqual({ x: header.x, y: header.y, width: header.width, height: header.height }, bounds);
+    return header;
+  };
   const states = new Set();
   section.trigger.matches = (selector) => states.has(selector);
-  assert.deepEqual(rect().fill.color, themeColor('field-background'));
+  assert.equal(rect().fill.color.a, 0);
   states.add(':hover');
   rect();
   motion.sample(now = 50);
   const hover = rect().fill.color;
   assert.notDeepEqual(hover, themeColor('hover'));
-  assert.notDeepEqual(hover, themeColor('field-background'));
+  assert.notDeepEqual(hover, themeColor('surface'));
   states.add(':active');
   states.add(':focus-visible');
   assert.deepEqual(rect().fill.color, hover);
-  assert.ok(rect().stroke);
+  assert.ok(section.layer.rectangles.find((rect) => rect.id === 'sample-focus').stroke);
   motion.sample(now += 60);
   assert.deepEqual(rect().fill.color, themeColor('pressed'));
   states.clear();
+  rect();
+  motion.sample(now += 110);
+  assert.equal(rect().fill.color.a, 0);
+  states.add(':hover');
   rect();
   section.update(bounds, bounds, { ...bounds, y: 200 });
   const afterClip = requests;
   motion.sample(now += 30);
   assert.equal(requests, afterClip);
+  section.destroy();
+});
+
+test('one rounded surface follows the displayed body while trigger hit areas and focus stay on the header', (t) => {
+  stubDocument(t);
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const section = createAccordion(document.createElement('div'), {
+    id: 'section-trigger', surfaceId: 'section-panel', label: 'Section', shadow: 'panel', motion,
+  });
+  const header = { x: 20, y: 40, width: 180, height: 32 };
+  const native = { ...header, x: 0, y: 100 };
+  const update = () => section.update(header, native, undefined, { ...header, height: header.height + section.expansion * 90 });
+  const surface = () => section.layer.rectangles.find((rect) => rect.id === 'section-panel');
+  update();
+  assert.equal(surface().height, header.height);
+  assert.equal(surface().cornerRadius, 10);
+  assert.equal(surface().shadow, 'panel');
+  assert.deepEqual(surface().fill.color, themeColor('surface'));
+  const labelY = section.layer.labels[0].y;
+  section.setExpanded(true);
+  motion.sample(now = 60);
+  update();
+  const intermediate = surface();
+  assert.ok(intermediate.height > header.height && intermediate.height < header.height + 90);
+  assert.equal(section.trigger.style.top, '100px');
+  assert.equal(section.trigger.style.height, '32px');
+  assert.equal(section.layer.labels[0].y, labelY);
+  section.trigger.matches = (selector) => selector === ':focus-visible';
+  const headerRect = section.layer.rectangles.find((rect) => rect.id === 'section-trigger-header');
+  assert.deepEqual({ x: headerRect.x, y: headerRect.y, width: headerRect.width, height: headerRect.height }, header);
+  assert.equal(headerRect.fill.color.a, 0, 'idle headers leave the shared background visible');
+  assert.equal(headerRect.shadow, undefined);
+  const focus = section.layer.rectangles.find((rect) => rect.id === 'section-trigger-focus');
+  assert.deepEqual({ x: focus.x, y: focus.y, width: focus.width, height: focus.height }, header);
+  assert.equal(focus.fill, undefined);
+  section.setExpanded(false);
+  update();
+  assert.equal(surface().height, intermediate.height);
+  motion.sample(now += 140);
+  update();
+  assert.equal(surface().height, header.height);
+  section.update({ ...header, width: 12 });
+  assert.equal(surface().cornerRadius, 6);
+  section.update(undefined);
+  assert.deepEqual(section.layer, { rectangles: [], labels: [], icons: [] });
   section.destroy();
 });
 

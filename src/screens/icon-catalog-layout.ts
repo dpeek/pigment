@@ -2,7 +2,7 @@ import type { Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
-import { appContentBounds } from '../app-layout.ts';
+import { appNavigationContentBounds } from '../app-layout.ts';
 
 export type CatalogCell = { index: number; bounds: Rect; icon: Rect; label: Rect };
 export type IconCatalogLayout = {
@@ -19,7 +19,7 @@ export function layoutIconCatalog(width: number, height: number, count: number, 
   width = Number.isFinite(width) ? Math.max(0, width) : 0;
   height = Number.isFinite(height) ? Math.max(0, height) : 0;
   count = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
-  const viewport = appContentBounds(width, height);
+  const viewport = appNavigationContentBounds(width, height);
   const margin = Math.min(viewport.width / 2, viewport.width < 480 ? 16 : 28);
   const gridWidth = Math.min(1032, Math.max(0, viewport.width - margin * 2));
   const columns = Math.max(1, Math.min(6, Math.floor((gridWidth + GAP) / (148 + GAP))));
@@ -40,7 +40,8 @@ export function layoutIconCatalog(width: number, height: number, count: number, 
   const measured = measureLayout(tree);
   const scroll = layoutScrollContainer(viewport, measured.height + margin * 2,
     Number.isFinite(offset) ? offset : 0);
-  const result = layout(tree, { x: viewport.x + (viewport.width - gridWidth) / 2, y: margin - scroll.offset, width: gridWidth, height: measured.height });
+  const result = layout(tree, { x: viewport.x + (viewport.width - gridWidth) / 2,
+    y: viewport.y + margin - scroll.offset, width: gridWidth, height: measured.height });
   const cells = Array.from({ length: count }, (_, index) => ({
     index,
     bounds: findLayout(result, `cell-${index}`).bounds,

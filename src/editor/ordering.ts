@@ -3,6 +3,22 @@ import type { SceneNode } from '../scene.ts';
 export const ORDERING_ACTIONS = ['bring-forward', 'send-backward', 'bring-to-front', 'send-to-back'] as const;
 export type OrderingAction = typeof ORDERING_ACTIONS[number];
 
+export const LAYER_ORDER_ACTIONS: readonly OrderingAction[] = ['send-to-back', 'send-backward', 'bring-forward', 'bring-to-front'];
+export const LAYER_ORDER_LABELS: Record<OrderingAction, string> = {
+  'send-to-back': 'Send to back', 'send-backward': 'Send backward',
+  'bring-forward': 'Bring forward', 'bring-to-front': 'Bring to front',
+};
+
+export function isOrderingAction(action: string): action is OrderingAction {
+  return Object.hasOwn(LAYER_ORDER_LABELS, action);
+}
+
+export function layerOrderShortcut(action: OrderingAction, apple: boolean): string {
+  const bracket = action === 'send-to-back' || action === 'send-backward' ? '[' : ']';
+  const extreme = action === 'send-to-back' || action === 'bring-to-front';
+  return apple ? `${extreme ? '⇧' : ''}⌘${bracket}` : `Ctrl+${extreme ? 'Shift+' : ''}${bracket}`;
+}
+
 /** Move layers to an original painter-order boundary, before removing the moving layers. */
 export function moveNodes(nodes: readonly SceneNode[], ids: readonly string[], insertionIndex: number): SceneNode[] {
   if (!Number.isInteger(insertionIndex) || insertionIndex < 0 || insertionIndex > nodes.length) return [...nodes];

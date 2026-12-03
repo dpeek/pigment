@@ -1,58 +1,29 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { containsPoint } from './toolbar-layout.ts';
-import { layoutEditorPanels, layoutEditorPanelHeader, layoutEditorPanelBody, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE, LAYER_ORDER_HEIGHT } from './panel-layout.ts';
+import { layoutEditorPanels, layoutEditorPanelHeader, layoutEditorPanelBody, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
-import type { OrderingAction } from './ordering.ts';
 
 export { LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 
 export type LayersLayout = {
   panel: Rect;
   header: Rect;
-  orderingClip: Rect;
-  orderingButtons: (Rect & { action: OrderingAction })[];
   scroll: ScrollContainer;
   rowClip: Rect;
   rowsWidth: number;
   rowCount: number;
 };
 
-export const LAYER_ORDER_ACTIONS: readonly OrderingAction[] = ['send-to-back', 'send-backward', 'bring-forward', 'bring-to-front'];
-export const LAYER_ORDER_LABELS: Record<OrderingAction, string> = {
-  'send-to-back': 'Send to back', 'send-backward': 'Send backward',
-  'bring-forward': 'Bring forward', 'bring-to-front': 'Bring to front',
-};
-
-export function layerOrderShortcut(action: OrderingAction, apple: boolean): string {
-  const bracket = action === 'send-to-back' || action === 'send-backward' ? '[' : ']';
-  const extreme = action === 'send-to-back' || action === 'bring-to-front';
-  return apple ? `${extreme ? '⇧' : ''}⌘${bracket}` : `Ctrl+${extreme ? 'Shift+' : ''}${bracket}`;
-}
-
 /** First sidebar panel with a fixed heading above its clipped row viewport. */
 export function layoutLayers(viewportWidth: number, viewportHeight: number, rowCount: number, offset: number, expansion: number | boolean = 1): LayersLayout {
   const contentHeight = Math.max(0, rowCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
   const { layers: panel, openLayersHeight } = layoutEditorPanels(viewportWidth, viewportHeight, rowCount, Infinity, expansion);
   const header = layoutEditorPanelHeader(panel);
-  const body = layoutEditorPanelBody(expansion ? { ...panel, height: openLayersHeight } : panel);
-  const bottom = panel.y + panel.height;
-  const orderHeight = Math.min(LAYER_ORDER_HEIGHT, body.height);
-  const orderingClip = { ...body, height: Math.max(0, Math.min(orderHeight, bottom - body.y)) };
-  const gap = Math.min(4, body.width / 3);
-  const buttonWidth = Math.max(0, (body.width - 3 * gap) / 4);
-  const orderingButtons = LAYER_ORDER_ACTIONS.map((action, index) => ({
-    action, x: body.x + index * (buttonWidth + gap), y: body.y, width: buttonWidth, height: 32,
-  }));
-  const viewport = { ...body, y: body.y + orderHeight, height: body.height - orderHeight };
+  const viewport = layoutEditorPanelBody(expansion ? { ...panel, height: openLayersHeight } : panel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
-  const rowClip = bottom >= viewport.y + viewport.height ? viewport : { ...viewport, height: Math.max(0, bottom - viewport.y) };
-  return { panel, header, orderingClip, orderingButtons, scroll, rowClip, rowsWidth: Math.max(0, viewport.width - (scroll.track ? 12 : 0)), rowCount };
-}
-
-export function pickLayerOrderButton(layout: LayersLayout, point: Point): OrderingAction | undefined {
-  return containsPoint(layout.orderingClip, point)
-    ? layout.orderingButtons.find((button) => button.height <= layout.orderingClip.height && containsPoint(button, point))?.action : undefined;
+  const rowClip = { ...viewport, height: Math.min(viewport.height, layoutEditorPanelBody(panel).height) };
+  return { panel, header, scroll, rowClip, rowsWidth: Math.max(0, viewport.width - (scroll.track ? 12 : 0)), rowCount };
 }
 
 export function layerRowBounds(layout: LayersLayout, index: number): Rect {

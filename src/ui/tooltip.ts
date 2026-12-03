@@ -1,5 +1,6 @@
 import { fontForRole } from './typography.ts';
 import type { Rect } from '../core/geometry.ts';
+import type { Motion, ScalarTransition } from '../core/motion.ts';
 import { appContentBounds } from '../app-layout.ts';
 import type { UiOverlay } from '../ui.ts';
 import { fitLabel, measureText } from './text.ts';
@@ -22,22 +23,29 @@ export type TooltipTarget = {
 
 const OPEN_DELAY = 400;
 const CLOSE_DELAY = 150;
+const MOVE_DURATION = 140;
 const HINT_LINE_HEIGHT = 16;
 const GAP = 8;
 const EDGE_MARGIN = 8;
-const TEXT_PADDING = 8;
-const VERTICAL_PADDING = 6;
+const TEXT_PADDING = 12;
+const VERTICAL_PADDING = 8;
 const SHORTCUT_GAP = 6;
 const SIDES: Record<Side, Side[]> = {
   top: ['top', 'bottom', 'right', 'left'], bottom: ['bottom', 'top', 'right', 'left'],
   right: ['right', 'left', 'bottom', 'top'], left: ['left', 'right', 'bottom', 'top'],
 };
 
+function insetViewport(viewport: Rect): Rect {
+  const insetX = Math.min(EDGE_MARGIN, viewport.width / 2), insetY = Math.min(EDGE_MARGIN, viewport.height / 2);
+  return { x: viewport.x + insetX, y: viewport.y + insetY,
+    width: viewport.width - insetX * 2, height: viewport.height - insetY * 2 };
+}
+
 /** Keep the surface inside the viewport, preferring a side that clears its anchor. */
 export function placeTooltip(viewport: Rect, anchor: Rect, size: Size, preferred: Side = 'top'): Rect {
-  const insetX = Math.min(EDGE_MARGIN, viewport.width / 2), insetY = Math.min(EDGE_MARGIN, viewport.height / 2);
-  const left = viewport.x + insetX, top = viewport.y + insetY;
-  const right = viewport.x + viewport.width - insetX, bottom = viewport.y + viewport.height - insetY;
+  const area = insetViewport(viewport);
+  const left = area.x, top = area.y;
+  const right = left + area.width, bottom = top + area.height;
   const width = Math.min(Math.ceil(size.width), right - left), height = Math.min(Math.ceil(size.height), bottom - top);
   const centerX = anchor.x + (anchor.width - width) / 2, centerY = anchor.y + (anchor.height - height) / 2;
   const clampX = (x: number) => Math.max(left, Math.min(x, right - width));
@@ -59,15 +67,20 @@ export function placeTooltip(viewport: Rect, anchor: Rect, size: Size, preferred
 }
 
 /** An open tooltip follows the next hovered control, including across short gaps. */
-export function createTooltipController(events: Window, signal: AbortSignal) {
+export function createTooltipController(events: Window, signal: AbortSignal, motion?: Motion) {
   let input: 'pointer' | 'keyboard' | undefined = 'keyboard';
   let pressed = false;
   let pending: string | undefined, visible: string | undefined, dismissed: string | undefined;
   let showAt = 0, hideAt: number | undefined;
+  let position: { x: ScalarTransition; y: ScalarTransition } | undefined;
   function reset(): void {
     pending = visible = dismissed = undefined;
     hideAt = undefined;
+    position?.x.destroy();
+    position?.y.destroy();
+    position = undefined;
   }
+  signal.addEventListener('abort', reset, { once: true });
   const capture = { capture: true, signal };
   for (const type of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel'] as const) {
     events.addEventListener(type, (event) => {
@@ -117,8 +130,38 @@ export function createTooltipController(events: Window, signal: AbortSignal) {
     visible = target.id;
     return target;
   }
+
+  function render(target: TooltipTarget, width: number, height: number,
+    measure = measureText, measuredCapHeight?: number): UiOverlay {
+    const drawing = renderTooltip(target, width, height, measure, measuredCapHeight);
+    if (!motion) return drawing;
+    const panel = drawing.rectangles[0];
+    if (!position) position = { x: motion.scalar(panel.x), y: motion.scalar(panel.y) };
+    else {
+      const viewport = insetViewport(appContentBounds(width, height));
+      const x = Math.max(viewport.x, Math.min(position.x.value, viewport.x + viewport.width - panel.width));
+      const y = Math.max(viewport.y, Math.min(position.y.value, viewport.y + viewport.height - panel.height));
+      // A wider label or smaller viewport can invalidate the previous position.
+      // Retarget from the clamped displayed origin so every moving frame still fits.
+      if (x !== position.x.value) position.x.to(x, 0);
+      if (y !== position.y.value) position.y.to(y, 0);
+      position.x.to(panel.x, MOVE_DURATION);
+      position.y.to(panel.y, MOVE_DURATION);
+    }
+    const dx = position.x.value - panel.x, dy = position.y.value - panel.y;
+    if (dx === 0 && dy === 0) return drawing;
+    return {
+      ...drawing,
+      rectangles: drawing.rectangles.map((rect) => ({ ...rect, x: rect.x + dx, y: rect.y + dy })),
+      layers: drawing.layers?.map((layer) => ({
+        ...layer,
+        clip: layer.clip && { ...layer.clip, x: layer.clip.x + dx, y: layer.clip.y + dy },
+        labels: layer.labels.map((label) => ({ ...label, x: label.x + dx, y: label.y + dy })),
+      })),
+    };
+  }
   return {
-    resolve, reset,
+    resolve, render, reset,
     get nextDeadline(): number | undefined { return pending !== undefined ? showAt : hideAt; },
   };
 }
@@ -128,9 +171,7 @@ export function renderTooltip(target: TooltipTarget, viewportWidth: number, view
   measure = measureText, measuredCapHeight?: number): UiOverlay {
   const font = fontForRole('body', 12);
   const capHeight = measuredCapHeight ?? measureFontBox(font).capHeight;
-  const content = appContentBounds(viewportWidth, viewportHeight);
-  // Dock buttons can use the space above or below the dock itself on a narrow canvas.
-  const viewport = target.anchor.x < content.x ? { ...content, x: 0, width: content.x + content.width } : content;
+  const viewport = appContentBounds(viewportWidth, viewportHeight);
   const availableWidth = Math.max(0, viewport.width - 2 * (EDGE_MARGIN + TEXT_PADDING));
   const labelWidth = measure(target.label, font);
   let shortcut = target.shortcut;
@@ -150,7 +191,9 @@ export function renderTooltip(target: TooltipTarget, viewportWidth: number, view
   if (shortcut) labels.push({ text: shortcut, font, x: x + measure(label, font) + SHORTCUT_GAP, y, color: UI_MUTED_COLOR });
   if (target.hint) labels.push({ text: fitLabel(target.hint, innerWidth, font, measure), font, x, y: y + lineSpacing, color: UI_MUTED_COLOR });
   return {
-    rectangles: [surfaceRect('ui-tooltip', panel, 6, 'tooltip')], labels: [], icons: [],
+    rectangles: [{ ...surfaceRect('ui-tooltip', panel, 6, 'tooltip'),
+      fill: { type: 'solid', color: { r: 0, g: 0, b: 0, a: 0.8 } },
+    }], labels: [], icons: [],
     layers: [{ rectangles: [], icons: [], clip: panel, labels }],
   };
 }

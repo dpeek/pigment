@@ -3,6 +3,7 @@ import type { Point, Rect } from '../core/geometry';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { Motion } from '../core/motion';
+import { createZoomMotion, nextZoomLevel } from '../core/zoom-motion.ts';
 import type { FrameClock } from '../core/frame-clock';
 import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
 import type { IconId } from '../icons';
@@ -64,6 +65,8 @@ export type Editor = {
   readonly scene: Scene;
   readonly camera: Camera;
   readonly overlay: UiOverlay;
+  /** Apply the shared motion sample before painting the camera and selection UI. */
+  updateMotion(): void;
   setUiOccluders(overlay: UiOverlay, external: readonly Rect[]): void;
   setActive(active: boolean): void;
   destroy(): void;
@@ -88,6 +91,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   let propertyEdit: PropertyEdit | null = null;
   let textEdit: { id: string; before: Snapshot; originalText?: string } | null = null;
   let camera: Camera = { ...DEFAULT_CAMERA };
+  const zoomMotion = createZoomMotion(options.motion);
+  let zoomViewport: { width: number; height: number } | undefined;
   let pan: PanGesture | null = null;
   let marquee: MarqueeGesture | null = null;
   let spaceHeld = false;
@@ -102,7 +107,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
     select, selectLayers, renameLayer, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
-    arrange, order, reorder, moveLayers, undo, redo, reset,
+    arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
     previewText, endTextEdit, setTextSizing, setFontFamily, setIcon,
   }, options);
@@ -191,7 +196,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     }
   }
 
-  function publish(): void {
+  function publish(invalidate = true): void {
     if (scopeId && findNode(scene, scopeId)?.type !== 'frame') scopeId = null;
     const siblings = siblingSelection(scene, selectedIds);
     view.update(scene, selectedIds, {
@@ -211,7 +216,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       editingTextId: textEdit?.id,
     }, camera);
     updateCursor();
-    options.clock?.invalidate();
+    if (invalidate) options.clock?.invalidate();
   }
 
   function record(before: Snapshot): void {
@@ -270,6 +275,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }
 
   function beginTextEdit(node: TextNode, beforePlacement?: Snapshot): void {
+    stopZoom();
     textEdit = { id: node.id, before: beforePlacement ?? snapshot(), originalText: beforePlacement ? undefined : node.text };
     selectedIds = [node.id];
     tool = 'select';
@@ -395,6 +401,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     endPropertyEdit(true);
     const node = selectedNode();
     if (!node || (property === 'fontWeight' && node.type !== 'text')) return false;
+    stopZoom();
     propertyEdit = {
       id: nextPropertyEditId++, kind: 'geometry', property,
       original: structuredClone(node), before: snapshot(),
@@ -416,6 +423,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (!active) return null;
     endTextEdit(true);
     if (gesture || pan || marquee || !selectedNode()) return null;
+    stopZoom();
     endPropertyEdit(true);
     const id = nextPropertyEditId++;
     propertyEdit = { id, kind: 'appearance', original: structuredClone(selectedNode()!), before: snapshot() };
@@ -682,6 +690,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
 
   function reset(): void {
     if (!active) return;
+    stopZoom();
     endTextEdit(true);
     endPropertyEdit(true);
     endPan(false);
@@ -698,6 +707,52 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     scopeId = null;
     publish();
     surface.focus({ preventScroll: true });
+  }
+
+  function setZoom(zoom: number): void {
+    if (!active || gesture || pan || marquee || view.hasUiPointer || view.isLayerDragging) return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    if (zoom === zoomMotion.targetZoom(camera.zoom)) return;
+    const anchor = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+    const next = zoomMotion.to(camera, anchor, zoom);
+    zoomViewport = { width: canvas.clientWidth, height: canvas.clientHeight };
+    if (next.zoom !== camera.zoom) {
+      camera = next;
+      publish();
+    }
+    updateMotion();
+  }
+
+  function zoomIn(): void {
+    setZoom(nextZoomLevel(zoomMotion.targetZoom(camera.zoom), 1));
+  }
+
+  function zoomOut(): void {
+    setZoom(nextZoomLevel(zoomMotion.targetZoom(camera.zoom), -1));
+  }
+
+  function resetZoom(): void { setZoom(DEFAULT_CAMERA.zoom); }
+
+  /** Direct manipulation takes over from the last displayed camera, never its pending target. */
+  function stopZoom(): void {
+    zoomMotion.stop();
+    zoomViewport = undefined;
+  }
+
+  function updateMotion(): void {
+    if (!zoomViewport) return;
+    if (!active || gesture || pan || marquee || propertyEdit || textEdit || view.isLayerDragging
+      || zoomViewport.width !== canvas.clientWidth || zoomViewport.height !== canvas.clientHeight) {
+      stopZoom();
+      return;
+    }
+    const next = zoomMotion.sample();
+    if (!next) { zoomViewport = undefined; return; }
+    if (next.zoom === camera.zoom) return;
+    camera = next;
+    // Motion owns frame scheduling, including the final frame that becomes idle.
+    publish(false);
   }
 
   function screenPoint(event: MouseEvent): Point {
@@ -870,6 +925,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     }
     endTextEdit(true);
     if (view.handleUiPointer(event)) return;
+    stopZoom();
     endPropertyEdit(true);
     event.preventDefault();
     surface.focus({ preventScroll: true });
@@ -957,6 +1013,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (!active || textEdit || tool !== 'select' || spaceHeld || activePointer() !== undefined || event.button !== 0) return;
     const point = screenPoint(event);
     if (view.hitUi(point)) return;
+    stopZoom();
     const worldPoint = screenToWorld(camera, point);
     const node = pickCanvasNode(worldPoint);
     if (node?.type === 'frame') {
@@ -1039,6 +1096,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     // Prevent page scrolling/zoom even when a captured edit freezes the camera.
     event.preventDefault();
     if (gesture || pan || marquee || view.handleUiWheel(event)) return;
+    stopZoom();
     hoverPoint = screenPoint(event);
     const unitX = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientWidth : 1;
@@ -1056,6 +1114,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }, { signal: events.signal, passive: false });
   window.addEventListener('blur', () => {
     if (!active) return;
+    stopZoom();
     endTextEdit(true);
     spaceHeld = false;
     endPan(false);
@@ -1210,11 +1269,13 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     get scene() { return scene; },
     get camera() { return camera; },
     get overlay() { return view.overlay; },
+    updateMotion,
     setUiOccluders: view.setUiOccluders,
     setActive(next) {
       if (active === next) return;
       active = next;
       if (!active) {
+        stopZoom();
         // Switching screens retains the last visible preview and its one undo step.
         // Clear gesture owners before releasing capture or hiding their controls.
         endTextEdit(true);
@@ -1230,6 +1291,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       publish();
     },
     destroy() {
+      stopZoom();
       events.abort();
       endTextEdit(false);
       endPropertyEdit(false);

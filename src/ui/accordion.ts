@@ -2,15 +2,15 @@ import { compose, rotation, translation, type Rect } from '../core/geometry.ts';
 import type { Motion, ScalarTransition } from '../core/motion.ts';
 import { iconCatalog } from '../icons/index.ts';
 import { themeColor } from '../theme.ts';
-import type { UiLayer } from '../ui.ts';
+import type { UiLayer, UiRect } from '../ui.ts';
 import { createInteractionFills } from './interaction-fill.ts';
 import { focusRing } from './focus-ring.ts';
-import { uiMetrics } from './metrics.ts';
+import { ACCORDION_CONTENT_RADIUS, ACCORDION_PANEL_RADIUS } from './accordion-layout.ts';
 import { layoutSelectContent, resolveSelectSize } from './select-layout.ts';
 import { fitLabel } from './text.ts';
 import type { ControlLabelStyle } from './typography.ts';
 
-export { accordionContentBounds, accordionHeaderHeight } from './accordion-layout.ts';
+export { accordionHeaderHeight } from './accordion-layout.ts';
 
 type AccordionOptions = {
   id: string;
@@ -18,6 +18,9 @@ type AccordionOptions = {
   initiallyExpanded?: boolean;
   motion?: Motion;
   labelStyle?: ControlLabelStyle;
+  /** Stable surface identity for hosts that previously painted their own panel. */
+  surfaceId?: string;
+  shadow?: UiRect['shadow'];
   onChange?(expanded: boolean): void;
 };
 
@@ -41,6 +44,7 @@ export function createAccordion(parent: HTMLElement, options: AccordionOptions) 
   parent.append(heading, content);
 
   let bounds: Rect | undefined;
+  let panel: Rect | undefined;
   let expanded = options.initiallyExpanded ?? false;
   const fills = createInteractionFills(options.motion);
   let visible = false;
@@ -81,8 +85,9 @@ export function createAccordion(parent: HTMLElement, options: AccordionOptions) 
     /** Visible fraction of the full-size body, sampled on the same frame as the chevron. */
     get expansion() { return expansion(); },
     /** The native button can be in scroll-content coordinates while the header paints in screen coordinates. */
-    update(next: Rect | undefined, hitBounds = next, viewport?: Rect) {
+    update(next: Rect | undefined, hitBounds = next, viewport?: Rect, panelBounds = next) {
       bounds = next;
+      panel = panelBounds;
       // A header above the viewport can still move visible content below it.
       affectsViewport = !!(next && next.width > 0 && next.height > 0 && (!viewport || (
         viewport.width > 0 && viewport.height > 0 && next.y < viewport.y + viewport.height &&
@@ -98,19 +103,26 @@ export function createAccordion(parent: HTMLElement, options: AccordionOptions) 
       });
     },
     get layer(): UiLayer {
-      if (!bounds || !bounds.width || !bounds.height) return { rectangles: [], labels: [], icons: [] };
+      if (!bounds || !panel || bounds.width <= 0 || bounds.height <= 0) return { rectangles: [], labels: [], icons: [] };
       const style = resolveSelectSize(options.labelStyle);
       const { labelX, labelWidth, trailing } = layoutSelectContent(bounds, false, style);
       const cy = bounds.y + bounds.height / 2, cx = trailing.x + trailing.width / 2;
       const radians = (expansion() - 1) * Math.PI / 2;
       const tone = trigger.matches(':active') ? 'pressed' : trigger.matches(':hover') ? 'hover' : 'surface';
-      const target = themeColor(tone === 'surface' ? 'field-background' : tone);
+      const surface = themeColor('surface');
+      const target = tone === 'surface' ? { ...surface, a: 0 } : themeColor(tone);
       const fill = visible ? fills.fill(options.id, tone, target) : target;
       const focus = trigger.matches(':focus-visible');
+      const headerRadius = Math.max(0, Math.min(ACCORDION_CONTENT_RADIUS, bounds.width / 2, bounds.height / 2));
       return {
-        rectangles: [{ type: 'rect', id: options.id, ...bounds, cornerRadius: uiMetrics.listItemRadius,
-          fill: { type: 'solid', color: fill },
-          stroke: focus ? focusRing() : undefined }],
+        rectangles: [{ type: 'rect', id: options.surfaceId ?? options.id, ...panel,
+          cornerRadius: Math.max(0, Math.min(ACCORDION_PANEL_RADIUS, panel.width / 2, panel.height / 2)),
+          fill: { type: 'solid', color: surface }, shadow: options.shadow },
+        { type: 'rect', id: `${options.id}-header`, ...bounds,
+          cornerRadius: headerRadius,
+          fill: { type: 'solid', color: fill } },
+        ...focus ? [{ type: 'rect' as const, id: `${options.id}-focus`, ...bounds,
+          cornerRadius: headerRadius, stroke: focusRing() }] : []],
         labels: [{ text: fitLabel(options.label, labelWidth, style.font), font: style.font, x: labelX, y: cy, color: themeColor('text') }],
         icons: [{ source: iconCatalog['chevron-down'], ...trailing, color: themeColor('text-muted'),
           transform: radians === 0 ? undefined : compose(translation(cx, cy), compose(rotation(radians), translation(-cx, -cy))) }],

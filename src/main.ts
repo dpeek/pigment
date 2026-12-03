@@ -14,11 +14,10 @@ import { createThemePanel } from './ui/theme-panel';
 import { createThemeToolbar } from './ui/theme-toolbar';
 import { loadThemeOverrides } from './ui/theme-overrides';
 import { uiLayers } from './ui';
-import { createTooltipController, renderTooltip } from './ui/tooltip';
-import type { UiLayer } from './ui';
+import { createTooltipController } from './ui/tooltip';
 import { createScreenNavigation } from './screen-navigation';
-import type { Screen } from './app-layout';
-import { appSidebarBounds, layoutComponentWorkspace } from './app-layout';
+import { appToolbarFrame, layoutComponentWorkspace, type Screen } from './app-layout';
+import { floatingPanelViewport, layoutEditorTopChrome } from './editor/top-chrome-layout';
 import { isIconId } from './icons';
 import type { IconId } from './icons';
 import { colorTokenIds, themeColor, themeRevision } from './theme';
@@ -96,8 +95,14 @@ async function start(): Promise<void> {
   let activeScreen: Screen | undefined;
   let activeIcon: IconId | undefined;
   let activePage: ComponentPage | undefined;
-  const navigation = createScreenNavigation(navigationElement, (screen) => navigate({ screen }), motion);
-  const tooltips = createTooltipController(window, events.signal);
+  const navigation = createScreenNavigation(navigationElement,
+    (screen) => navigate(screen === 'components' ? { screen, page: activePage ?? 'button' } : { screen }), motion, () => {
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      return activeScreen === 'editor' ? layoutEditorTopChrome(width, height).toolbarFrame
+        : activeScreen === 'components' ? layoutComponentWorkspace(width, height).toolbarFrame
+        : appToolbarFrame(width, height, activeIcon && width >= 552 ? floatingPanelViewport(width, height) : undefined);
+    }, () => navigate({ screen: 'icons' }));
+  const tooltips = createTooltipController(window, events.signal, motion);
 
   function navigate(route: Route): void {
     switchScreen(route);
@@ -149,6 +154,7 @@ async function start(): Promise<void> {
     activeScreen = screen;
     activeIcon = isIconEditor ? icon : undefined;
     navigation.setScreen(screen);
+    navigation.setBackVisible(isIconEditor);
     document.body.dataset.screen = screen;
     if (!isComponents) document.title = isEditor ? 'Renderer playground'
       : isIconEditor ? `${icon} · Icon editor` : 'Icons · Renderer playground';
@@ -168,6 +174,8 @@ async function start(): Promise<void> {
   function frame(timestamp: number): void {
     try {
       motion.sample(timestamp);
+      editor.updateMotion();
+      iconEditor.updateMotion();
       if (appliedTypographyRevision !== typographyRevision()) {
         const style = document.documentElement.style;
         style.setProperty('--theme-body-font', fontFamilies[typographySettings.bodyFamily].stack);
@@ -183,23 +191,15 @@ async function start(): Promise<void> {
       }
       const themeOverlay = theme.overlay;
       const dock = navigation.overlay;
-      const sidebar = activeScreen === 'components'
-        ? layoutComponentWorkspace(canvas.clientWidth, canvas.clientHeight).theme
-        : appSidebarBounds(canvas.clientWidth, canvas.clientHeight);
-      const sidebarOverlay: UiLayer = {
-        rectangles: activeScreen === 'editor' || activeScreen === 'components' ? [{
-          type: 'rect', id: 'app-sidebar', ...sidebar, fill: { type: 'solid', color: themeColor('surface') },
-        }] : [], labels: [], icons: [],
-      };
       const current = activeScreen === 'editor' ? editor : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
       const overlay = current.overlay;
-      const layers = [sidebarOverlay, ...uiLayers(overlay), dock, ...uiLayers(themeToolbar.overlay), ...uiLayers(themeOverlay)];
+      const layers = [...uiLayers(overlay), dock, ...uiLayers(themeToolbar.overlay), ...uiLayers(themeOverlay)];
       const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
       clock.wakeAt(tooltips.nextDeadline);
-      const tooltip = target && renderTooltip(target, canvas.clientWidth, canvas.clientHeight);
+      const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
       if (tooltip) layers.push(...uiLayers(tooltip));
       if (activeScreen === 'editor') {
-        editor.setUiOccluders(overlay, [...dock.rectangles, ...sidebarOverlay.rectangles, ...(tooltip?.rectangles ?? [])]);
+        editor.setUiOccluders(overlay, [...dock.rectangles, ...(tooltip?.rectangles ?? [])]);
       }
       renderer.render(current.scene, {
         rectangles: [], labels: [], icons: [],

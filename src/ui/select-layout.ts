@@ -1,16 +1,14 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import { controlIconSize, paddedControlHeight, resolveControlGap, resolveControlPadding } from './metrics.ts';
-import { resolveTextStyle, type ControlLabelStyle } from './typography.ts';
+import { layoutListRowContent, resolveListRowSize } from './list-row-layout.ts';
+import type { ControlLabelStyle } from './typography.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { layoutScrollContainer, scrollTrackWidth } from './scroll-container.ts';
 import type { ScrollContainer } from './scroll-container.ts';
 
 const popupInset = 4;
 
-export function resolveSelectSize({ font, fontSize }: ControlLabelStyle = resolveTextStyle('label')) {
-  const { paddingX, paddingY } = resolveControlPadding(fontSize);
-  const iconSize = controlIconSize(fontSize);
-  return { font, iconSize, paddingX, paddingY, gap: resolveControlGap(fontSize), height: paddedControlHeight(iconSize, paddingY) };
+export function resolveSelectSize(labelStyle?: ControlLabelStyle) {
+  return resolveListRowSize(labelStyle);
 }
 
 export function selectFieldWidth(labelWidth: number, withIcon: boolean, style = resolveSelectSize()): number {
@@ -20,16 +18,7 @@ export function selectFieldWidth(labelWidth: number, withIcon: boolean, style = 
 
 /** Options reserve the same trailing space for a check as the trigger reserves for its chevron. */
 export function layoutSelectContent(bounds: Rect, withIcon: boolean, style: ReturnType<typeof resolveSelectSize>) {
-  const iconCount = withIcon ? 2 : 1;
-  const iconSize = Math.max(0, Math.min(style.iconSize, bounds.height, bounds.width / iconCount));
-  const freeWidth = Math.max(0, bounds.width - iconCount * iconSize);
-  const inset = Math.min(style.paddingX, freeWidth / 2);
-  const gap = Math.min(style.gap, (freeWidth - inset * 2) / iconCount);
-  const iconY = bounds.y + (bounds.height - iconSize) / 2;
-  const leading = { x: bounds.x + inset, y: iconY, width: iconSize, height: iconSize };
-  const trailing = { ...leading, x: bounds.x + bounds.width - inset - iconSize };
-  const labelX = leading.x + (withIcon ? iconSize + gap : 0);
-  return { inset, leading, trailing, labelX, labelWidth: Math.max(0, trailing.x - gap - labelX) };
+  return layoutListRowContent(bounds, { leading: withIcon, trailing: true }, style);
 }
 
 export type SelectPopupLayout = {

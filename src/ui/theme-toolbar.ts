@@ -18,7 +18,7 @@ function place(element: HTMLElement, bounds: Rect, x = 0, y = 0): void {
     width: `${bounds.width}px`, height: `${bounds.height}px` });
 }
 
-/** The shared floating toolbar owns its hit region above the scrolling preview. */
+/** Available theme actions share a floating surface at the window's bottom right. */
 export function createThemeToolbar(themeSurface: HTMLElement, history: ThemeHistory, motion?: Motion) {
   const events = new AbortController();
   const surface = document.createElement('div');
@@ -46,25 +46,28 @@ export function createThemeToolbar(themeSurface: HTMLElement, history: ThemeHist
     group.append(button);
     return [action, button] as const;
   }));
-  const layout = () => layoutThemeToolbar(themeSurface.clientWidth, themeSurface.clientHeight);
+  const available = () => Object.fromEntries(themeActions.map((action) => [action, history.canPerform(action)]));
+  const layout = () => layoutThemeToolbar(themeSurface.clientWidth, themeSurface.clientHeight, available());
   const toolbar = createActionToolbar(surface, {
     id: 'theme-action', buttons, layout, motion,
     activate(action) { history.perform(action); sync(); },
   });
   let lastLayout: ReturnType<typeof layout> | undefined;
-  let enabled: boolean[] = [];
+  let availability: string | undefined;
   function sync() {
     const current = layout();
     if (current !== lastLayout) {
       lastLayout = current;
       place(group, current.panel);
+      group.hidden = !current.buttons.length;
       for (const bounds of current.buttons) place(buttons.get(bounds.action)!, bounds, current.panel.x, current.panel.y);
     }
-    const next = current.buttons.map((button) => button.width > 0 && button.height > 0 && history.canPerform(button.action));
-    if (next.every((value, index) => enabled[index] === value)) return;
-    enabled = next;
-    toolbar.update(themeActions.map((action, index) => ({
-      action, label: labels[action], icon: action, shortcut: shortcuts[action], disabled: !enabled[index],
+    const visible = new Set(current.buttons.filter((button) => button.width > 0 && button.height > 0).map((button) => button.action));
+    const next = [...visible].join(',');
+    if (next === availability) return;
+    availability = next;
+    toolbar.update(themeActions.map((action) => ({
+      action, label: labels[action], icon: action, shortcut: shortcuts[action], hidden: !visible.has(action),
     })));
   }
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -84,7 +87,7 @@ export function createThemeToolbar(themeSurface: HTMLElement, history: ThemeHist
       surface.hidden = !active;
       if (active) sync();
       else {
-        toolbar.clearHover(); toolbar.update([], true); enabled = [];
+        toolbar.clearHover(); toolbar.update([], true); availability = undefined;
       }
     },
     get overlay(): UiOverlay {

@@ -4,6 +4,8 @@ import { register } from 'node:module';
 import { isValidVectorGraphic, vectorGraphicKey } from '../src/core/path.ts';
 import { createMotion } from '../src/core/motion.ts';
 import { themeColor } from '../src/theme.ts';
+import { appNavigationContentBounds } from '../src/app-layout.ts';
+import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { iconCatalog, iconIds, isIconId, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
@@ -51,8 +53,39 @@ test('catalog tiles paint interruptible feedback and release tracks as cards scr
   assert.equal(requests, before);
 });
 
+test('catalog native hit areas and paint clip move together when navigation padding changes', (t) => {
+  class ElementStub extends EventTarget {
+    children = []; dataset = {}; style = {};
+    append(child) { this.children.push(child); }
+    remove() {}
+    setAttribute() {}
+    matches() { return false; }
+  }
+  const document = globalThis.document;
+  globalThis.document = { createElement: () => new ElementStub() };
+  const surface = Object.assign(new ElementStub(), { clientWidth: 720, clientHeight: 600 });
+  const catalog = createIconCatalog(surface, () => {}, ['check', 'select', 'frame']);
+  t.after(() => {
+    catalog.destroy(); resetMetrics();
+    if (document) globalThis.document = document; else delete globalThis.document;
+  });
+  catalog.setActive(true);
+  const previous = catalog.overlay.clip;
+  updateMetric('toolbarPadding', 14);
+  const overlay = catalog.overlay;
+  const viewport = appNavigationContentBounds(surface.clientWidth, surface.clientHeight);
+  assert.deepEqual(overlay.clip, viewport);
+  assert.ok(viewport.y > previous.y, 'a taller app toolbar invalidates the cached catalog layout');
+  const list = surface.children[0];
+  assert.equal(list.style.top, `${viewport.y}px`);
+  assert.equal(list.style.height, `${viewport.height}px`);
+  const first = overlay.rectangles.find((rect) => rect.id === 'catalog-check');
+  assert.ok(first.y >= viewport.y);
+  assert.equal(Number.parseFloat(list.children[0].children[0].style.top) + viewport.y, first.y);
+});
+
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 38);
+  assert.equal(iconIds.length, 45);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -91,7 +124,7 @@ test('session edits replace shared icon geometry while preserving the built-in r
 test('catalog icons preserve their viewBox and independently painted round strokes', () => {
   const shapeCounts = {
     select: 1, rectangle: 1, frame: 4, unframe: 4, text: 3, duplicate: 2, delete: 5, undo: 2, redo: 2, reset: 2,
-    rotation: 2, 'corner-radius': 4, 'stroke-width': 3, 'line-height': 4, check: 1, minus: 1, 'chevron-down': 1,
+    rotation: 2, 'corner-radius': 4, 'stroke-width': 3, 'line-height': 4, check: 1, minus: 1, plus: 2, back: 2, 'chevron-down': 1,
     'align-left': 3, 'align-center-x': 3, 'align-right': 3,
     'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,
     'distribute-x': 4, 'distribute-y': 4,
@@ -99,6 +132,7 @@ test('catalog icons preserve their viewBox and independently painted round strok
     editor: 6, icons: 3, snap: 3,
     'handles-free': 5, 'handles-aligned': 5, 'handles-mirrored': 5,
     pen: 4, colors: 4, components: 4,
+    'case-sensitive': 4, 'square-mouse-pointer': 2, 'chevrons-up-down': 2, 'list-collapse': 5, hash: 4,
   };
   for (const id of iconIds) {
     const graphic = iconCatalog[id].graphic;

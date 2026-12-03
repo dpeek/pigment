@@ -1,5 +1,7 @@
-import { fontForRole } from '../ui/typography.ts';
+import { inspectorLabelStyle } from '../ui/typography.ts';
 import type { Point, Rect } from '../core/geometry';
+import { DEFAULT_CAMERA, panCamera, zoomCameraAt, type Camera } from '../core/camera';
+import { createZoomMotion, nextZoomLevel } from '../core/zoom-motion';
 import type { PathHandleMode, VectorGraphic } from '../core/path';
 import { vectorGraphicEditKey } from '../core/path';
 import { pathEditorPoints, relatedPathPoints, samePathPoint, translatePathPoints } from '../core/path-edit';
@@ -14,11 +16,12 @@ import { applyPathAppearance } from '../core/path-appearance';
 import { iconCatalog, originalIconGraphic, updateIconGraphic } from '../icons/index.ts';
 import type { IconId } from '../icons';
 import type { RectNode, Scene } from '../scene';
-import type { UiIcon, UiOverlay, TextLabel } from '../ui';
+import type { UiIcon, UiOverlay } from '../ui';
 import { uiLayers } from '../ui';
 import { UI_TEXT_COLOR } from '../ui/panel';
 import { createActionToolbar } from '../ui/action-toolbar';
-import { createInteractionFills } from '../ui/interaction-fill.ts';
+import { createZoomToolbar } from '../editor/zoom-toolbar';
+import { createAccordion } from '../ui/accordion.ts';
 import { renderIconTile } from '../ui/icon-tile';
 import { createIconPathAppearance } from './icon-path-appearance';
 import { renderIconPen } from './icon-pen-overlay';
@@ -50,6 +53,7 @@ type Gesture = { pointerId: number; start: Point; latest: Point; moved: boolean 
   | { kind: 'marquee'; before: PathPointRef[]; additive: boolean }
 );
 type PenPress = { pointerId: number; start: Point; latest: Point; closing: boolean; moved: boolean };
+type PanGesture = { pointerId: number; start: Point; original: Camera };
 
 const contains = (bounds: Rect, point: Point) => point.x >= bounds.x && point.x <= bounds.x + bounds.width
   && point.y >= bounds.y && point.y <= bounds.y + bounds.height;
@@ -69,14 +73,18 @@ function line(id: string, from: Point, to: Point, color = HANDLE): RectNode {
     fill: { type: 'solid', color } };
 }
 
-/** A fixed-scale path editor whose changes immediately feed the shared icon catalog. */
+/** A pannable path editor whose changes immediately feed the shared icon catalog. */
 export function createIconEditor(surface: HTMLElement, onBack: () => void, motion?: Motion) {
   const events = new AbortController();
-  const backFill = createInteractionFills(motion);
   const scene: Scene = { background: { type: 'solid', color: BACKGROUND }, children: [] };
   const documents = new Map<IconId, DocumentState>();
   let id: IconId = 'select';
   let active = false;
+  let camera: Camera = { ...DEFAULT_CAMERA };
+  let pan: PanGesture | undefined;
+  let spaceHeld = false;
+  const zoomMotion = createZoomMotion(motion);
+  let zoomViewport: { width: number; height: number } | undefined;
   let snap = true;
   let tool: 'select' | 'pen' = 'select';
   let penAnchors: PenAnchor[] = [];
@@ -87,15 +95,20 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   let gesture: Gesture | undefined;
   let hover: PathPointRef | undefined;
   let insertion: ReturnType<typeof hitPathSegment>;
-  let backHovered = false;
-  let backFocused = false;
-  let layoutKey = '';
   const buttons = new Map<IconEditorAction, HTMLButtonElement>();
-  const toolbarSemantics = document.createElement('div');
-  toolbarSemantics.className = 'visually-hidden';
-  toolbarSemantics.setAttribute('role', 'toolbar');
-  toolbarSemantics.setAttribute('aria-label', 'Icon editing actions');
-  surface.append(toolbarSemantics);
+  const toolbarSemantics = ['Icon editing modes', 'Icon selection actions and history'].map((label) => {
+    const group = document.createElement('div');
+    group.className = 'visually-hidden';
+    group.setAttribute('role', 'toolbar');
+    group.setAttribute('aria-label', label);
+    surface.append(group);
+    return group;
+  });
+  const previewAccordion = createAccordion(surface, {
+    id: 'icon-preview-trigger', label: 'Preview', initiallyExpanded: true, labelStyle: inspectorLabelStyle,
+    surfaceId: 'icon-preview-panel', shadow: 'panel', motion,
+    onChange() { appearance.finish(true); refreshPanels(); },
+  });
   const pointButtons = new Map<string, HTMLButtonElement>();
   const pointSemantics = document.createElement('div');
   pointSemantics.className = 'visually-hidden';
@@ -111,7 +124,12 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   const graphic = () => iconCatalog[id].graphic;
   const snapshot = (): HistoryEntry => ({ graphic: graphic(), selected: [...state().selected] });
   const currentLayout = () => layoutIconEditor(surface.clientWidth, surface.clientHeight, graphic().viewBox,
-    tool === 'select' && editableHandleAnchors(graphic(), state().selected).length > 0);
+    tool === 'select' && editableHandleAnchors(graphic(), state().selected).length > 0, {
+      availability: Object.fromEntries(ACTIONS.map((action) => [action, actionAvailable(action)])),
+      previewExpansion: previewAccordion.expansion, appearanceExpansion: appearance.expansion,
+      showAppearance: selectedShapes().length > 0,
+      camera,
+    });
   const apple = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
   function visiblePoints(): PathEditorPoint[] {
@@ -168,7 +186,12 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     return action === 'undo' ? state().undo.length > 0 : action === 'redo' ? state().redo.length > 0 : true;
   }
 
+  function actionAvailable(action: IconEditorAction): boolean {
+    return enabled(action) && (!HANDLE_MODES[action] || tool === 'select');
+  }
+
   function activate(action: IconEditorAction): void {
+    if (pan) return;
     appearance.finish(true);
     finishGesture(true);
     if (!enabled(action)) return;
@@ -201,6 +224,9 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       return;
     }
     if (action === 'reset') {
+      stopZoom();
+      camera = { ...DEFAULT_CAMERA };
+      publishCamera();
       const before = snapshot();
       updateIconGraphic(id, originalIconGraphic(id));
       state().selected = [];
@@ -222,32 +248,28 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     button.id = `icon-editor-${action}`;
     button.type = 'button';
     buttons.set(action, button);
-    toolbarSemantics.append(button);
+    toolbarSemantics[action === 'select' || action === 'pen' || action === 'snap' ? 0 : 1].append(button);
   }
 
   const toolbar = createActionToolbar(surface, {
     id: 'icon-editor-toolbar', buttons, layout: () => currentLayout().toolbar, motion,
     activate, defaultAction: 'snap',
   });
-  const back = document.createElement('button');
-  back.id = 'icon-editor-back';
-  back.type = 'button';
-  back.setAttribute('aria-label', 'Back to icons');
-  back.style.cssText = 'position:absolute;border:0;padding:0;background:transparent;outline:none;cursor:pointer;';
-  back.addEventListener('pointerdown', (event) => event.stopPropagation(), { signal: events.signal });
-  back.addEventListener('click', () => { appearance.finish(true); cancelPen(); finishGesture(true); onBack(); }, { signal: events.signal });
-  back.addEventListener('pointerenter', () => { backHovered = true; }, { signal: events.signal });
-  back.addEventListener('pointerleave', () => { backHovered = false; }, { signal: events.signal });
-  back.addEventListener('focus', () => { backFocused = true; }, { signal: events.signal });
-  back.addEventListener('blur', () => { backFocused = false; }, { signal: events.signal });
-  surface.append(back);
-
+  const zoomToolbar = createZoomToolbar(surface, {
+    zoomIn: () => setZoom(nextZoomLevel(zoomMotion.targetZoom(camera.zoom), 1)),
+    zoomOut: () => setZoom(nextZoomLevel(zoomMotion.targetZoom(camera.zoom), -1)),
+    resetZoom: () => setZoom(1),
+  }, motion, {
+    semanticPrefix: 'icon-editor', id: 'icon-zoom-toolbar', parent: surface,
+    layout: () => currentLayout().zoomToolbar,
+  });
   const appearance = createIconPathAppearance(surface, {
-    motion,
+    motion, onExpansionChange: () => refreshPanels(),
     begin() {
-      if (!active || gesture || penPress || tool === 'pen' || appearanceEdit) return false;
+      if (!active || pan || gesture || penPress || tool === 'pen' || appearanceEdit) return false;
       const shapeIndices = selectedShapes();
       if (!shapeIndices.length) return false;
+      stopZoom();
       appearanceEdit = { before: snapshot(), shapeIndices };
       return true;
     },
@@ -269,10 +291,16 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     return [...new Set(state().selected.map((ref) => ref.shapeIndex))].filter((index) => !!graphic().shapes[index]);
   }
 
-  function refreshAppearance(): void {
+  function refreshPanels(): void {
     const shapeIndices = selectedShapes();
-    appearance.update({ graphic: graphic(), shapeIndices, bounds: currentLayout().appearance,
-      active, busy: !!gesture || !!penPress || tool === 'pen', identity: `${id}:${shapeIndices.join(',')}` });
+    const current = currentLayout();
+    const preview = current.previewPanel;
+    previewAccordion.update(active ? preview.header : undefined, preview.header, current.viewport, preview.panel);
+    previewAccordion.content.setAttribute('aria-label', `Live preview of ${id}`);
+    const properties = current.appearancePanel;
+    appearance.update({ graphic: graphic(), shapeIndices, bounds: properties.body,
+      panel: properties.panel, header: properties.header, clip: properties.clip,
+      active, busy: !!pan || !!gesture || !!penPress || tool === 'pen', identity: `${id}:${shapeIndices.join(',')}` });
   }
 
   function refreshToolbar(): void {
@@ -282,18 +310,102 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       selected: action === 'select' || action === 'pen' ? tool === action
         : HANDLE_MODES[action] ? modes.length > 0 && modes.every((mode) => mode === HANDLE_MODES[action])
         : action === 'snap' ? snap : undefined,
-      hidden: !!HANDLE_MODES[action] && (!modes.length || tool === 'pen'),
+      hidden: !actionAvailable(action),
       disabled: !active || !enabled(action),
       shortcut: action === 'select' ? 'V' : action === 'pen' ? 'P'
         : action === 'delete' ? (apple ? '⌫' : 'Del') : action === 'undo' ? (apple ? '⌘Z' : 'Ctrl+Z')
         : action === 'redo' ? (apple ? '⇧⌘Z' : 'Ctrl+Shift+Z') : undefined,
-    })), !!gesture || !!penPress || !!appearanceEdit || !active);
+    })), !!pan || !!gesture || !!penPress || !!appearanceEdit || !active);
+    zoomToolbar.update(camera.zoom, !!pan || !!gesture || !!penPress || !!appearanceEdit || !active);
+  }
+
+  function clearCanvasHover(): void {
+    hover = undefined; insertion = undefined; penHover = undefined; penClosing = false;
+  }
+
+  function publishCamera(): void {
+    surface.dataset.cameraX = String(camera.x);
+    surface.dataset.cameraY = String(camera.y);
+    surface.dataset.zoom = String(camera.zoom);
+    surface.dataset.panning = String(!!pan);
+    clearCanvasHover();
+    refreshToolbar();
+  }
+
+  function stopZoom(): void { zoomMotion.stop(); zoomViewport = undefined; }
+
+  function setZoom(zoom: number): void {
+    if (!active || pan || gesture || penPress || appearanceEdit || appearance.pointerId !== undefined
+      || toolbar.pointerId !== undefined || zoomToolbar.pointerId !== undefined) return;
+    appearance.finish(true);
+    const { fitBounds } = currentLayout();
+    zoomViewport = { width: surface.clientWidth, height: surface.clientHeight };
+    camera = zoomMotion.to(camera, { x: fitBounds.x + fitBounds.width / 2, y: fitBounds.y + fitBounds.height / 2 }, zoom);
+    publishCamera();
+  }
+
+  function updateMotion(): void {
+    if (!zoomViewport) return;
+    if (!active || pan || gesture || penPress || appearanceEdit
+      || zoomViewport && (zoomViewport.width !== surface.clientWidth || zoomViewport.height !== surface.clientHeight)) {
+      stopZoom();
+      return;
+    }
+    const next = zoomMotion.sample();
+    if (!next) { zoomViewport = undefined; return; }
+    if (next.x !== camera.x || next.y !== camera.y || next.zoom !== camera.zoom) {
+      camera = next;
+      publishCamera();
+    }
+  }
+
+  function finishPan(commit: boolean): void {
+    const previous = pan;
+    if (!previous) return;
+    pan = undefined;
+    if (!commit) camera = previous.original;
+    if (surface.hasPointerCapture(previous.pointerId)) surface.releasePointerCapture(previous.pointerId);
+    surface.style.cursor = spaceHeld ? 'grab' : tool === 'pen' ? 'crosshair' : 'default';
+    publishCamera();
+  }
+
+  function applyPan(event: PointerEvent): void {
+    if (!pan || event.pointerId !== pan.pointerId) return;
+    const point = pointFromEvent(event);
+    camera = panCamera(pan.original, { x: point.x - pan.start.x, y: point.y - pan.start.y });
+    publishCamera();
+  }
+
+  /** Captured controls retain their pointer even when it crosses another panel. */
+  function handleUiPointer(event: PointerEvent): boolean {
+    if (toolbar.pointerId !== undefined) return toolbar.handlePointer(event);
+    if (zoomToolbar.pointerId !== undefined) return zoomToolbar.handlePointer(event);
+    if (appearance.pointerId !== undefined) return appearance.handlePointer(event);
+    const controls = [appearance, zoomToolbar, toolbar];
+    for (const control of controls) {
+      if (control === zoomToolbar && event.type === 'pointerdown') appearance.finish(true);
+      if (!control.handlePointer(event)) continue;
+      for (const other of controls) if (other !== control) other.clearHover();
+      clearCanvasHover();
+      return true;
+    }
+    const current = currentLayout(), point = pointFromEvent(event);
+    if (contains(current.previewPanel.panel, point) || contains(current.navigation, point)) {
+      for (const control of controls) control.clearHover();
+      clearCanvasHover();
+      surface.style.cursor = 'default';
+      return true;
+    }
+    return false;
   }
 
   function refreshSemantics(): void {
-    back.disabled = !active;
+    surface.dataset.zoom = String(camera.zoom);
+    surface.dataset.cameraX = String(camera.x);
+    surface.dataset.cameraY = String(camera.y);
+    surface.dataset.panning = String(!!pan);
     refreshToolbar();
-    refreshAppearance();
+    refreshPanels();
     const points = tool === 'select' ? visiblePoints() : [];
     const keys = new Set(points.map((point) => pointKey(point.ref)));
     for (const [key, button] of pointButtons) {
@@ -326,9 +438,16 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       y: (event.clientY - bounds.top) * surface.clientHeight / bounds.height };
   }
 
+  /** The canvas fills the window, with only the visible floating controls intercepting input. */
+  function canvasContains(point: Point, current = currentLayout()): boolean {
+    return contains(current.body, point) && !contains(current.navigation, point)
+      && !contains(current.previewPanel.panel, point) && !appearance.hit(point)
+      && !toolbar.hit(point) && !zoomToolbar.hit(point);
+  }
+
   function pick(point: Point, preferAnchors = false): PathEditorPoint | undefined {
     const current = currentLayout();
-    if (!contains(current.body, point)) return undefined;
+    if (!canvasContains(point, current)) return undefined;
     let closest: PathEditorPoint | undefined;
     let distance = 9;
     // Controls win ties for individual edits; a selected group keeps its anchor
@@ -346,7 +465,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
 
   function pickInsertion(point: Point): ReturnType<typeof hitPathSegment> {
     const current = currentLayout();
-    if (!(current.scale > 0) || !contains(current.body, point) || pick(point)) return;
+    if (!(current.scale > 0) || !canvasContains(point, current) || pick(point)) return;
     const viewBox = graphic().viewBox;
     const local = { x: viewBox.x + (point.x - current.artboard.x) / current.scale,
       y: viewBox.y + (point.y - current.artboard.y) / current.scale };
@@ -373,7 +492,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       for (const candidate of pathEditorPoints(graphic())) {
         if (candidate.kind !== 'anchor') continue;
         const position = iconPointToScreen(candidate.point, graphic().viewBox, current.artboard);
-        if (contains(current.body, position) && contains(bounds, position)) selected.set(pointKey(candidate.ref), candidate.ref);
+        if (canvasContains(position, current) && contains(bounds, position)) selected.set(pointKey(candidate.ref), candidate.ref);
       }
       state().selected = [...selected.values()];
     }
@@ -451,15 +570,22 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   }
 
   surface.addEventListener('pointerdown', (event) => {
-    if (!active || gesture || penPress || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return;
+    if (!active || pan || gesture || penPress || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return;
     insertion = undefined;
-    if (appearance.handlePointer(event)) { toolbar.clearHover(); hover = undefined; penHover = undefined; return; }
-    appearance.finish(true);
-    if (toolbar.handlePointer(event)) { hover = undefined; penHover = undefined; penClosing = false; return; }
+    if (handleUiPointer(event)) return;
     const point = pointFromEvent(event);
-    if (!contains(currentLayout().body, point) || !(currentLayout().scale > 0)) return;
+    const current = currentLayout();
+    if (!canvasContains(point, current) || !(current.scale > 0)) return;
+    stopZoom();
     event.preventDefault();
     surface.focus({ preventScroll: true });
+    if (spaceHeld) {
+      pan = { pointerId: event.pointerId, start: point, original: camera };
+      surface.setPointerCapture(event.pointerId);
+      surface.style.cursor = 'grabbing';
+      publishCamera();
+      return;
+    }
     if (tool === 'pen') {
       const closing = nearPenStart(point);
       const anchor = penPoint(point, event.altKey);
@@ -491,6 +617,13 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   }, { signal: events.signal });
   surface.addEventListener('pointermove', (event) => {
     if (!active) return;
+    if (pan) {
+      if (event.pointerId === pan.pointerId) {
+        applyPan(event);
+        if ((event.buttons & 1) === 0) finishPan(true);
+      }
+      return;
+    }
     const point = pointFromEvent(event);
     if (penPress) {
       if (event.pointerId === penPress.pointerId) previewPen(point, event.altKey);
@@ -500,12 +633,15 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       if (event.pointerId === gesture.pointerId) preview(point, event.altKey);
       return;
     }
-    if (appearance.handlePointer(event)) { toolbar.clearHover(); hover = undefined; insertion = undefined; penHover = undefined; penClosing = false; return; }
-    if (toolbar.handlePointer(event)) {
-      hover = undefined; insertion = undefined; penHover = undefined; penClosing = false; return;
+    if (handleUiPointer(event)) return;
+    if (spaceHeld) {
+      clearCanvasHover();
+      surface.style.cursor = 'grab';
+      return;
     }
     if (tool === 'pen') {
-      penHover = contains(currentLayout().body, point) && currentLayout().scale > 0 ? penPoint(point, event.altKey) : undefined;
+      const current = currentLayout();
+      penHover = canvasContains(point, current) && current.scale > 0 ? penPoint(point, event.altKey) : undefined;
       penClosing = !!penHover && nearPenStart(point);
       surface.style.cursor = penHover ? 'crosshair' : 'default';
       return;
@@ -515,9 +651,10 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     surface.style.cursor = hover ? 'crosshair' : insertion ? 'copy' : 'default';
   }, { signal: events.signal });
   surface.addEventListener('dblclick', (event) => {
-    if (!active || tool === 'pen' || gesture || event.button !== 0 || (event.target as Element).closest('button')) return;
+    if (!active || pan || spaceHeld || tool === 'pen' || gesture || event.button !== 0 || (event.target as Element).closest('button')) return;
     const hit = pickInsertion(pointFromEvent(event));
     if (!hit) return;
+    stopZoom();
     const before = snapshot();
     const result = splitPathSegment(before.graphic, hit.ref, hit.t);
     if (!result) return;
@@ -531,35 +668,67 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     refreshSemantics();
   }, { signal: events.signal });
   surface.addEventListener('pointerup', (event) => {
+    if (pan) {
+      if (event.pointerId === pan.pointerId) { applyPan(event); finishPan(true); }
+      return;
+    }
     if (penPress) {
       if (event.pointerId === penPress.pointerId) { previewPen(pointFromEvent(event), event.altKey); finishPenPress(true); }
       return;
     }
-    if (!gesture) { if (active && !appearance.handlePointer(event)) toolbar.handlePointer(event); return; }
+    if (!gesture) {
+      if (active) handleUiPointer(event);
+      return;
+    }
     if (gesture.pointerId !== event.pointerId) return;
     preview(pointFromEvent(event), event.altKey);
     finishGesture(true);
   }, { signal: events.signal });
   surface.addEventListener('pointercancel', (event) => {
+    if (pan) { if (event.pointerId === pan.pointerId) finishPan(false); return; }
     if (penPress) { if (event.pointerId === penPress.pointerId) finishPenPress(false); return; }
-    if (!gesture) { if (active && !appearance.handlePointer(event)) toolbar.handlePointer(event); return; }
+    if (!gesture) {
+      if (active) handleUiPointer(event);
+      return;
+    }
     if (gesture.pointerId === event.pointerId) finishGesture(false);
   }, { signal: events.signal });
   surface.addEventListener('lostpointercapture', (event) => {
+    if (pan) { if (event.pointerId === pan.pointerId) finishPan(false); return; }
     if (penPress) { if (event.pointerId === penPress.pointerId) finishPenPress(true); return; }
-    if (!gesture) { if (active && !appearance.handlePointer(event)) toolbar.handlePointer(event); return; }
+    if (!gesture) {
+      if (active) handleUiPointer(event);
+      return;
+    }
     if (gesture.pointerId === event.pointerId) finishGesture(true);
   }, { signal: events.signal });
   surface.addEventListener('pointerleave', () => {
-    if (!gesture && !penPress) {
-      toolbar.clearHover(); appearance.clearHover(); hover = undefined; insertion = undefined;
+    if (!pan && !gesture && !penPress) {
+      toolbar.clearHover(); zoomToolbar.clearHover(); appearance.clearHover(); hover = undefined; insertion = undefined;
       penHover = undefined; penClosing = false; surface.style.cursor = 'default';
     }
   }, { signal: events.signal });
   surface.addEventListener('wheel', (event) => {
-    if (active) event.preventDefault();
+    if (!active) return;
+    event.preventDefault();
+    if (pan || gesture || penPress || appearanceEdit || toolbar.pointerId !== undefined
+      || zoomToolbar.pointerId !== undefined || appearance.pointerId !== undefined) return;
+    const point = pointFromEvent(event), current = currentLayout();
+    if (!canvasContains(point, current)) return;
+    stopZoom();
+    const dx = event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? current.body.width : 1);
+    const dy = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? current.body.height : 1);
+    camera = event.ctrlKey || event.metaKey
+      ? zoomCameraAt(camera, point, camera.zoom * Math.exp(-Math.max(-1000, Math.min(1000, dy)) * 0.002))
+      : panCamera(camera, event.shiftKey && dx === 0 ? { x: -dy, y: 0 } : { x: -dx, y: -dy });
+    publishCamera();
   }, { signal: events.signal, passive: false });
-  window.addEventListener('blur', () => { finishPenPress(false); finishGesture(true); }, { signal: events.signal });
+  window.addEventListener('pointerup', (event) => {
+    if (active && pan?.pointerId === event.pointerId) { applyPan(event); finishPan(true); }
+  }, { capture: true, signal: events.signal });
+  window.addEventListener('blur', () => {
+    stopZoom(); spaceHeld = false; finishPan(false); finishPenPress(false); finishGesture(true);
+  }, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
     if (!active || event.defaultPrevented || event.isComposing) return;
     if (event.target instanceof Element && event.target.closest('#theme-panel,[data-theme-panel]')) return;
@@ -568,6 +737,17 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     const target = event.target;
     if (target instanceof Element && target.closest('input,textarea,[contenteditable=true]')) return;
     if (appearanceEdit) return;
+    if (pan) {
+      if (event.key === 'Escape') { event.preventDefault(); finishPan(false); }
+      return;
+    }
+    if ((event.code === 'Space' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey
+      && !(target instanceof Element && target.closest('button'))) {
+      if (!gesture && !penPress && toolbar.pointerId === undefined && zoomToolbar.pointerId === undefined) {
+        event.preventDefault(); spaceHeld = true; clearCanvasHover(); surface.style.cursor = 'grab';
+      }
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === 'z' || key === 'y') {
@@ -610,29 +790,37 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     record(before);
   }, { signal: events.signal });
   window.addEventListener('keyup', (event) => {
+    if (event.code === 'Space' || event.key === ' ') {
+      spaceHeld = false;
+      if (active && !pan) surface.style.cursor = tool === 'pen' ? 'crosshair' : 'default';
+    }
     if (active && event.key === 'Alt' && gesture?.kind === 'points') preview(gesture.latest, false);
     if (active && event.key === 'Alt' && penPress) previewPen(penPress.latest, false);
   }, { signal: events.signal });
 
   return {
     scene,
+    get camera() { return camera; },
+    updateMotion,
     open(next: IconId) {
       if (id === next) return;
+      stopZoom(); finishPan(true); spaceHeld = false;
       appearance.finish(true);
       cancelPen();
       finishGesture(true);
       id = next;
+      camera = { ...DEFAULT_CAMERA };
       hover = undefined;
       insertion = undefined;
-      layoutKey = '';
       state();
+      publishCamera();
     },
     setActive(next: boolean) {
       if (!next) {
+        stopZoom(); spaceHeld = false; finishPan(true);
         appearance.finish(true); cancelPen();
         finishGesture(true); hover = undefined; insertion = undefined;
-        backFill.clear();
-        backHovered = false; backFocused = false; toolbar.clearHover();
+        toolbar.clearHover(); zoomToolbar.clearHover();
       }
       active = next;
       refreshSemantics();
@@ -642,16 +830,9 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       const current = currentLayout();
       const drawing = graphic();
       const viewBox = drawing.viewBox;
-      const key = `${current.back.x},${current.back.y},${current.back.width},${current.back.height}`;
-      if (key !== layoutKey) {
-        layoutKey = key;
-        Object.assign(back.style, { left: `${current.back.x}px`, top: `${current.back.y}px`,
-          width: `${current.back.width}px`, height: `${current.back.height}px` });
-      }
       refreshSemantics();
       const rectangles: RectNode[] = [{ type: 'rect', id: 'icon-artboard', ...current.artboard,
         fill: { type: 'solid', color: BOARD }, stroke: { width: 1, paint: { type: 'solid', color: HOVER } } }];
-      const labels: TextLabel[] = [];
       const icons: UiIcon[] = [];
       const border = themeColor('border');
       const gridColor = { ...border, a: border.a * 0.225 };
@@ -702,40 +883,32 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
           stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
       }
 
-      const chrome: RectNode[] = [];
-      const chromeIcons: UiIcon[] = [];
-      const backTone = back.matches(':active') ? 'pressed' : backHovered ? 'hover' : 'surface';
-      chrome.push({ type: 'rect', id: 'icon-action-back', ...current.back, cornerRadius: 3,
-        fill: { type: 'solid', color: backFill.fill('back', backTone, themeColor(backTone)) },
-        stroke: backFocused && back.matches(':focus-visible')
-          ? { width: 1, paint: { type: 'solid', color: BLUE } } : undefined });
-      labels.push({ text: 'Back', x: current.back.x + current.back.width / 2, y: current.back.y + current.back.height / 2,
-        align: 'center', font: fontForRole('label', 12, 500), color: UI_TEXT_COLOR });
       const preview = renderIconTile(id, current.previewTile, { id: 'icon-preview-tile' });
-      chrome.push(...preview.rectangles);
-      chromeIcons.push(...preview.icons);
-      labels.push(...preview.labels);
       return {
         rectangles, icons, labels: [], clip: current.body,
         layers: [
           { rectangles: handles, icons: [], labels: [], clip: current.body },
           ...(tool === 'pen' ? uiLayers(renderIconPen(penAnchors, penPress ? undefined : penHover,
             penClosing, viewBox, current.artboard)).map((layer) => ({ ...layer, clip: current.body })) : []),
-          { rectangles: chrome, icons: chromeIcons, labels, clip: current.viewport },
+          previewAccordion.layer,
+          ...(previewAccordion.expansion > 0 ? [{ rectangles: [], icons: preview.icons, labels: preview.labels,
+            clip: current.previewPanel.clip }] : []),
           ...uiLayers(appearance.overlay),
           ...uiLayers(toolbar.overlay),
+          ...uiLayers(zoomToolbar.overlay),
         ],
       };
     },
     destroy() {
+      zoomMotion.destroy(); spaceHeld = false; finishPan(true);
       appearance.finish(true); cancelPen();
       finishGesture(true);
       appearance.destroy();
-      backFill.clear();
+      previewAccordion.destroy();
       toolbar.destroy();
+      zoomToolbar.destroy();
       events.abort();
-      toolbarSemantics.remove();
-      back.remove();
+      toolbarSemantics.forEach((group) => group.remove());
       pointSemantics.remove();
     },
   };

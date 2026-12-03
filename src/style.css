@@ -26,11 +26,21 @@ canvas {
 
 #screen-navigation {
   position: fixed;
-  inset: 0 auto 0 0;
-  max-width: 100vw;
+  inset: 0;
   z-index: 5;
+  pointer-events: none;
   user-select: none;
   touch-action: none;
+}
+
+#screen-navigation .screen-navigation-toolbar {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+#screen-navigation [role='tablist'] {
+  position: absolute;
 }
 
 #screen-navigation button {

@@ -11,6 +11,7 @@ const { snapshotTheme, restoreTheme, themeColor, updateThemeColor } = await impo
 const { snapshotMetrics, restoreMetrics, updateMetric } = await import('../src/ui/metrics.ts');
 const { measureText } = await import('../src/ui/text.ts');
 const { snapshotTypography, restoreTypography, updateTypography } = await import('../src/ui/typography.ts');
+const { layoutThemeToolbar } = await import('../src/ui/theme-toolbar-layout.ts');
 
 class ElementStub extends EventTarget {
   constructor(tagName = 'section') {
@@ -261,14 +262,95 @@ test('page switches restore the comparison, its scroll offsets and sensible focu
   assert.equal(document.activeElement, surface);
   assert.equal(scroll.hidden, true);
   assert.equal(find('button-axis-columns').disabled, true);
-  find('component-page-button').dispatchEvent(event('click'));
+  find('component-page-picker').focus(); key('Home'); key('ArrowDown'); key('Enter');
   assert.deepEqual(changes, ['button']);
   assert.equal(scroll.hidden, false);
   assert.equal(find('button-axis-columns').value, 'state');
   assert.equal(specimens(screen)[0].x, before.x);
   assert.equal(surface.dataset.scrollOffset, '75');
-  surface.clientWidth = 40; screen.overlay;
+  surface.clientWidth = 0; screen.overlay;
   assert.equal(find('button-axis-columns').disabled, true);
+});
+
+test('the compact component picker floats above previews and owns its popup interactions', (t) => {
+  const changes = [];
+  const { screen, surface, find } = setup(t, (page) => changes.push(page));
+  surface.clientWidth = 390; surface.clientHeight = 640;
+  const grid = find('button-matrix-scroll');
+  grid.scrollTop = 23;
+  const picker = find('component-page-picker');
+  pressAndRelease(surface, center(paintedRect(screen, picker.id)));
+  assert.equal(picker.getAttribute('aria-expanded'), 'true');
+  const overlay = screen.overlay;
+  const popupIndex = overlay.layers.findIndex((layer) => layer.rectangles.some((rect) => rect.id === 'component-page-picker-select-popup'));
+  const previewIndex = overlay.layers.findIndex((layer) => layer.rectangles.some((rect) => rect.id === 'button-axis-columns'));
+  assert.ok(popupIndex > previewIndex, 'the navigation popup paints above preview controls');
+  const popup = paintedRect(screen, 'component-page-picker-select-popup');
+  assert.ok(popup.y < overlay.clip.y && popup.y + popup.height > overlay.clip.y,
+    'the popup can cross the preview edge without inheriting the preview clip');
+  const wheel = event('wheel', { ...center(popup), deltaY: 45, deltaMode: 0 });
+  surface.dispatchEvent(wheel);
+  assert.equal(wheel.defaultPrevented, true);
+  assert.equal(grid.scrollTop, 23);
+  const currentPagePoint = center(paintedRect(screen, 'component-page-picker-row-1'));
+  pressAndRelease(surface, currentPagePoint, 'touch', 4);
+  assert.equal(picker.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(changes, [], 'choosing the current page just closes the picker');
+  assert.equal(document.activeElement, picker);
+  assert.equal(surface.captures.size, 0);
+  const trailing = event('click', { ...currentPagePoint, pointerType: 'touch', pointerId: 4, detail: 1 });
+  surface.dispatchEvent(trailing);
+  assert.equal(trailing.defaultPrevented, true);
+  assert.equal(find('button-axis-columns').getAttribute('aria-expanded'), 'false');
+  assert.equal(find('button-axis-rows').getAttribute('aria-expanded'), 'false');
+  assert.equal(grid.scrollTop, 23);
+  pressAndRelease(surface, center(paintedRect(screen, picker.id)));
+  pressAndRelease(surface, center(paintedRect(screen, 'component-page-picker-row-0')), 'touch', 5);
+  assert.deepEqual(changes, ['typography']);
+  assert.equal(surface.dataset.componentPage, 'typography');
+  assert.equal(picker.getAttribute('aria-expanded'), 'false');
+  assert.equal(document.activeElement, picker);
+  picker.focus(); key('Enter'); key('Escape');
+  assert.equal(picker.getAttribute('aria-expanded'), 'false');
+  key('Enter'); screen.setActive(false);
+  assert.equal(picker.getAttribute('aria-expanded'), 'false');
+  assert.equal(picker.disabled, true);
+  assert.equal(paintedRect(screen, 'component-page-picker-select-popup'), undefined);
+});
+
+test('compact component menus clear theme actions in short windows and scroll to every destination', (t) => {
+  const { screen, surface, find } = setup(t);
+  const picker = find('component-page-picker');
+  for (const [width, height] of [[600, 250], [390, 320], [320, 200], [100, 120], [40, 40], [0, 0]]) {
+    surface.clientWidth = width; surface.clientHeight = height;
+    screen.setPage('button'); void screen.overlay;
+    if (picker.disabled) {
+      assert.equal(paintedRect(screen, 'component-page-picker-select-popup'), undefined);
+      continue;
+    }
+    picker.focus(); key('Enter');
+    const toolbar = layoutThemeToolbar(width, height).panel;
+    const popup = paintedRect(screen, 'component-page-picker-select-popup');
+    assert.ok(popup);
+    assert.ok([popup.x, popup.y, popup.width, popup.height].every(Number.isFinite));
+    assert.ok(popup.width >= 0 && popup.height >= 0);
+    assert.ok(popup.x >= 0 && popup.x + popup.width <= width);
+    assert.ok(popup.y >= 0 && popup.y + popup.height <= height);
+    if (popup.height > 0) assert.ok(popup.y + popup.height <= toolbar.y,
+      `${width}×${height}: the menu cannot cover the theme action toolbar`);
+    key('End');
+    assert.equal(picker.getAttribute('aria-activedescendant'), 'component-page-picker-option-4');
+    if (width >= 320 && height >= 250) {
+      const last = screen.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'component-page-picker-row-4'));
+      const row = last.rectangles.find((rect) => rect.id === 'component-page-picker-row-4');
+      assert.ok(row.y >= last.clip.y && row.y + row.height <= last.clip.y + last.clip.height,
+        'keyboard navigation scrolls the final destination fully into the shortened menu');
+    }
+    key('Enter');
+    assert.equal(surface.dataset.componentPage, 'numeric-field');
+    assert.equal(picker.getAttribute('aria-expanded'), 'false');
+    assert.equal(document.activeElement, picker);
+  }
 });
 
 test('typography still accepts wheel and touch scrolling only in the preview', (t) => {
@@ -348,7 +430,7 @@ test('Select compares two real field variants across four states with a single s
 
 test('Select keyboard focus reveals the clipped variant and closes its menu when it scrolls away', (t) => {
   const { screen, surface, find } = setup(t);
-  surface.clientWidth = 390; surface.clientHeight = 340;
+  surface.clientWidth = 320; surface.clientHeight = 480;
   screen.setPage('select');
   const grid = find('select-matrix-scroll');
   const field = find('select-sample-icon-text-focus');
@@ -450,7 +532,7 @@ test('the Accordion preview exposes independent sections and retains their state
   assert.equal(typography.getAttribute('aria-expanded'), 'true');
   assert.equal(content(padding).hidden, true);
   padding.focus(); padding.dispatchEvent(event('click'));
-  assert.ok(screen.overlay.labels.some(({ text }) => text === 'Horizontal · 0.83em'));
+  assert.ok(screen.overlay.layers.flatMap(({ labels }) => labels).some(({ text }) => text === 'Horizontal · 0.83em'));
   assert.equal(content(typography).hidden, false);
   screen.setPage('button');
   assert.equal(document.activeElement, surface);
@@ -467,9 +549,14 @@ test('accordion height moves the next trigger and clips its body throughout a re
   const first = find('accordion-sample-typography'), second = find('accordion-sample-padding');
   function layout() {
     const { layers } = screen.overlay;
-    const header = layers.flatMap((layer) => layer.rectangles).find(({ id }) => id === second.id);
+    const header = layers.flatMap((layer) => layer.rectangles).find(({ id }) => id === `${second.id}-header`);
     assert.equal(second.getBoundingClientRect().top, header.y);
     const body = layers.find((layer) => layer.labels.some(({ text }) => text.startsWith('Base font size')));
+    const background = layers.find((layer) => layer.rectangles.some(({ id }) => id === first.id));
+    const panel = background.rectangles.find(({ id }) => id === first.id);
+    assert.equal(panel.y + panel.height + 6 + 2, header.y);
+    assert.equal(layers.flatMap(({ rectangles }) => rectangles).filter(({ id, fill }) => id === first.id && fill).length, 1);
+    if (body) assert.ok(layers.indexOf(body) > layers.indexOf(background), 'the revealed text paints over the unified panel');
     return { y: header.y, body };
   }
   const openY = layout().y;
@@ -480,7 +567,7 @@ test('accordion height moves the next trigger and clips its body throughout a re
   const closing = layout();
   assert.ok(closing.y < openY);
   assert.ok(closing.body.clip.height > 0);
-  assert.equal(closing.body.clip.y + closing.body.clip.height + 6, closing.y);
+  assert.equal(closing.body.clip.y + closing.body.clip.height + 2 + 6 + 2, closing.y);
   first.dispatchEvent(event('click'));
   assert.equal(layout().y, closing.y);
   motion.sample(now += 35);
@@ -495,38 +582,42 @@ test('accordion height moves the next trigger and clips its body throughout a re
   assert.equal(layout().body, undefined);
 });
 
-test('expanded and collapsed Accordion triggers follow live edits to the list item radius', (t) => {
+test('expanded and collapsed Accordions use the same rounded panel surface', (t) => {
   const { screen } = setup(t);
   screen.setPage('accordion');
   updateMetric('controlRadius', 20);
   for (const radius of [2, 0, 6]) {
     updateMetric('listItemRadius', radius);
-    assert.equal(paintedRect(screen, 'accordion-sample-typography').cornerRadius, radius);
-    assert.equal(paintedRect(screen, 'accordion-sample-padding').cornerRadius, radius);
+    assert.equal(paintedRect(screen, 'accordion-sample-typography').cornerRadius, 10);
+    assert.equal(paintedRect(screen, 'accordion-sample-padding').cornerRadius, 10);
   }
 });
 
-test('expanded Accordion preview text follows the trigger insets as padding, font size and width change', (t) => {
+test('Accordion preview headers and text share the panel inset as padding, font size and width change', (t) => {
   const { screen, surface } = setup(t);
   screen.setPage('accordion');
   function checkContent() {
-    const { labels, layers } = screen.overlay;
+    const { layers } = screen.overlay;
     const header = layers.find((layer) => layer.rectangles[0]?.id === 'accordion-sample-typography');
-    const [triggerLabel] = header.labels, [chevron] = header.icons;
-    const content = labels.slice(1);
+    const [triggerLabel] = header.labels, [panel] = header.rectangles;
+    const bounds = header.rectangles.find(({ id }) => id === 'accordion-sample-typography-header');
+    assert.equal(bounds.x, panel.x + 2);
+    assert.equal(bounds.y, panel.y + 2);
+    assert.equal(bounds.width, panel.width - 4);
+    const content = layers[layers.indexOf(header) + 1].labels;
     assert.equal(content.length, 2);
     for (const line of content) {
-      assert.equal(line.x, triggerLabel.x);
-      assert.ok(line.x + measureText(line.text, line.font) <= chevron.x + chevron.width);
+      assert.equal(line.x, bounds.x);
+      assert.ok(line.x + measureText(line.text, line.font) <= bounds.x + bounds.width);
     }
-    return triggerLabel.x - header.rectangles[0].x;
+    return triggerLabel.x - bounds.x;
   }
   assert.equal(checkContent(), 10);
   updateMetric('controlPaddingXEm', 1.4);
   assert.equal(checkContent(), 17);
   updateTypography({ baseSize: 28 });
   assert.equal(checkContent(), 35);
-  surface.clientWidth = 155;
+  surface.clientWidth = 72;
   assert.ok(checkContent() < 35);
 });
 

@@ -1,0 +1,242 @@
+<div id="pigment-floating-navigation">
+  <style>
+    #pigment-floating-navigation .p-app {
+      --p-bg: light-dark(#f1f3f6, #16181c);
+      --p-surface: light-dark(#ffffff, #24262b);
+      --p-text: light-dark(#20252d, #f5f6f8);
+      --p-muted: light-dark(#606976, #a7aeb9);
+      --p-field: light-dark(#e9edf2, #1d2025);
+      --p-edge: light-dark(#d8dfe8, #353b45);
+      --p-glass-top: light-dark(#f9fbff, #354253);
+      --p-glass-bottom: light-dark(#e3eaf4, #263140);
+      --p-accent: #1687ff;
+      --p-accent-text: #fff;
+      --p-hover: light-dark(#dce4ef, #3c4655);
+      --p-shadow: light-dark(#263c5420, #00000028);
+      --p-library-width: 176px;
+      --p-inspector-width: 220px;
+      position: relative; height: 530px; overflow: hidden; border-radius: 12px;
+      background: var(--p-bg); color: var(--p-text);
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    #pigment-floating-navigation .p-app * { box-sizing: border-box; }
+    #pigment-floating-navigation .p-app [hidden] { display: none !important; }
+    #pigment-floating-navigation .p-app button {
+      font: inherit; color: inherit; cursor: pointer; border: 0; margin: 0;
+      background: transparent; -webkit-tap-highlight-color: transparent;
+    }
+    #pigment-floating-navigation .p-app button:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+    #pigment-floating-navigation .p-app svg { width: 16px; height: 16px; flex-shrink: 0; }
+    #pigment-floating-navigation .p-app .p-glass {
+      background: linear-gradient(150deg, var(--p-glass-top), var(--p-glass-bottom));
+      box-shadow: inset 0 1px 1px light-dark(#ffffffcc, #ffffff18), 0 2px 10px var(--p-shadow);
+    }
+    #pigment-floating-navigation .p-nav { position: absolute; z-index: 5; left: 16px; top: 16px; display: flex; padding: 7px; border-radius: 99px; }
+    #pigment-floating-navigation .p-nav button { min-width: 36px; height: 32px; padding: 0 2px; }
+    #pigment-floating-navigation .p-nav .p-tool { display: flex; justify-content: center; align-items: center; gap: 7px; height: 32px; padding: 0 8px; border-radius: 99px; }
+    #pigment-floating-navigation .p-nav button:hover .p-tool { background: var(--p-hover); }
+    #pigment-floating-navigation .p-nav button[aria-pressed="true"] .p-tool { background: var(--p-accent); color: var(--p-accent-text); }
+    #pigment-floating-navigation .p-app[data-labels="false"] .p-nav-label { display: none; }
+    #pigment-floating-navigation .p-library { position: absolute; z-index: 4; left: 16px; top: 76px; width: var(--p-library-width); border-radius: 14px; padding: 6px; background: var(--p-surface); box-shadow: 0 3px 14px var(--p-shadow); }
+    #pigment-floating-navigation .p-list-title { padding: 7px 9px 9px; color: var(--p-muted); font-weight: 500; }
+    #pigment-floating-navigation .p-list button { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 9px; border-radius: 5px; }
+    #pigment-floating-navigation .p-list button:hover { background: var(--p-hover); }
+    #pigment-floating-navigation .p-list button[aria-current="page"] { background: var(--p-accent); color: var(--p-accent-text); }
+    #pigment-floating-navigation .p-picker { position: absolute; z-index: 5; left: 16px; top: 76px; border-radius: 99px; padding: 9px 13px; display: none; align-items: center; gap: 10px; }
+    #pigment-floating-navigation .p-app[data-variant="picker"] .p-picker { display: flex; }
+    #pigment-floating-navigation .p-app[data-variant="picker"] .p-library { top: 122px; width: 194px; }
+    #pigment-floating-navigation .p-app[data-variant="picker"][data-open="false"] .p-library { display: none; }
+    #pigment-floating-navigation .p-work { position: absolute; top: 78px; right: calc(var(--p-inspector-width) + 24px); left: calc(var(--p-library-width) + 40px); bottom: 74px; }
+    #pigment-floating-navigation .p-app[data-variant="picker"] .p-work { left: 32px; top: 143px; }
+    #pigment-floating-navigation .p-title { font-size: 20px; font-weight: 500; margin: 0 0 24px; }
+    #pigment-floating-navigation .p-matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 23px 18px; }
+    #pigment-floating-navigation .p-example { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+    #pigment-floating-navigation .p-caption { color: var(--p-muted); font-size: 12px; }
+    #pigment-floating-navigation .p-sample { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 10px; border-radius: 4px; background: var(--p-surface); white-space: nowrap; }
+    #pigment-floating-navigation .p-sample.p-hover { background: var(--p-hover); }
+    #pigment-floating-navigation .p-sample.p-selected { background: var(--p-accent); color: var(--p-accent-text); }
+    #pigment-floating-navigation .p-sample.p-disabled { opacity: .4; }
+    #pigment-floating-navigation .p-sample.p-select { min-width: 120px; justify-content: space-between; }
+    #pigment-floating-navigation .p-type-sample { margin: 15px 0; font-size: 24px; font-weight: 500; }
+    #pigment-floating-navigation .p-accordion { background: var(--p-field); padding: 12px; border-radius: 5px; }
+    #pigment-floating-navigation .p-spread { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    #pigment-floating-navigation .p-inspector { position: absolute; right: 0; top: 0; bottom: 0; width: var(--p-inspector-width); padding: 18px 14px; background: var(--p-surface); }
+    #pigment-floating-navigation .p-inspector h3 { font: inherit; font-weight: 500; margin: 0 0 18px; }
+    #pigment-floating-navigation .p-setting { margin: 18px 0; display: flex; flex-direction: column; gap: 7px; }
+    #pigment-floating-navigation .p-setting label { color: var(--p-muted); font-size: 12px; }
+    #pigment-floating-navigation .p-value { padding: 8px 10px; border-radius: 4px; background: var(--p-field); display: flex; align-items: center; gap: 9px; }
+    #pigment-floating-navigation .p-swatch { width: 16px; height: 16px; border-radius: 3px; background: var(--p-accent); }
+    #pigment-floating-navigation .p-bottom { position: absolute; bottom: 16px; left: calc((100% - var(--p-inspector-width)) / 2); transform: translateX(-50%); padding: 7px; border-radius: 99px; display: flex; gap: 4px; }
+    #pigment-floating-navigation .p-bottom span { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 99px; }
+    #pigment-floating-navigation .p-bottom .p-active { background: var(--p-accent); color: var(--p-accent-text); }
+    #pigment-floating-navigation .p-bottom .p-unavailable { opacity: .35; }
+    #pigment-floating-navigation .p-canvas { position: absolute; inset: 0 var(--p-inspector-width) 0 0; background: linear-gradient(135deg, #1a293d, #344f62); }
+    #pigment-floating-navigation .p-orange { position: absolute; left: 60px; top: 124px; width: 210px; height: 140px; background: linear-gradient(125deg,#ffd773,#ef784c); border: 5px solid #e8b798; border-radius: 24px; }
+    #pigment-floating-navigation .p-blue { position: absolute; left: 172px; top: 210px; width: 150px; height: 126px; background: linear-gradient(135deg,#72cdd47d,#328aba28); border: 3px solid #9bd5e2; border-radius: 16px; transform: rotate(15deg); }
+    #pigment-floating-navigation .p-outline { position: absolute; left: 60px; top: 390px; width: 210px; height: 68px; border: 6px solid #84d9de; border-radius: 26px; }
+    #pigment-floating-navigation .p-layer { display: flex; gap: 8px; align-items: center; padding: 9px 0; font-size: 12px; }
+    #pigment-floating-navigation .p-editor-modes { left: 16px; transform: none; }
+    #pigment-floating-navigation .p-editor-actions { left: auto; right: calc(var(--p-inspector-width) + 16px); transform: none; }
+    #pigment-floating-navigation .p-icon-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; }
+    #pigment-floating-navigation .p-icon-tile { display: grid; justify-items: center; gap: 13px; padding: 20px 8px; background: var(--p-surface); border-radius: 10px; }
+    #pigment-floating-navigation .p-icon-tile svg { width: 24px; height: 24px; }
+    #pigment-floating-navigation .p-icon-tile span { font-size: 12px; color: var(--p-muted); }
+    #pigment-floating-navigation .p-app[data-screen="icons"] .p-work { left: 24px; right: 24px; top: 96px; }
+    #pigment-floating-navigation .p-app:not([data-screen="components"]) .p-library,
+    #pigment-floating-navigation .p-app:not([data-screen="components"]) .p-picker { display: none; }
+    @media (max-width: 760px) {
+      #pigment-floating-navigation .p-app { --p-inspector-width: 180px; }
+      #pigment-floating-navigation .p-matrix { column-gap: 8px; }
+    }
+    @media (max-width: 640px) {
+      #pigment-floating-navigation .p-app { height: 680px; --p-inspector-width: 0px; }
+      #pigment-floating-navigation .p-inspector { top: auto; bottom: 0; height: 174px; width: 100%; padding: 14px 16px; }
+      #pigment-floating-navigation .p-inspector h3 { margin-bottom: 10px; }
+      #pigment-floating-navigation .p-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+      #pigment-floating-navigation .p-setting { margin: 0; }
+      #pigment-floating-navigation .p-setting:nth-child(n+3) { display: none; }
+      #pigment-floating-navigation .p-picker { display: flex; }
+      #pigment-floating-navigation .p-library, #pigment-floating-navigation .p-app[data-variant="picker"] .p-library { top: 122px; width: 194px; }
+      #pigment-floating-navigation .p-app[data-open="false"] .p-library { display: none; }
+      #pigment-floating-navigation .p-work, #pigment-floating-navigation .p-app[data-variant="picker"] .p-work { left: 20px; right: 20px; top: 142px; bottom: 240px; }
+      #pigment-floating-navigation .p-bottom { bottom: 190px; }
+      #pigment-floating-navigation .p-app[data-screen="icons"] .p-work { bottom: 20px; }
+      #pigment-floating-navigation .p-icon-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+      #pigment-floating-navigation .p-nav-label { display: none !important; }
+      #pigment-floating-navigation .p-blue { left: 140px; width: 130px; }
+      #pigment-floating-navigation .p-outline { top: 365px; }
+    }
+    @media (pointer: coarse) {
+      #pigment-floating-navigation .p-nav button { min-width: 44px; height: 40px; }
+      #pigment-floating-navigation .p-nav .p-tool { height: 40px; }
+      #pigment-floating-navigation .p-list button { min-height: 44px; }
+      #pigment-floating-navigation .p-picker { min-height: 44px; }
+      #pigment-floating-navigation .p-library { top: 84px; }
+    }
+  </style>
+  <div class="viz-carousel" aria-label="Floating navigation options">
+    <section data-variant="Floating list" aria-label="Floating list navigation">
+      <div class="p-mount" data-approach="list"></div>
+    </section>
+    <section data-variant="Compact picker" aria-label="Compact picker navigation" hidden>
+      <div class="p-mount" data-approach="picker"></div>
+    </section>
+  </div>
+  <template id="pigment-navigation-shell">
+    <div class="p-app" data-screen="components" data-labels="false" data-open="false" aria-label="Pigment navigation concept">
+      <div class="p-canvas" data-screen-content="editor" hidden aria-label="Example scene">
+        <div class="p-orange"></div><div class="p-blue"></div><div class="p-outline"></div>
+      </div>
+      <nav class="p-nav p-glass" aria-label="App screens">
+        <button type="button" data-screen-button="editor" aria-label="Editor" aria-pressed="false" data-tooltip="Editor" data-tooltip-placement="bottom"><span class="p-tool"><i data-lucide="pencil-ruler" aria-hidden="true"></i><span class="p-nav-label">Editor</span></span></button>
+        <button type="button" data-screen-button="icons" aria-label="Icons" aria-pressed="false" data-tooltip="Icons" data-tooltip-placement="bottom"><span class="p-tool"><i data-lucide="shapes" aria-hidden="true"></i><span class="p-nav-label">Icons</span></span></button>
+        <button type="button" data-screen-button="components" aria-label="Components" aria-pressed="true" data-tooltip="Components" data-tooltip-placement="bottom"><span class="p-tool"><i data-lucide="panels-top-left" aria-hidden="true"></i><span class="p-nav-label">Components</span></span></button>
+      </nav>
+      <button type="button" class="p-picker p-glass" aria-expanded="false" aria-label="Choose component"><span data-current-component>Button</span><i data-lucide="chevron-down" aria-hidden="true"></i></button>
+      <aside class="p-library" aria-label="Component catalog">
+        <div class="p-list-title">Components</div>
+        <nav class="p-list" aria-label="Component pages">
+          <button type="button" data-component="Typography"><i data-lucide="type" aria-hidden="true"></i>Typography</button>
+          <button type="button" data-component="Button" aria-current="page"><i data-lucide="mouse-pointer-2" aria-hidden="true"></i>Button</button>
+          <button type="button" data-component="Select"><i data-lucide="list-filter" aria-hidden="true"></i>Select</button>
+          <button type="button" data-component="Accordion"><i data-lucide="panel-top-close" aria-hidden="true"></i>Accordion</button>
+          <button type="button" data-component="Numeric Field"><i data-lucide="hash" aria-hidden="true"></i>Numeric Field</button>
+        </nav>
+      </aside>
+      <main class="p-work" data-screen-content="components">
+        <h2 class="p-title" data-preview-title aria-live="polite">Button</h2>
+        <div data-demo="Button" class="p-matrix">
+          <div class="p-example"><span class="p-caption">Default</span><span class="p-sample"><i data-lucide="copy" aria-hidden="true"></i>Duplicate</span></div>
+          <div class="p-example"><span class="p-caption">Hover</span><span class="p-sample p-hover"><i data-lucide="copy" aria-hidden="true"></i>Duplicate</span></div>
+          <div class="p-example"><span class="p-caption">Selected</span><span class="p-sample p-selected"><i data-lucide="copy" aria-hidden="true"></i>Duplicate</span></div>
+          <div class="p-example"><span class="p-caption">Disabled</span><span class="p-sample p-disabled"><i data-lucide="copy" aria-hidden="true"></i>Duplicate</span></div>
+        </div>
+        <div data-demo="Typography" hidden><span class="p-caption">Katagami Sans</span><div class="p-type-sample">Shape your ideas.</div><div>Clear labels, balanced controls,<br>and room for the work.</div></div>
+        <div data-demo="Select" class="p-matrix" hidden><div class="p-example"><span class="p-caption">Default</span><span class="p-sample p-select">Option one<i data-lucide="chevron-down" aria-hidden="true"></i></span></div><div class="p-example"><span class="p-caption">Hover</span><span class="p-sample p-select p-hover">Option two<i data-lucide="chevron-down" aria-hidden="true"></i></span></div></div>
+        <div data-demo="Accordion" hidden><div class="p-accordion"><div class="p-spread">Properties<i data-lucide="chevron-down" aria-hidden="true"></i></div><div class="p-setting"><label>Width</label><div class="p-value">240</div></div></div></div>
+        <div data-demo="Numeric Field" class="p-matrix" hidden><div class="p-example"><span class="p-caption">Width</span><span class="p-sample">240 <span class="p-caption">px</span></span></div><div class="p-example"><span class="p-caption">Rotation</span><span class="p-sample">45 <span class="p-caption">°</span></span></div></div>
+      </main>
+      <main class="p-work" data-screen-content="icons" hidden>
+        <h2 class="p-title">Icons</h2>
+        <div class="p-icon-grid">
+          <div class="p-icon-tile"><i data-lucide="mouse-pointer-2" aria-hidden="true"></i><span>Select</span></div><div class="p-icon-tile"><i data-lucide="square" aria-hidden="true"></i><span>Rectangle</span></div><div class="p-icon-tile"><i data-lucide="type" aria-hidden="true"></i><span>Text</span></div><div class="p-icon-tile"><i data-lucide="frame" aria-hidden="true"></i><span>Frame</span></div><div class="p-icon-tile"><i data-lucide="copy" aria-hidden="true"></i><span>Duplicate</span></div><div class="p-icon-tile"><i data-lucide="trash-2" aria-hidden="true"></i><span>Delete</span></div><div class="p-icon-tile"><i data-lucide="undo-2" aria-hidden="true"></i><span>Undo</span></div><div class="p-icon-tile"><i data-lucide="redo-2" aria-hidden="true"></i><span>Redo</span></div>
+        </div>
+      </main>
+      <aside class="p-inspector" data-screen-content="components" aria-label="Theme inspector">
+        <h3>Theme</h3><div class="p-settings">
+          <div class="p-setting"><label>Typography</label><div class="p-value">Katagami Sans</div></div>
+          <div class="p-setting"><label>Accent</label><div class="p-value"><span class="p-swatch"></span>#1687FF</div></div>
+          <div class="p-setting"><label>Base size</label><div class="p-value">14 <span class="p-caption">px</span></div></div>
+          <div class="p-setting"><label>Spacing</label><div class="p-value">Toolbar padding <span>7</span></div></div>
+        </div>
+      </aside>
+      <aside class="p-inspector" data-screen-content="editor" hidden aria-label="Layers inspector">
+        <h3>Layers</h3><div class="p-layer"><i data-lucide="square" aria-hidden="true"></i>Gradient outline</div><div class="p-layer"><i data-lucide="square" aria-hidden="true"></i>Translucent rectangle</div><div class="p-layer"><i data-lucide="square" aria-hidden="true"></i>Orange rectangle</div>
+      </aside>
+      <div class="p-bottom p-glass" data-screen-content="components" aria-label="Theme actions preview"><span class="p-unavailable"><i data-lucide="undo-2" aria-hidden="true"></i></span><span class="p-unavailable"><i data-lucide="redo-2" aria-hidden="true"></i></span><span><i data-lucide="rotate-ccw" aria-hidden="true"></i></span></div>
+      <div class="p-bottom p-glass p-editor-modes" data-screen-content="editor" hidden aria-label="Editor modes preview"><span class="p-active"><i data-lucide="mouse-pointer-2" aria-hidden="true"></i></span><span><i data-lucide="square" aria-hidden="true"></i></span><span><i data-lucide="type" aria-hidden="true"></i></span><span><i data-lucide="shapes" aria-hidden="true"></i></span></div>
+      <div class="p-bottom p-glass p-editor-actions" data-screen-content="editor" hidden aria-label="Selection actions preview"><span><i data-lucide="rotate-ccw" aria-hidden="true"></i></span></div>
+    </div>
+  </template>
+  <script>
+    (() => {
+      const root = document.getElementById('pigment-floating-navigation');
+      const shell = root.querySelector('template');
+      const pages = ['Typography', 'Button', 'Select', 'Accordion', 'Numeric Field'];
+      const screens = ['editor', 'icons', 'components'];
+      const instances = [];
+      const stored = window.openai?.widgetState;
+      const initial = stored?.privateContent?.views || stored?.views || {};
+      const save = () => {
+        const views = Object.fromEntries(instances.map(({ approach, state }) => [approach, { ...state }]));
+        window.openai?.setWidgetState?.({ modelContent: { navigationConcepts: views }, privateContent: { views } }).catch(() => {});
+      };
+      for (const mount of root.querySelectorAll('.p-mount')) {
+        mount.append(shell.content.cloneNode(true));
+        const app = mount.querySelector('.p-app');
+        const approach = mount.dataset.approach;
+        app.dataset.variant = approach;
+        const saved = initial[approach] || {};
+        const state = { screen: screens.includes(saved.screen) ? saved.screen : 'components', component: pages.includes(saved.component) ? saved.component : 'Button', open: false, labels: saved.labels === true };
+        const picker = app.querySelector('.p-picker');
+        const render = () => {
+          app.dataset.screen = state.screen;
+          app.dataset.open = String(state.open);
+          app.dataset.labels = String(state.labels);
+          app.querySelectorAll('[data-screen-content]').forEach(el => { el.hidden = el.dataset.screenContent !== state.screen; });
+          app.querySelectorAll('[data-screen-button]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.screenButton === state.screen)));
+          app.querySelectorAll('[data-component]').forEach(el => el.setAttribute('aria-current', el.dataset.component === state.component ? 'page' : 'false'));
+          app.querySelector('[data-current-component]').textContent = state.component;
+          app.querySelector('[data-preview-title]').textContent = state.component;
+          app.querySelectorAll('[data-demo]').forEach(el => { el.hidden = el.dataset.demo !== state.component; });
+          picker.setAttribute('aria-expanded', String(state.open));
+        };
+        app.querySelectorAll('[data-screen-button]').forEach(button => button.addEventListener('click', () => { state.screen = button.dataset.screenButton; state.open = false; render(); save(); }));
+        app.querySelectorAll('[data-component]').forEach(button => button.addEventListener('click', () => { state.component = button.dataset.component; state.open = false; render(); save(); }));
+        picker.addEventListener('click', () => { state.open = !state.open; render(); save(); });
+        app.addEventListener('click', event => { if (state.open && !event.target.closest('.p-library, .p-picker')) { state.open = false; render(); } });
+        app.addEventListener('keydown', event => { if (event.key === 'Escape' && state.open) { state.open = false; render(); picker.focus(); save(); } });
+        render();
+        instances.push({ approach, app, state, render });
+        if (globalThis.Tweak) {
+          const tweak = new Tweak({ container: app, onChange: () => { render(); save(); } });
+          tweak.addToggle(state, 'labels', { label: 'Label app destinations' });
+        }
+      }
+      window.addEventListener('openai:set_globals', event => {
+        const next = event.detail?.globals?.widgetState;
+        const views = next?.privateContent?.views || next?.views;
+        if (!views) return;
+        for (const instance of instances) {
+          const value = views[instance.approach];
+          if (!value) continue;
+          if (screens.includes(value.screen)) instance.state.screen = value.screen;
+          if (pages.includes(value.component)) instance.state.component = value.component;
+          instance.state.labels = value.labels === true;
+          instance.render();
+        }
+      });
+      if (globalThis.lucide) lucide.createIcons({ attrs: { width: 16, height: 16 } });
+    })();
+  </script>
+</div>

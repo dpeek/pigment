@@ -37,8 +37,9 @@ this demo favors correct overlapping layers over performance with hundreds of le
 Reloading restores the demo, and **Reset** restores its initial scene through the usual
 undo history. Leave off `?demo=glass` to open the original example.
 
-Use the **Editor / Icons / Components** icon buttons in the left dock to switch screens; hover
-to see their labels or use Up/Down while focused to switch. **Icons** shows the
+Use the **Editor / Icons / Components** icon buttons in the floating top-left glass toolbar to switch screens; hover
+to see their labels or use Left/Right while focused to switch. Its hit areas meet without gaps,
+and the canvas extends to the left edge below it. **Icons** shows the
 shared icon catalog in a responsive grid, with semantic names below each icon.
 It uses the same WebGPU renderer, direct vector icons, and browser-rendered text as the editor.
 All icons are stored as editable path data. Each card shows one icon and its
@@ -47,17 +48,33 @@ layouts reference these same IDs, checked by the `IconId` type and resolved thro
 the shared `iconCatalog` in `src/icons/index.ts`.
 The navigation icons use Lucide's [pencil-ruler](https://lucide.dev/icons/pencil-ruler)
 and [shapes](https://lucide.dev/icons/shapes), catalogued as `editor` and `icons`.
+The component list and its compact picker also use shared, editable Lucide icons:
+
+| Component | Catalog icon |
+| --- | --- |
+| Typography | [case-sensitive](https://lucide.dev/icons/case-sensitive) |
+| Button | [square-mouse-pointer](https://lucide.dev/icons/square-mouse-pointer) |
+| Select | [chevrons-up-down](https://lucide.dev/icons/chevrons-up-down) |
+| Accordion | [list-collapse](https://lucide.dev/icons/list-collapse) |
+| Numeric Field | [hash](https://lucide.dev/icons/hash) |
+
 Scroll with the wheel, arrow keys, Page Up/Down, or Home/End in shorter windows.
 Click a catalog card to edit its path anchors and Bézier handles on a fixed fitted
 artboard. The visible grid uses one icon unit per cell; snapping is on by default.
-Hold **Alt/Option** to bypass snapping, or toggle the magnet button in the bottom
-toolbar. Select, pen, delete, undo, redo, reset, and snapping use the same shared toolbar component as
+Hold **Alt/Option** to bypass snapping, or toggle the magnet button in the bottom-left
+mode toolbar alongside Select and Pen. Available selection actions, handle modes, and history
+appear in the bottom-right toolbar. Both glass pills use the same shared toolbar component as
 the rectangle editor, including shortcut tooltips and keyboard navigation.
 Selecting an anchor reveals its curve handles. **Shift-click** toggles anchors in
 the selection; drag empty space to marquee-select, holding Shift to add. Dragging
 selected anchors moves them together with their attached handles, preserving their
 spacing. Arrow keys nudge the selection
-(Shift for 10 units, Alt or Snap off for 0.1 units). There is no pan or zoom in the icon editor.
+(Shift for 10 units, Alt or Snap off for 0.1 units). Hold **Space** and drag to pan,
+or use the wheel/trackpad; **Shift+wheel** pans horizontally. Pinch or **Ctrl/⌘+wheel**
+zooms around the pointer. The top-right glass zoom toolbar uses the same animated
+controls as the editor, from **10% to 800%**; **100%** is the fitted artboard size.
+Click the percentage to reset zoom while preserving the panned center. Camera changes
+leave path selection and undo history intact; opening another icon starts from its fitted view.
 
 Choose **Pen** or press **P** to draw a new path in the current icon. Click to place
 corners; click-drag to place curve anchors with mirrored handles. A blue preview
@@ -68,8 +85,10 @@ unfinished path. New paths need at least two distinct anchors, start with a roun
 or screens cancels unfinished paths. Completed paths return to Select with their
 anchors selected. Grid snapping and Alt/Option bypass also apply while drawing.
 
-The **Path** panel beneath the preview controls the paths owning the selected
-anchors or handles. Fill and Stroke can be toggled independently. Stroke width
+The floating **Preview** and **Path properties** accordions can be collapsed independently.
+Their headers and controls share the editor's 2px inset and nested corner radii. Opening or
+closing them, or changing the available actions, keeps the artboard fixed. **Path properties**
+controls the paths owning the selected anchors or handles. Fill and Stroke can be toggled independently. Stroke width
 supports decimals from 0.1 to 1,000 units: type a value or scrub its icon. Switching
 a paint off remembers its fill rule or stroke settings. Mixed selections show
 mixed values, and an edit applies to every selected path. Icons remain monochrome;
@@ -77,7 +96,7 @@ their consumers supply the tint. Filling an open path uses an implicit straight
 edge between its endpoints; closing with the pen makes that edge editable.
 
 When selected anchors have two curve handles, three mode buttons appear in the
-toolbar. **Free** moves handles independently; **Aligned** keeps them opposite
+selection toolbar. **Free** moves handles independently; **Aligned** keeps them opposite
 with independent lengths; **Mirrored** keeps them opposite with equal lengths.
 Modes apply to the selected anchors, or to the anchor owning a selected handle.
 They govern both dragging and nudging and are undoable even if the outline does
@@ -106,15 +125,21 @@ unfinished pen paths are discarded.
 The `#icons` URL opens the catalog, and `#icons/rectangle` opens that icon's editor.
 Browser Back/Forward switches screens. Reloading also resets the example document.
 
-The editor stacks **Layers** above **Properties** or **Arrange** in the right
-sidebar, depending on the selection. **Layers** and **Properties** start expanded.
-Click either heading, or focus it and press Enter or Space, to collapse or reopen it.
+The editor stacks floating **Layers** above **Properties** or **Arrange** at the top
+right, depending on the selection, with an 8px gap between panels. All three start expanded.
+Click a heading, or focus it and press Enter or Space, to collapse or reopen it.
+Each accordion has one rounded background that grows from the trigger to enclose
+the expanded content. The header and content sit 2px inside the panel edges.
+Hover and press highlights stay within the header.
+The canvas remains usable around and between panels.
 In **Components**, choose **Typography**,
-**Button**, **Select**, **Accordion**, or **Numeric Field** from the list beside the navigation dock. The selected preview
-and the **Theme** inspector stay open together. In narrow windows the list moves
-above the preview, and in phone-width windows the inspector moves below it.
-The inspector opens with **Colors**, **Spacing**, and **Typography** expanded. Each
-section can be collapsed independently. **Colors** edits nine named tokens.
+**Button**, **Select**, **Accordion**, or **Numeric Field** from the floating list beneath the app toolbar.
+The preview sits alongside the list, and returning to Components restores the last selected page.
+In narrow or short windows, a current-component picker opens the same list above the preview;
+in phone-width windows the **Theme** inspector moves below it.
+The inspector opens with **Colors**, **Spacing**, and **Typography** expanded as separate
+floating panels, with 8px gaps and 2px header/content insets. Each section can be collapsed
+independently. Their controls use the same nested corner radii as the editor. **Colors** edits nine named tokens.
 `canvas-background`, `surface`, `field-background`, `hover`, `pressed`, `accent`,
 `text`, `text-muted`, and `border`. The shared color picker previews changes live.
 **Typography** selects the Body, Heading, and Mono font families, a 14–28px base
@@ -125,8 +150,8 @@ values. The menus include system fonts. At the default 14px,
 **Standard** gives 12px captions and labels, 14px body text, and 16px titles.
 **Subtle** brings those sizes closer together at 13px, 14px, and 15px. The
 Components explorer previews the roles as you edit.
-In **Spacing**, **Control radius** rounds buttons and select fields. **List item radius**
-rounds accordion triggers and select menu options and defaults to 2px. Padding and **Icon / label gap**
+In **Spacing**, **Control radius** rounds buttons, select fields, and numeric fields. **List item radius**
+rounds list rows and select menu options and defaults to 2px. Padding and **Icon / label gap**
 use em units relative to each control's label font size and round to the nearest pixel.
 At a 12px label size, the defaults give 10px of
 horizontal padding (0.83em), 8px of vertical padding (0.67em), and a 6px gap
@@ -136,10 +161,10 @@ The panel automatically saves committed color, typography, and spacing edits in
 this browser's local storage. It stores only values that differ from the built-in
 theme. On reload, Pigment applies valid overrides to the current defaults and skips
 retired settings. Choose Done or click outside to commit a color edit. Escape cancels
-the active edit. The floating toolbar at the bottom center of the component preview
-holds Undo, Redo, and Reset. Undo and Redo update the saved overrides. Reset clears them and
+the active edit. The glass toolbar at the bottom right shows available Undo, Redo, and Reset
+actions and disappears when none are available. Undo and Redo update the saved overrides. Reset clears them and
 restores the built-in theme, and can itself be undone during the session.
-The old `#colors` URL opens Components with its Theme sidebar.
+The old `#colors` URL opens Components with its Theme panels.
 
 The same tokens appear as swatches in the shape paint picker. Choosing one copies
 its current color and opacity into the solid paint or selected gradient stop.
@@ -160,14 +185,14 @@ action. The grid scrolls in both directions when the specimens need more room.
 Hover either fixed-value arrow or hold it down to try the live button feedback.
 The background eases into the hover color over 110 ms and into the pressed
 color over 60 ms. Moving away or releasing mid-transition starts from the
-displayed color. The dock, toolbars, list items, selects, and inspector controls share
+displayed color. The app navigation, toolbars, list items, selects, and inspector controls share
 these timings. Focus, selection, and edits update immediately. With reduced motion
 enabled, the background switches to its target color in one frame.
 
 Buttons come in Small, Medium, and Large. Medium uses the theme's label size.
 Small and Large use the neighboring steps on the type scale, so their padding
 and icon-to-label gaps scale with their labels. The examples,
-app dock, and shared action toolbars all use `renderButton()` from `src/ui/button.ts`
+app navigation, and shared action toolbars all use `renderButton()` from `src/ui/button.ts`
 and reflect theme and catalog icon edits. Button icons are four-thirds of the
 label font size, rounded to the nearest pixel.
 At the default 12px label size and 8px vertical padding, both icon-only and
@@ -195,7 +220,7 @@ the menu.
 
 **Accordion** (`#components/accordion`) previews the disclosure control used in the
 theme inspector. Click a header or focus it and press Enter or Space to toggle
-its content. Expanded content uses the trigger’s horizontal padding on both sides.
+its content. The shared background expands with the body; header and content share a 2px panel inset.
 The body opens or closes over 140 ms in sync with the chevron, moving the
 sections below it. Toggling again reverses from the current height. Collapsing
 a section returns focus to its header if a control inside had focus. With
@@ -229,8 +254,23 @@ to verify the generated files. See the [font assets and licenses](public/fonts/R
 
 Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
 either direction. **Shift+wheel** scrolls horizontally. Pinch or **Ctrl/⌘+wheel**
-zooms around the pointer, from 10% to 800%. Layers sits above Properties in the
-right sidebar, and the toolbar sits at the bottom center of the remaining canvas.
+zooms around the pointer, from 10% to 800%. The glass zoom toolbar at the top right,
+just left of the accordions, shows the current percentage. **−** and **+** step through
+zoom levels around the canvas center; click the percentage to return to **100%**.
+Toolbar zooms ease over 180 ms using the shared motion system, with immediate changes
+when reduced motion is enabled. Repeated clicks advance from the pending zoom level;
+direct canvas input interrupts the animation at the displayed view.
+Unavailable zoom actions hide at the limits. On narrow windows the zoom toolbar sits
+above the accordions. Layers sits above Properties in floating panels at the top right.
+Mode selection sits at the bottom left of the canvas;
+selection actions and undo, redo, and reset sit at the bottom right.
+Across the editor, icon editor, and Components screens, corner toolbars align to a
+shared inset frame ending 8 px before the accordion column. The two right-hand
+toolbars share that edge, while the accordions can use the full column height.
+Compact layouts keep the toolbars clear of stacked panels.
+All toolbar backgrounds use liquid glass to blur and refract the canvas beneath them.
+Hovered tools catch a translucent light highlight and a soft halo behind the icon;
+pressing strengthens the highlight, while the selected tool retains its accent fill.
 These remain fixed, and
 selection handles and hit areas retain their screen size. Wheel input
 over the layers panel scrolls its list; input over UI never moves the camera.
@@ -480,24 +520,31 @@ axis; justification positions unused main-axis space. Clipping, scrolling, panel
 popup anchoring, focus, interaction, and rendering remain outside the layout core.
 The toolbar's action groups and the color picker's color area, sliders, and footer
 use that layout engine. Layers and Properties use the shared
-Accordion and inset their contents by the trigger’s horizontal padding. Layers keeps constant-time row addressing and only
+Accordion with one expanding background and a shared 2px inset for the header and content. Layers keeps constant-time row addressing and only
 draws visible rows, so offscreen items do not create layout nodes.
 
 The editor owns a cloned scene, while the active tool, selection, pointer gestures, and history
 stay outside scene nodes. SVG draws the editor handles above the WebGPU canvas;
 the actual shapes, toolbar, layers, properties, and arrangement panels render in WebGPU. The toolbar is a separate
 screen-space UI drawing list, using the same rectangle pipeline for its panel and
-button states. Its monochrome icons live in `src/icons/` and render directly in
-the final WebGPU target from plain vector data. Duplicate and Delete
-appear in the toolbar only while at least one shape is
-selected. Enabled buttons show the action name on hover or keyboard focus.
+button states. All toolbars share the glass material, subtle shadow, and light hover treatment.
+The theme defaults to pill-shaped toolbars with circular tool buttons.
+Its monochrome icons live in `src/icons/` and render directly in
+the final WebGPU target from plain vector data. Unavailable actions are hidden:
+Duplicate and Delete require a selection, Frame and Unframe require an eligible
+selection, and Undo and Redo require history in the corresponding direction.
+Reset remains available to restore the scene and view. The gap between the two
+toolbar panels remains usable canvas. Inside each toolbar, button hit areas fill the
+panel and meet halfway across visual gaps, so hovering or clicking between tools
+targets the nearest button. Enabled buttons show the action name on hover or keyboard focus.
 When an action has a keyboard shortcut, it appears in muted text a small gap
 to the right of the name, on the same line. Tooltips have the same height with
 or without a shortcut. Shortcuts use Command on macOS and Control elsewhere.
-The toolbars, Arrange panel, and navigation dock share one tooltip. Hovering an
-enabled button for 400 ms opens it. Moving across nearby buttons updates it immediately,
-with 150 ms to cross gaps. Keyboard focus shows it immediately. The tooltip tries
-the opposite side when its preferred side would run past the canvas edge.
+The toolbars, Arrange panel, and app navigation share one tooltip. Hovering an
+enabled button for 400 ms opens it. Moving across nearby buttons updates the label
+immediately and glides the tooltip to its new position over 140 ms, with 150 ms to
+cross gaps. Keyboard focus shows it immediately. Reduced motion skips the glide.
+The tooltip tries the opposite side when its preferred side would run past the canvas edge.
 
 `src/raster-renderer.ts` routes icons to direct Slug rendering and draws complete
 text runs through a textured-quad pipeline with a bounded texture cache. UI labels center the space between
@@ -564,12 +611,12 @@ shrink the range from the same anchor.
 Scroll the list or drag its scrollbar when it overflows. Its heading stays fixed
 while rows and text clip to the list's viewport. Keyboard focus
 can move through rows with the arrow keys, Home, and End; Enter or Space selects.
-The Arrange controls beneath the Layers heading change stacking order:
+The layer-ordering actions in the bottom-right selection toolbar change stacking order:
 **⌘/Ctrl+]** brings the selection forward one step, and **⌘/Ctrl+[** sends it backward.
 Add **Shift** to bring it to the front or send it to the back. Multiple selected layers
 keep their relative order; each selected run moves past one neighboring layer for a
 single step. Ordering preserves geometry and selection and takes one undo step.
-Commands disable when they cannot change the order. Framing and the Arrange commands
+Ordering actions are hidden when they cannot change the order. Framing and the ordering commands
 require selected layers to share a parent; selected descendants of a selected frame
 travel with that frame and are not transformed a second time.
 Drag a layer row to reorder it at the insertion line. Dragging a selected row moves
@@ -589,8 +636,14 @@ parents and move together in their existing painter order. Reparenting preserves
 the complete canvas transform, including rotation, scale, and shear. Frames carry
 all their descendants, and drops into their own descendants are rejected. Each drop
 is one undo step, restoring hierarchy, selection, and editing scope together.
-Panel, list-row, and scroll-container helpers live in `src/ui/`, and scrolling stays
-outside the document and undo history.
+Layers, dropdown options, and component navigation share the list-row renderer
+and content sizing in `src/ui/`. Rows support leading and trailing icons, fitted
+labels, and the live list-item radius. Layer rows use an 8px radius to nest inside
+the 10px accordion panel with its 2px inset. Each layer has an icon for its type:
+rectangle, text, frame, or icon. Frame disclosure arrows remain separate, and
+inline renaming stays aligned with the label beside the type icon. Each host
+retains its own selection and keyboard behavior. Scrolling uses the shared
+scroll-container helpers and stays outside the document and undo history.
 
 UI pointer hit regions come from the same layout as their drawing lists and
 take priority over document picking. Captured presses stay with the control where

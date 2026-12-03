@@ -1,29 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange, pickLayerOrderButton, LAYER_ORDER_ACTIONS, layerOrderShortcut,
+import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange,
   pickLayerInsertion, layerInsertionY, layerDragScrollVelocity } from '../src/editor/layers-layout.ts';
-import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
+import { editorPanelViewport, EDITOR_PANEL_GAP, layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
 import { clampScrollOffset, layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal } from '../src/ui/scroll-container.ts';
-import { appSidebarBounds, SIDEBAR_PADDING, SIDEBAR_GAP } from '../src/app-layout.ts';
-import { accordionContentBounds, accordionHeaderHeight } from '../src/ui/accordion-layout.ts';
+import { accordionHeaderHeight } from '../src/ui/accordion-layout.ts';
 import { inspectorLabelStyle } from '../src/ui/typography.ts';
 
-test('layers panel stays at the top of the sidebar with its heading and order controls outside the scroll viewport', () => {
+test('Layers floats at the top of the panel region with rows directly below its fixed heading', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720], [1920, 1080]]) {
     for (const count of [0, 3, 100]) {
       const { panel, header, scroll } = layoutLayers(width, height, count, 0);
-      const sidebar = appSidebarBounds(width, height);
-      assert.ok(panel.width <= sidebar.width - SIDEBAR_PADDING * 2);
-      assert.equal(panel.x, sidebar.x + SIDEBAR_PADDING);
-      assert.equal(panel.y, SIDEBAR_PADDING);
+      const viewport = editorPanelViewport(width, height);
+      assert.equal(panel.width, viewport.width);
+      assert.equal(panel.x, viewport.x);
+      assert.equal(panel.y, viewport.y);
       assert.ok(panel.x + panel.width <= width);
-      assert.ok(panel.y + panel.height <= height - SIDEBAR_PADDING);
-      const content = accordionContentBounds(header, inspectorLabelStyle);
-      assert.equal(scroll.viewport.x, content.x);
-      assert.equal(scroll.viewport.width, content.width);
-      assert.ok(scroll.viewport.y >= header.y + header.height + 36);
+      assert.ok(panel.y + panel.height <= viewport.y + viewport.height);
+      assert.equal(scroll.viewport.x, header.x);
+      assert.equal(scroll.viewport.width, header.width);
+      assert.equal(header.x, panel.x + 2);
+      assert.equal(header.y, panel.y + 2);
+      assert.equal(header.width, panel.width - 4);
+      assert.ok(scroll.viewport.y >= header.y + header.height && scroll.viewport.y <= header.y + header.height + 4);
+      if (scroll.viewport.height > 0) assert.equal(scroll.viewport.y, header.y + header.height + 4);
       assert.ok(scroll.viewport.height <= 224);
-      assert.equal(scroll.viewport.y + scroll.viewport.height + 4, panel.y + panel.height);
+      assert.equal(scroll.viewport.y + scroll.viewport.height + 2, panel.y + panel.height);
     }
   }
 });
@@ -40,7 +42,7 @@ test('scrolled hit testing follows visible rows and excludes clipped areas, gaps
   assert.equal(pickLayerRow(layout, { x: viewport.x + viewport.width - 4, y: viewport.y + 10 }), undefined);
   const { first, end } = visibleLayerRange(layout);
   assert.equal(first, 0);
-  assert.equal(end, 7);
+  assert.equal(end, 8);
   assert.ok(layerRowBounds(layout, first).y < viewport.y);
   assert.ok(layerRowBounds(layout, end - 1).y + 32 > viewport.y + viewport.height);
 });
@@ -50,52 +52,52 @@ test('collapsing Layers leaves its trigger in place and releases the tree viewpo
   const closed = layoutLayers(1280, 720, 30, 100, false);
   assert.deepEqual(closed.header, open.header);
   assert.ok(closed.panel.height < open.panel.height);
-  assert.equal(closed.orderingClip.height, 0);
   assert.equal(closed.scroll.viewport.height, 0);
   assert.deepEqual(visibleLayerRange(closed), { first: 0, end: 0 });
   const point = { x: open.scroll.viewport.x + 5, y: open.scroll.viewport.y + 5 };
   assert.equal(pickLayerRow(closed, point), undefined);
   const detail = layoutEditorPanels(1280, 720, 30, Infinity, false).detail;
-  assert.equal(detail.y, closed.panel.y + closed.panel.height + SIDEBAR_GAP);
+  assert.equal(detail.y, closed.panel.y + closed.panel.height + EDITOR_PANEL_GAP);
 });
 
-test('ordering buttons stay fixed while rows scroll and share their visual hit regions', () => {
+test('the heading stays fixed while rows use the full body and scroll to the last layer', () => {
   for (const width of [180, 320, 1280]) {
-    const top = layoutLayers(width, 720, 100, 0);
-    const bottom = layoutLayers(width, 720, 100, 1e6);
-    assert.deepEqual(top.orderingButtons, bottom.orderingButtons);
-    assert.deepEqual(top.orderingButtons.map(({ action }) => action), LAYER_ORDER_ACTIONS);
-    for (const button of top.orderingButtons) {
-      assert.ok(button.x >= top.orderingClip.x);
-      assert.ok(button.x + button.width <= top.orderingClip.x + top.orderingClip.width + 1e-9);
-      assert.ok(button.y + button.height < top.scroll.viewport.y);
-      const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 };
-      assert.equal(pickLayerOrderButton(top, point), button.action);
-      assert.equal(pickLayerRow(top, point), undefined);
-    }
-    const first = top.orderingButtons[0];
-    assert.equal(pickLayerOrderButton(top, { x: first.x + first.width + 1, y: first.y + 16 }), undefined);
-    assert.equal(pickLayerOrderButton(top, { x: top.scroll.viewport.x + 2, y: top.scroll.viewport.y + 2 }), undefined);
+    const height = 720 + 2000 - editorPanelViewport(width, 2000).height;
+    const top = layoutLayers(width, height, 100, 0);
+    const bottom = layoutLayers(width, height, 100, 1e6);
+    assert.deepEqual(top.header, bottom.header);
+    assert.equal(top.scroll.viewport.height, 224);
+    const first = layerRowBounds(top, 0), last = layerRowBounds(bottom, 99);
+    assert.equal(first.y, top.header.y + top.header.height + 4);
+    assert.equal(last.y + last.height, bottom.panel.y + bottom.panel.height - 2);
+    assert.equal(pickLayerRow(top, { x: first.x + 8, y: first.y + 16 }), 0);
+    assert.equal(pickLayerRow(bottom, { x: last.x + 8, y: last.y + 16 }), 99);
+    assert.equal(pickLayerRow(top, { x: top.header.x + 8, y: top.header.y + 16 }), undefined);
   }
 });
 
-test('a short window leaves one detail control usable and a partial layer row selectable', () => {
-  const current = layoutLayers(320, 200, 100, 0);
-  const detail = layoutTopPanelBody(layoutEditorPanels(320, 200, 100).detail);
-  assert.ok(detail.height >= 32);
-  assert.ok(current.scroll.viewport.height > 0 && current.scroll.viewport.height < 32);
-  assert.equal(pickLayerRow(current, { x: current.scroll.viewport.x + 8, y: current.scroll.viewport.y + 4 }), 0);
-  for (const button of current.orderingButtons) assert.equal(button.height, 32);
+test('a short inspector below navigation leaves one detail control and a complete layer row usable', () => {
+  for (const width of [320, 1280]) {
+    const height = 200 + 2000 - editorPanelViewport(width, 2000).height;
+    const current = layoutLayers(width, height, 100, 0);
+    const detail = layoutTopPanelBody(layoutEditorPanels(width, height, 100).detail);
+    assert.ok(detail.height >= 32);
+    assert.ok(current.scroll.viewport.height >= 32);
+    const first = layerRowBounds(current, 0);
+    assert.ok(first.y >= current.scroll.viewport.y && first.y + first.height <= current.scroll.viewport.y + current.scroll.viewport.height);
+    assert.equal(pickLayerRow(current, { x: first.x + 8, y: first.y + first.height / 2 }), 0);
+  }
 });
 
-test('ordering tooltips use platform shortcut labels for one-step and extreme moves', () => {
-  assert.equal(layerOrderShortcut('send-backward', true), '⌘[');
-  assert.equal(layerOrderShortcut('bring-forward', false), 'Ctrl+]');
-  assert.equal(layerOrderShortcut('send-to-back', true), '⇧⌘[');
-  assert.equal(layerOrderShortcut('bring-to-front', false), 'Ctrl+Shift+]');
+test('small layer lists size the panel to the rows without reserving an action row', () => {
+  for (const [count, height] of [[0, 72], [1, 72], [3, 140]]) {
+    const current = layoutLayers(1280, 720, count, 0);
+    assert.equal(current.panel.height, height);
+    assert.equal(current.scroll.viewport.height, height - current.header.height - 8);
+  }
 });
 
-test('drag insertion targets split row midpoints and exclude fixed controls, scrollbar and outside points', () => {
+test('drag insertion targets split row midpoints and exclude the heading, scrollbar and outside points', () => {
   const current = layoutLayers(1280, 720, 20, 0);
   const { viewport } = current.scroll;
   const x = viewport.x + 10;
@@ -106,12 +108,13 @@ test('drag insertion targets split row midpoints and exclude fixed controls, scr
     { x: viewport.x - 1, y: viewport.y + 10 },
     { x: viewport.x + current.rowsWidth, y: viewport.y + 10 },
     { x, y: viewport.y - 1 }, { x, y: viewport.y + viewport.height },
-    { x, y: current.orderingClip.y + 10 },
+    { x, y: current.header.y + 10 },
   ]) assert.equal(pickLayerInsertion(current, point), undefined);
   const empty = layoutLayers(1280, 720, 0, 0);
   assert.equal(pickLayerInsertion(empty, { x: empty.scroll.viewport.x + 10, y: empty.scroll.viewport.y + 10 }), 0);
   const padded = layoutLayers(1280, 720, 2, 0);
-  padded.scroll.viewport.height += 40;
+  padded.scroll.viewport = { ...padded.scroll.viewport, height: padded.scroll.viewport.height + 40 };
+  padded.rowClip = { ...padded.rowClip, height: padded.rowClip.height + 40 };
   assert.equal(pickLayerInsertion(padded, { x: padded.scroll.viewport.x + 10, y: padded.scroll.viewport.y + 90 }), 2);
 });
 
@@ -149,7 +152,7 @@ test('drag edge scrolling accelerates toward the edge and stops outside rows or 
   assert.equal(layerDragScrollVelocity(top, { x, y: viewport.y + 1 }), 0);
   const bottom = layoutLayers(1280, 720, 100, 1e6);
   assert.equal(layerDragScrollVelocity(bottom, { x, y: viewport.y + viewport.height - 1 }), 0);
-  const short = layoutLayers(1280, 200, 100, 100);
+  const short = layoutLayers(1280, 260, 100, 100);
   const shortViewport = short.scroll.viewport;
   assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 4 }) < 0);
   assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height * 3 / 4 }) > 0);
@@ -190,27 +193,29 @@ test('details follow the actual layer list height with a consistent gap across v
       const properties = layoutEditorPanels(width, height, count, 200).detail;
       assert.equal(layers.panel.x, properties.x);
       assert.equal(layers.panel.width, properties.width);
-      assert.equal(layers.panel.y + layers.panel.height + SIDEBAR_GAP, properties.y);
-      assert.ok(properties.y + properties.height <= height - SIDEBAR_PADDING);
+      const viewport = editorPanelViewport(width, height);
+      const gap = Math.min(EDITOR_PANEL_GAP, Math.max(0, viewport.height - 2 * (accordionHeaderHeight(inspectorLabelStyle) + 4)));
+      assert.equal(layers.panel.y + layers.panel.height + gap, properties.y);
+      assert.ok(properties.y + properties.height <= viewport.y + viewport.height);
       assert.equal(pickLayerRow(layers, { x: properties.x + 10, y: properties.y + 33 }), undefined);
     }
   }
 });
 
-test('short sidebars keep both headings reachable within the available height', () => {
+test('short floating panel regions keep both headings within the available height', () => {
   for (const width of [0, 24, 48, 60, 100, 1280]) {
     for (const height of [0, 8, 24, 50, 100]) {
-      const sidebar = appSidebarBounds(width, height);
+      const viewport = editorPanelViewport(width, height);
       const { layers, detail } = layoutEditorPanels(width, height, 100, 376);
       for (const panel of [layers, detail]) {
         assert.ok(Object.values(panel).every(Number.isFinite));
         assert.ok(panel.width >= 0 && panel.height >= 0);
-        assert.ok(panel.x >= sidebar.x && panel.y >= 0);
-        assert.ok(panel.x + panel.width <= sidebar.x + sidebar.width);
+        assert.ok(panel.x >= viewport.x && panel.y >= viewport.y);
+        assert.ok(panel.x + panel.width <= viewport.x + viewport.width);
         assert.ok(panel.y + panel.height <= height);
       }
       assert.ok(layers.y + layers.height <= detail.y);
-      const availableHeight = Math.max(0, sidebar.height - 2 * SIDEBAR_PADDING);
+      const availableHeight = viewport.height;
       const visibleHeader = Math.min(accordionHeaderHeight(inspectorLabelStyle), availableHeight / 2);
       assert.ok(layers.height >= visibleHeader && detail.height >= visibleHeader);
     }

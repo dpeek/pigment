@@ -1,7 +1,7 @@
-import { layoutComponentWorkspace, SIDEBAR_GAP, SIDEBAR_PADDING } from '../app-layout.ts';
+import { layoutComponentWorkspace } from '../app-layout.ts';
 import { intersectRects, type Rect } from '../core/geometry.ts';
-import { layoutScrollContainer } from './scroll-container.ts';
-import { accordionContentBounds, accordionHeaderHeight } from './accordion-layout.ts';
+import { layoutScrollContainer, scrollTrackWidth } from './scroll-container.ts';
+import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel } from './accordion-layout.ts';
 import { inspectorLabelStyle } from './typography.ts';
 import { layoutNumericField } from './numeric-field-layout.ts';
 
@@ -10,7 +10,7 @@ export type ThemeSection = keyof typeof themeSections;
 
 export function layoutFamilyField(row: Rect): Rect {
   const labelWidth = Math.min(66, row.width * 0.3);
-  return { x: row.x + labelWidth, y: row.y + 2, width: row.width - labelWidth, height: row.height - 4 };
+  return { x: row.x + labelWidth, y: row.y, width: row.width - labelWidth, height: row.height };
 }
 
 export function layoutIntervalOptions(row: Rect) {
@@ -24,39 +24,56 @@ export function layoutIntervalOptions(row: Rect) {
 
 type ThemeRows = Record<ThemeSection, readonly number[]>;
 const fullyExpanded = { colors: 1, spacing: 1, typography: 1 };
+const formLabelPadding = 8;
 
-/** Section headers and expanded rows share one native scrolling viewport. */
+/** The stack scrolls to the inspector edges; its resting margins are part of the content. */
 export function layoutThemePanel(width: number, height: number, rows: ThemeRows, offset = 0, expansion = fullyExpanded) {
-  const panel = layoutComponentWorkspace(width, height).theme;
-  const inset = Math.min(SIDEBAR_PADDING, panel.width / 2, panel.height / 2);
-  const viewport = { x: panel.x + inset, y: panel.y + inset, width: panel.width - inset * 2, height: panel.height - inset * 2 };
+  const { theme: panel, themeViewport } = layoutComponentWorkspace(width, height);
+  const viewport = { x: themeViewport.x, y: panel.y,
+    width: Math.max(0, panel.x + panel.width - themeViewport.x), height: panel.height };
+  const contentPadding = {
+    top: themeViewport.y - viewport.y,
+    bottom: viewport.y + viewport.height - themeViewport.y - themeViewport.height,
+  };
+  const surfaceClip = { x: Math.max(0, viewport.x - 12), y: viewport.y,
+    width: Math.min(width, viewport.x + viewport.width + 12) - Math.max(0, viewport.x - 12),
+    height: viewport.height };
   const headerHeight = accordionHeaderHeight(inspectorLabelStyle);
-  const rowGap = 4;
-  const bodyHeight = (key: ThemeSection) => expansion[key] * rows[key].reduce((sum, height) => sum + rowGap + height, 0);
+  const rowGap = 8;
+  const bodyHeight = (key: ThemeSection) => expansion[key] * (rows[key].length
+    ? 4 + rows[key].reduce((sum, height) => sum + height, 0) + rowGap * (rows[key].length - 1) : 0);
   const heights = { colors: bodyHeight('colors'), spacing: bodyHeight('spacing'), typography: bodyHeight('typography') };
-  const contentHeight = 3 * headerHeight + 2 * SIDEBAR_GAP + heights.colors + heights.spacing + heights.typography;
+  const contentHeight = contentPadding.top + contentPadding.bottom
+    + 3 * (headerHeight + 2 * ACCORDION_PANEL_INSET) + 2 * 8 + heights.colors + heights.spacing + heights.typography;
   const scroll = layoutScrollContainer(viewport, contentHeight, Number.isFinite(offset) ? offset : 0);
-  const rowWidth = Math.max(0, viewport.width - (scroll.thumb ? 10 : 0));
-  let y = viewport.y - scroll.offset;
+  // The scrollbar occupies the outer margin instead of shrinking the floating panels.
+  const rowWidth = themeViewport.width;
+  if (viewport.width - rowWidth < scrollTrackWidth) {
+    scroll.track = undefined;
+    scroll.thumb = undefined;
+  }
+  let y = viewport.y + contentPadding.top - scroll.offset;
 
   function section(key: ThemeSection) {
-    const header = { x: viewport.x, y, width: rowWidth, height: headerHeight };
-    const content = accordionContentBounds(header, inspectorLabelStyle);
-    const body = { ...viewport, y: y + headerHeight, height: heights[key] };
+    const sectionPanel = { x: viewport.x, y, width: rowWidth, height: headerHeight + heights[key] + 2 * ACCORDION_PANEL_INSET };
+    const inner = insetAccordionPanel(sectionPanel);
+    const header = { ...inner, height: headerHeight };
+    const body = { ...inner, y: header.y + headerHeight, height: heights[key] };
     const clip = expansion[key] === 1 ? viewport : intersectRects(body, viewport) ?? { ...body, height: 0 };
-    y = body.y + body.height + SIDEBAR_GAP;
-    let rowY = body.y;
+    y = sectionPanel.y + sectionPanel.height + 8;
+    // Control surfaces retain the editor's panel inset; standalone text gets its own padding.
+    let rowY = body.y + 4;
     const items = rows[key].map((height) => {
-      const bounds = { x: content.x, y: rowY + rowGap, width: content.width, height };
+      const bounds = { x: header.x, y: rowY, width: header.width, height };
       rowY += rowGap + height;
       const fieldWidth = Math.min(90, bounds.width * 0.4);
       const swatchInset = Math.min(4, bounds.width / 2);
-      const labelInset = Math.min(40, bounds.width);
+      const labelInset = Math.min(key === 'colors' ? 40 : formLabelPadding, bounds.width);
       return { bounds, swatch: { x: bounds.x + swatchInset, y: bounds.y + 5, width: Math.min(26, bounds.width - 2 * swatchInset), height: 26 },
         label: { x: bounds.x + labelInset, y: bounds.y, width: Math.max(0, bounds.width - labelInset - 4), height },
-        field: layoutNumericField({ x: bounds.x + bounds.width - fieldWidth, y: bounds.y + 2, width: fieldWidth, height: 32 }, 'end') };
+        field: layoutNumericField({ x: bounds.x + bounds.width - fieldWidth, y: bounds.y, width: fieldWidth, height: Math.min(32, height) }, 'end') };
     });
-    return { header, body, clip, rows: items };
+    return { header, body, panel: sectionPanel, clip, rows: items };
   }
-  return { panel, scroll, sections: { colors: section('colors'), spacing: section('spacing'), typography: section('typography') } };
+  return { panel, scroll, surfaceClip, contentPadding, sections: { colors: section('colors'), spacing: section('spacing'), typography: section('typography') } };
 }

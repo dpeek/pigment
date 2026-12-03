@@ -3,7 +3,7 @@ import type { IconId } from '../icons/index.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import { fieldFitsClip } from '../ui/numeric-field-layout.ts';
-import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
+import { layoutEditorPanels, layoutEditorPanelHeader, layoutEditorPanelBody, measureEditorPanelHeight } from './panel-layout.ts';
 import { containsPoint } from './toolbar-layout.ts';
 import type { ArrangementAction } from './arrangement.ts';
 
@@ -28,15 +28,24 @@ const content = column([
 export type ArrangementButton = Rect & { action: ArrangementAction; icon: IconId };
 
 /** The same content rectangles drive rendering, scrolling and pointer hit testing. */
-export function layoutArrangementPanel(viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, layersExpansion: number | boolean = 1) {
+export function layoutArrangementPanel(
+  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3,
+  layersExpansion: number | boolean = 1, expansion: number | boolean = 1,
+) {
   const contentHeight = measureLayout(content).height;
-  const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight), layersExpansion).detail;
-  const viewport = layoutTopPanelBody(panel);
+  const openPanel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureEditorPanelHeight(contentHeight), layersExpansion).detail;
+  const header = layoutEditorPanelHeader(openPanel);
+  const progress = Math.max(0, Math.min(1, Number(expansion)));
+  const closedHeight = Math.min(openPanel.height, measureEditorPanelHeight(0, false));
+  const panel = { ...openPanel, height: closedHeight + (openPanel.height - closedHeight) * progress };
+  // Keep the body width and scroll position stable while its visible height animates.
+  const viewport = layoutEditorPanelBody(openPanel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
-  const clip = { ...viewport, width: Math.max(0, viewport.width - (scroll.track ? 12 : 0)) };
+  const clip = { ...viewport, width: Math.max(0, viewport.width - (scroll.track ? 12 : 0)),
+    height: Math.min(viewport.height, layoutEditorPanelBody(panel).height) };
   const resolved = layout(content, { ...clip, y: clip.y - scroll.offset, height: contentHeight });
   const buttons: ArrangementButton[] = ARRANGEMENT_ACTIONS.map((action) => ({ action, icon: action, ...findLayout(resolved, action).bounds }));
-  return { panel, clip, scroll, buttons, heading: findLayout(resolved, 'distribute-heading').bounds };
+  return { panel, header, clip, scroll, buttons, heading: findLayout(resolved, 'distribute-heading').bounds };
 }
 
 export function pickArrangementButton(current: ReturnType<typeof layoutArrangementPanel>, point: Point): ArrangementButton | undefined {

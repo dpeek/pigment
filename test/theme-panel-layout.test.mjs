@@ -1,75 +1,173 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutThemePanel } from '../src/ui/theme-panel-layout.ts';
-import { APP_DOCK_WIDTH, layoutComponentWorkspace, SIDEBAR_PADDING } from '../src/app-layout.ts';
+import { appContentBounds, layoutComponentWorkspace, layoutScreenNavigation } from '../src/app-layout.ts';
+import { layoutThemeToolbar } from '../src/ui/theme-toolbar-layout.ts';
 
-test('component panes switch from three columns to horizontal navigation, then a bottom inspector', () => {
+test('floating component navigation clears the app switcher and leaves the preview alongside', () => {
   const desktop = layoutComponentWorkspace(1280, 720);
   assert.deepEqual(desktop, {
-    navigation: { x: 48, y: 0, width: 176, height: 720 },
-    preview: { x: 224, y: 0, width: 756, height: 720 },
+    navigation: { x: 16, y: 74, width: 176, height: 224 },
+    preview: { x: 204, y: 74, width: 776, height: 646 },
     theme: { x: 980, y: 0, width: 300, height: 720 }, horizontal: false,
+    navigationViewport: { x: 0, y: 74, width: 980, height: 646 },
+    themeViewport: { x: 988, y: 16, width: 276, height: 688 },
+    toolbarFrame: { x: 16, y: 16, width: 964, height: 688 },
   });
-  assert.equal(layoutComponentWorkspace(828, 720).horizontal, false);
-  assert.equal(layoutComponentWorkspace(827, 720).horizontal, true);
+  assert.deepEqual(appContentBounds(1280, 720), { x: 0, y: 0, width: 1280, height: 720 });
+  assert.equal(layoutComponentWorkspace(780, 720).horizontal, false);
+  assert.equal(layoutComponentWorkspace(779, 720).horizontal, true);
   const medium = layoutComponentWorkspace(608, 480);
-  assert.deepEqual(medium, {
-    navigation: { x: 48, y: 0, width: 260, height: 80 },
-    preview: { x: 48, y: 80, width: 260, height: 400 },
-    theme: { x: 308, y: 0, width: 300, height: 480 }, horizontal: true,
-  });
-  for (const [width, height, themeHeight, navHeight] of [[607, 720, 272, 48], [320, 500, 200, 80],
-    [320, 300, 184, 80], [320, 200, 124, 80], [220, 500, 200, 112]]) {
-    const { navigation, preview, theme, horizontal } = layoutComponentWorkspace(width, height);
-    assert.ok(horizontal && preview.height > 0);
-    assert.deepEqual(theme, { x: APP_DOCK_WIDTH, y: height - themeHeight, width: width - APP_DOCK_WIDTH, height: themeHeight });
-    assert.equal(navigation.width, theme.width);
-    assert.equal(navigation.height, Math.min(navHeight, Math.floor(theme.y / 2)));
-    assert.deepEqual(preview, { x: navigation.x, y: navigation.height, width: navigation.width, height: theme.y - navigation.height });
+  assert.deepEqual(medium.navigation, { x: 16, y: 74, width: 176, height: 32 });
+  assert.deepEqual(medium.preview, { x: 0, y: 118, width: 308, height: 362 });
+  assert.deepEqual(medium.theme, { x: 308, y: 0, width: 300, height: 480 });
+});
+
+test('compact component pickers sit above previews and phone inspectors sit below', () => {
+  for (const [width, height, themeHeight] of [[559, 720, 272], [320, 500, 195],
+    [320, 300, 95], [320, 200, 45], [220, 500, 195]]) {
+    const { navigation, preview, theme, horizontal, navigationViewport } = layoutComponentWorkspace(width, height);
+    const switcher = layoutScreenNavigation(width, height).bounds;
+    assert.ok(horizontal);
+    assert.deepEqual(theme, { x: 0, y: height - themeHeight, width, height: themeHeight });
+    assert.ok(navigation.y >= switcher.y + switcher.height);
+    assert.ok(navigation.y + navigation.height <= preview.y);
+    assert.equal(preview.y + preview.height, theme.y);
+    assert.equal(preview.width, width);
+    assert.ok(navigationViewport.y <= navigation.y);
+    assert.equal(navigationViewport.y + navigationViewport.height, theme.y);
+    assert.ok(preview.height >= 0);
   }
 });
 
-test('short landscape windows preserve preview height beside the inspector', () => {
+test('short landscape windows use a picker beside the inspector and tiny panes stay bounded', () => {
   const { navigation, preview, theme, horizontal } = layoutComponentWorkspace(500, 320);
   assert.ok(horizontal);
-  assert.deepEqual(navigation, { x: 48, y: 0, width: 212, height: 80 });
-  assert.deepEqual(preview, { x: 48, y: 80, width: 212, height: 240 });
+  assert.deepEqual(navigation, { x: 16, y: 74, width: 176, height: 32 });
+  assert.deepEqual(preview, { x: 0, y: 118, width: 260, height: 202 });
   assert.deepEqual(theme, { x: 260, y: 0, width: 240, height: 320 });
-
-  assert.equal(layoutComponentWorkspace(448, 399).theme.y, 0);
-  assert.ok(layoutComponentWorkspace(447, 399).theme.y > 0);
+  assert.equal(layoutComponentWorkspace(400, 399).theme.y, 0);
+  assert.ok(layoutComponentWorkspace(399, 399).theme.y > 0);
   assert.ok(layoutComponentWorkspace(500, 400).theme.y > 0);
+  for (const width of [0, 8, 100, 320, 500, 1280]) for (const height of [0, 8, 80, 200, 720]) {
+    const current = layoutComponentWorkspace(width, height);
+    for (const bounds of [current.navigation, current.preview, current.theme, current.navigationViewport,
+      current.themeViewport, current.toolbarFrame]) {
+      assert.ok(Object.values(bounds).every(Number.isFinite));
+      assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.width >= 0 && bounds.height >= 0);
+      assert.ok(bounds.x + bounds.width <= width + 1e-9 && bounds.y + bounds.height <= height + 1e-9);
+    }
+  }
 });
 
 const rows = { colors: Array(9).fill(36), spacing: Array(7).fill(36), typography: [36, 52, 52, 52, 36, 36] };
 
-test('headers and expanded rows fill one padded theme viewport', () => {
+test('floating theme panels scroll to screen edges with internal padding while history actions stay in the workspace', () => {
   for (const [width, height] of [[1280, 720], [640, 480], [320, 300]]) {
-    const { panel, scroll, sections } = layoutThemePanel(width, height, rows);
-    assert.deepEqual(panel, layoutComponentWorkspace(width, height).theme);
-    assert.equal(sections.colors.header.x, panel.x + SIDEBAR_PADDING);
-    assert.equal(sections.colors.header.y, scroll.viewport.y);
-    assert.equal(scroll.viewport.y + scroll.viewport.height, panel.y + panel.height - SIDEBAR_PADDING);
+    const { panel, scroll, sections, surfaceClip, contentPadding } = layoutThemePanel(width, height, rows);
+    const workspace = layoutComponentWorkspace(width, height);
+    assert.deepEqual(panel, workspace.theme);
+    assert.deepEqual(scroll.viewport, { ...workspace.themeViewport, y: panel.y,
+      width: panel.x + panel.width - workspace.themeViewport.x, height: panel.height });
+    assert.deepEqual(contentPadding, {
+      top: workspace.themeViewport.y - panel.y,
+      bottom: panel.y + panel.height - workspace.themeViewport.y - workspace.themeViewport.height,
+    });
+    assert.equal(sections.colors.header.x, scroll.viewport.x + 2);
+    assert.equal(sections.colors.header.y, workspace.themeViewport.y + 2);
+    const toolbar = layoutThemeToolbar(width, height).panel;
+    const frame = workspace.toolbarFrame;
+    assert.equal(toolbar.x + toolbar.width, frame.x + frame.width);
+    assert.equal(toolbar.y + toolbar.height, frame.y + frame.height);
+    assert.ok(toolbar.x + toolbar.width < workspace.themeViewport.x
+      || toolbar.y + toolbar.height < workspace.themeViewport.y,
+    'history controls stay left of, or above, the resting panels');
+    assert.equal(scroll.viewport.y + scroll.viewport.height, panel.y + panel.height,
+      'clipping follows the inspector boundary rather than its resting panel margins');
+    assert.equal(surfaceClip.y, scroll.viewport.y);
+    assert.equal(surfaceClip.height, scroll.viewport.height, 'panel paint stays within its interactive scrolling area');
+    assert.equal(sections.spacing.panel.y, sections.colors.panel.y + sections.colors.panel.height + 8);
+    assert.equal(scroll.contentHeight, contentPadding.top + contentPadding.bottom + 16
+      + Object.values(sections).reduce((height, section) => height + section.panel.height, 0));
+    const moving = layoutThemePanel(width, height, rows, contentPadding.top / 2);
+    assert.equal(moving.sections.colors.panel.y, workspace.themeViewport.y - moving.scroll.offset);
+    assert.ok(moving.sections.colors.panel.y < workspace.themeViewport.y,
+      'a scrolling panel crosses the former clipping edge');
+    assert.ok(moving.sections.colors.panel.y >= moving.surfaceClip.y);
+    assert.equal(moving.sections.colors.clip.y, panel.y,
+      'panel content remains visible between the old margin and the screen edge');
     for (const key of Object.keys(rows)) {
+      const { header, body } = sections[key];
+      assert.deepEqual(sections[key].panel, { x: header.x - 2, y: header.y - 2, width: header.width + 4,
+        height: header.height + body.height + 4 });
+      assert.equal(body.x, header.x);
+      assert.equal(body.width, header.width);
       assert.deepEqual(sections[key].rows.map((row) => row.bounds.height), rows[key]);
+      const first = sections[key].rows[0].bounds, last = sections[key].rows.at(-1).bounds;
+      assert.equal(first.x, body.x);
+      assert.equal(first.width, body.width);
+      assert.equal(first.y, body.y + 4);
+      assert.equal(last.y + last.height, body.y + body.height);
       for (const row of sections[key].rows) {
+        assert.equal(row.label.x, row.bounds.x + (key === 'colors' ? 40 : 8));
         assert.ok(row.bounds.y >= sections[key].header.y + sections[key].header.height);
-        assert.ok(row.field.row.x >= panel.x && row.field.row.x + row.field.row.width <= panel.x + panel.width);
+        assert.equal(row.field.row.x + row.field.row.width, body.x + body.width);
       }
     }
     const collapsed = layoutThemePanel(width, height, { ...rows, colors: [] });
     assert.equal(collapsed.sections.colors.rows.length, 0);
-    assert.equal(collapsed.sections.spacing.header.y, sections.spacing.header.y - 9 * 40);
-    assert.equal(collapsed.scroll.contentHeight, scroll.contentHeight - 9 * 40);
+    const colorsHeight = 4 + 9 * 36 + 8 * 8;
+    assert.equal(collapsed.sections.spacing.header.y, sections.spacing.header.y - colorsHeight);
+    assert.equal(collapsed.scroll.contentHeight, scroll.contentHeight - colorsHeight);
+  }
+});
+
+test('panel widths and outer margins stay equal when the scrollbar appears', () => {
+  for (const [width, height] of [[1280, 720], [640, 480], [320, 600], [220, 500]]) {
+    const overflowing = layoutThemePanel(width, height, rows);
+    const fitting = layoutThemePanel(width, height, { colors: [], spacing: [], typography: [] });
+    const { themeViewport } = layoutComponentWorkspace(width, height);
+    assert.ok(overflowing.scroll.thumb);
+    assert.equal(fitting.scroll.thumb, undefined);
+    for (const current of [overflowing, fitting]) {
+      for (const section of Object.values(current.sections)) {
+        assert.equal(section.panel.x, themeViewport.x);
+        assert.equal(section.panel.width, themeViewport.width,
+          'scrollbar visibility does not change panel or control widths');
+        const margin = width - section.panel.x - section.panel.width;
+        assert.equal(margin, current.contentPadding.top);
+        assert.equal(margin, current.contentPadding.bottom);
+      }
+    }
+    const panelRight = overflowing.sections.colors.panel.x + overflowing.sections.colors.panel.width;
+    for (const bounds of [overflowing.scroll.track, overflowing.scroll.thumb]) {
+      assert.ok(bounds.x >= panelRight, 'the scrollbar occupies the existing outer margin');
+      assert.ok(bounds.x + bounds.width <= width);
+    }
   }
 });
 
 test('the scrolling viewport remains within even a very small window', () => {
-  for (const [width, height] of [[100, 200], [50, 60], [0, 0]]) {
+  for (const [width, height] of [[100, 200], [50, 60], [1280, 8], [100, 100], [32, 80], [0, 0]]) {
     const value = layoutThemePanel(width, height, rows);
     for (const rect of [value.panel, value.scroll.viewport]) {
+      assert.ok(Object.values(rect).every(Number.isFinite));
       assert.ok(rect.x >= 0 && rect.y >= 0 && rect.width >= 0 && rect.height >= 0);
       assert.ok(rect.x + rect.width <= width && rect.y + rect.height <= height);
+    }
+    assert.ok(Object.values(value.contentPadding).every((padding) => Number.isFinite(padding) && padding >= 0));
+    assert.ok(value.contentPadding.top + value.contentPadding.bottom <= value.scroll.viewport.height);
+    const panelRight = value.sections.colors.panel.x + value.sections.colors.panel.width;
+    const gutter = value.scroll.viewport.x + value.scroll.viewport.width - panelRight;
+    if (gutter < 8) {
+      assert.equal(value.scroll.track, undefined, 'hide scroll controls when the outer margin cannot contain them');
+      assert.equal(value.scroll.thumb, undefined);
+      const scrolled = layoutThemePanel(width, height, rows, 1e6);
+      assert.ok(scrolled.scroll.maximum > 0);
+      assert.equal(scrolled.scroll.offset, scrolled.scroll.maximum, 'hiding the scrollbar preserves scrolling');
+    } else if (value.scroll.track) {
+      assert.ok(value.scroll.track.x >= panelRight);
+      assert.ok(value.scroll.track.x + value.scroll.track.width <= width);
     }
     for (const { header, rows } of Object.values(value.sections)) {
       for (const row of rows) {
@@ -82,15 +180,15 @@ test('the scrolling viewport remains within even a very small window', () => {
   }
 });
 
-test('scrolling reaches the first header and the last typography row in short inspectors', () => {
+test('scrolling preserves leading and trailing panel padding in short inspectors', () => {
   for (const [width, height] of [[500, 300], [320, 200], [640, 200]]) {
     const first = layoutThemePanel(width, height, rows);
     const last = layoutThemePanel(width, height, rows, 1e6);
     assert.ok(last.scroll.maximum > 0);
     assert.equal(last.scroll.offset, last.scroll.maximum);
-    assert.equal(first.sections.colors.header.y, first.scroll.viewport.y);
+    assert.equal(first.sections.colors.header.y, first.scroll.viewport.y + first.contentPadding.top + 2);
     const final = last.sections.typography.rows.at(-1).bounds;
-    assert.equal(final.y + final.height, last.scroll.viewport.y + last.scroll.viewport.height);
+    assert.equal(final.y + final.height + 2 + last.contentPadding.bottom, last.scroll.viewport.y + last.scroll.viewport.height);
   }
 });
 
@@ -101,8 +199,14 @@ test('short inspectors clamp scrolling to the currently revealed content, includ
   assert.equal(half.scroll.offset, full.scroll.offset - height / 2);
   assert.equal(half.scroll.offset, closed.scroll.offset + height / 2);
   const { body, clip } = half.sections.typography;
-  const bottom = half.scroll.viewport.y + half.scroll.viewport.height;
-  assert.equal(body.y + body.height, bottom);
-  assert.equal(clip.y + clip.height, bottom);
+  assert.equal(half.sections.typography.panel.height, half.sections.typography.header.height + body.height + 4);
+  const closedHeader = closed.sections.typography.header;
+  assert.deepEqual(closed.sections.typography.panel, { x: closedHeader.x - 2, y: closedHeader.y - 2,
+    width: closedHeader.width + 4, height: closedHeader.height + 4 });
+  assert.deepEqual(half.contentPadding, full.contentPadding);
+  assert.deepEqual(closed.contentPadding, full.contentPadding);
+  const bottom = half.scroll.viewport.y + half.scroll.viewport.height - half.contentPadding.bottom;
+  assert.equal(body.y + body.height + 2, bottom);
+  assert.equal(clip.y + clip.height + 2, bottom);
   assert.equal(half.sections.typography.rows.at(-1).bounds.height, rows.typography.at(-1));
 });

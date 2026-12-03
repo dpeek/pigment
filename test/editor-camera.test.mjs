@@ -5,6 +5,8 @@ import { useEditorView } from './editor-view-stub.mjs';
 import { rotation, transformPoint } from '../src/core/geometry.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
 import { resolveScene, findNode } from '../src/editor/scene-tree.ts';
+import { MAX_ZOOM, MIN_ZOOM, screenToWorld } from '../src/core/camera.ts';
+import { createMotion } from '../src/core/motion.ts';
 
 const editorUrl = new URL('../src/editor/editor.ts', import.meta.url).href;
 register(new URL('./editor-test-loader.mjs', import.meta.url));
@@ -58,7 +60,7 @@ const initialScene = {
   children: [{ type: 'rect', id: 'shape', x: 100, y: 100, width: 200, height: 120, cornerRadius: 10 }],
 };
 
-function fixture(t, scene = initialScene) {
+function fixture(t, scene = initialScene, options = {}) {
   const globals = ['window', 'Element', 'HTMLElement', 'WheelEvent'];
   const originals = globals.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
   const window = new EventTarget();
@@ -85,7 +87,7 @@ function fixture(t, scene = initialScene) {
     destroy() {},
   };
   useEditorView(view);
-  const editor = createEditor(surface, scene);
+  const editor = createEditor(surface, scene, options);
   t.after(() => {
     editor.destroy();
     useEditorView(undefined);
@@ -116,6 +118,17 @@ function fixture(t, scene = initialScene) {
   };
   const zoom2 = (x = 100, y = 100) => wheel(x, y, { deltaY: -Math.log(2) / 0.002, ctrlKey: true });
   return { editor, view, surface, window, pointer, windowPointer, key, wheel, drag, zoom2 };
+}
+
+function animatedFixture(t) {
+  let now = 0, requests = 0;
+  const motion = createMotion(() => requests++, () => now);
+  const current = fixture(t, initialScene, { motion, clock: { invalidate: () => requests++ } });
+  t.after(() => motion.destroy());
+  return { ...current, motion,
+    sample(time) { now = time; motion.sample(time); current.editor.updateMotion(); },
+    requests: () => requests, clearRequests() { requests = 0; },
+  };
 }
 
 test('layer font edits retain fixed bounds, cancel drafts and undo a family change with its weight clamp', (t) => {
@@ -216,6 +229,272 @@ test('Ctrl-wheel zoom anchors the document point while ordinary and Shift wheels
   assert.deepEqual(editor.scene, initialScene);
   assert.equal(view.state.canUndo, false);
 });
+
+test('zoom actions step from arbitrary wheel magnification through presets and keep the canvas center fixed', (t) => {
+  const { editor, view, surface, wheel } = fixture(t);
+  const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
+  wheel(220, 180, { deltaX: 35, deltaY: -20 });
+  wheel(220, 180, { ctrlKey: true, deltaY: -Math.log(1.37) / 0.002 });
+  assert.ok(Math.abs(editor.camera.zoom - 1.37) < 1e-9);
+  const anchored = screenToWorld(editor.camera, center);
+  function change(action, expected) {
+    view.actions[action]();
+    assert.equal(editor.camera.zoom, expected);
+    const current = screenToWorld(editor.camera, center);
+    assert.ok(Math.abs(current.x - anchored.x) < 1e-9 && Math.abs(current.y - anchored.y) < 1e-9,
+      `${action} preserves the world point at the canvas center`);
+  }
+  change('zoomIn', 1.5);
+  change('zoomOut', 1.25);
+  for (const zoom of [1, 0.75, 0.5, 0.25, MIN_ZOOM]) change('zoomOut', zoom);
+  const minimum = { ...editor.camera };
+  change('zoomOut', MIN_ZOOM);
+  assert.deepEqual(editor.camera, minimum);
+  for (const zoom of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, MAX_ZOOM]) change('zoomIn', zoom);
+  const maximum = { ...editor.camera };
+  change('zoomIn', MAX_ZOOM);
+  assert.deepEqual(editor.camera, maximum);
+  change('resetZoom', 1);
+  assert.deepEqual(editor.scene, initialScene);
+  assert.equal(view.state.canUndo, false);
+});
+
+test('zoom changes preserve selection, drawing mode, pending redo and the panned center', (t) => {
+  const { editor, view, surface, drag, wheel, zoom2 } = fixture(t);
+  drag([200, 160], [220, 170]);
+  const edited = structuredClone(editor.scene);
+  view.actions.undo();
+  view.actions.select('shape');
+  view.actions.setTool('rectangle');
+  wheel(300, 250, { deltaX: 37, deltaY: -21 });
+  zoom2(300, 250);
+  const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
+  const anchored = screenToWorld(editor.camera, center);
+  for (const action of ['zoomIn', 'zoomOut', 'resetZoom']) {
+    view.actions[action]();
+    const current = screenToWorld(editor.camera, center);
+    assert.ok(Math.abs(current.x - anchored.x) < 1e-9 && Math.abs(current.y - anchored.y) < 1e-9);
+    assert.deepEqual(editor.scene, initialScene);
+    assert.deepEqual(view.selectedIds, ['shape']);
+    assert.equal(view.state.tool, 'rectangle');
+    assert.equal(view.state.canUndo, false);
+    assert.equal(view.state.canRedo, true);
+  }
+  assert.equal(editor.camera.zoom, 1);
+  assert.notDeepEqual(editor.camera, { x: 0, y: 0, zoom: 1 }, 'reset zoom preserves the panned center');
+  const camera = { ...editor.camera };
+  view.actions.redo();
+  assert.deepEqual(editor.scene, edited);
+  assert.deepEqual(editor.camera, camera);
+  view.actions.undo();
+  assert.deepEqual(editor.scene, initialScene);
+  assert.deepEqual(editor.camera, camera);
+});
+
+test('zoom actions cannot interrupt canvas gestures, captured controls, layer drags or inactive screens', (t) => {
+  const { editor, view, surface, pointer, key, zoom2 } = fixture(t);
+  zoom2();
+  function blocked() {
+    const camera = { ...editor.camera }, scene = structuredClone(editor.scene);
+    const gesture = view.state.gesture, captures = [...surface.captures];
+    for (const action of ['zoomIn', 'zoomOut', 'resetZoom']) {
+      view.actions[action]();
+      assert.deepEqual(editor.camera, camera);
+      assert.deepEqual(editor.scene, scene);
+      assert.equal(view.state.gesture, gesture);
+      assert.deepEqual([...surface.captures], captures);
+    }
+  }
+  pointer('pointerdown', 300, 220); pointer('pointermove', 320, 230);
+  assert.equal(view.state.gesture, 'move'); blocked(); key('keydown', 'Escape');
+  key('keydown', ' ');
+  pointer('pointerdown', 600, 500); pointer('pointermove', 620, 520);
+  assert.equal(view.state.gesture, 'pan'); blocked(); key('keydown', 'Escape'); key('keyup', ' ');
+  pointer('pointerdown', 40, 40); pointer('pointermove', 80, 80);
+  assert.equal(view.state.gesture, 'marquee'); blocked(); key('keydown', 'Escape');
+  view.actions.setTool('rectangle');
+  pointer('pointerdown', 600, 400); pointer('pointermove', 650, 450);
+  assert.equal(view.state.gesture, 'draw'); blocked(); key('keydown', 'Escape');
+  view.hasUiPointer = true; blocked(); view.hasUiPointer = false;
+  view.isLayerDragging = true; blocked(); view.isLayerDragging = false;
+  editor.setActive(false); blocked(); editor.setActive(true);
+  view.actions.resetZoom();
+  assert.equal(editor.camera.zoom, 1, 'zoom resumes after the editor becomes idle and active');
+  assert.equal(view.state.canUndo, false);
+});
+
+test('animated zoom updates camera and view on the shared sample while preserving center, document and history', (t) => {
+  const { editor, view, surface, drag, wheel, sample, requests, clearRequests } = animatedFixture(t);
+  drag([200, 160], [220, 170]);
+  const edited = structuredClone(editor.scene);
+  view.actions.undo();
+  view.actions.select('shape');
+  view.actions.setTool('rectangle');
+  wheel(250, 180, { deltaX: 35, deltaY: -20 });
+  wheel(250, 180, { ctrlKey: true, deltaY: -Math.log(1.37) / 0.002 });
+  const start = { ...editor.camera };
+  const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
+  const anchored = screenToWorld(start, center);
+  clearRequests();
+  view.actions.zoomIn();
+  assert.deepEqual(editor.camera, start, 'the action starts at the displayed camera');
+  assert.ok(requests() > 0, 'Motion wakes the shared frame clock');
+  let previous = start.zoom;
+  for (const time of [45, 90, 135]) {
+    clearRequests();
+    sample(time);
+    assert.ok(editor.camera.zoom > previous && editor.camera.zoom < 1.5);
+    assert.equal(requests(), 1, 'only Motion requests the next animation frame');
+    previous = editor.camera.zoom;
+    assert.deepEqual(view.camera, editor.camera, 'view geometry and displayed camera use the same sample');
+    const point = screenToWorld(editor.camera, center);
+    assert.ok(Math.abs(point.x - anchored.x) < 1e-9 && Math.abs(point.y - anchored.y) < 1e-9);
+    assert.deepEqual(editor.scene, initialScene);
+    assert.deepEqual(view.selectedIds, ['shape']);
+    assert.equal(view.state.tool, 'rectangle');
+    assert.equal(view.state.canUndo, false);
+    assert.equal(view.state.canRedo, true);
+  }
+  sample(180);
+  assert.equal(editor.camera.zoom, 1.5);
+  assert.deepEqual(view.camera, editor.camera);
+  clearRequests();
+  sample(360); sample(540);
+  assert.equal(requests(), 0, 'settled zoom does not keep the frame clock awake');
+  view.actions.redo();
+  assert.deepEqual(editor.scene, edited, 'animation leaves the existing redo entry intact');
+  assert.equal(editor.camera.zoom, 1.5);
+});
+
+test('rapid zoom actions step from their pending target and reverse or reset from the displayed sample', (t) => {
+  const { editor, view, pointer, sample } = animatedFixture(t);
+  view.actions.zoomIn();
+  view.blockPointer = true;
+  pointer('pointerdown', 850, 40); pointer('pointerup', 850, 40);
+  view.actions.zoomIn(); view.actions.zoomIn();
+  assert.equal(editor.camera.zoom, 1);
+  sample(60);
+  const rising = { ...editor.camera };
+  assert.ok(rising.zoom > 1.5 && rising.zoom < 2, 'three rapid clicks target 200%');
+  view.actions.zoomOut();
+  assert.deepEqual(editor.camera, rising, 'reversing does not jump to a pending destination');
+  sample(90);
+  assert.ok(editor.camera.zoom < rising.zoom && editor.camera.zoom > 1.5);
+  sample(240);
+  assert.equal(editor.camera.zoom, 1.5, 'Zoom out steps down from the pending 200% target');
+  view.actions.resetZoom();
+  assert.equal(editor.camera.zoom, 1.5);
+  sample(300);
+  const resetting = { ...editor.camera };
+  assert.ok(resetting.zoom > 1 && resetting.zoom < 1.25);
+  view.actions.zoomIn();
+  assert.deepEqual(editor.camera, resetting);
+  sample(480);
+  assert.equal(editor.camera.zoom, 1.25, 'Zoom in steps from the pending reset target');
+  view.actions.resetZoom();
+  sample(660);
+  assert.equal(editor.camera.zoom, 1);
+  assert.ok(Math.abs(editor.camera.x) < 1e-9 && Math.abs(editor.camera.y) < 1e-9);
+});
+
+test('reduced motion snaps new zoom actions and settles an animation already in progress', (t) => {
+  const { editor, view, motion, sample, clearRequests, requests } = animatedFixture(t);
+  motion.setReducedMotion(true);
+  view.actions.zoomIn();
+  assert.equal(editor.camera.zoom, 1.25);
+  view.actions.resetZoom();
+  assert.equal(editor.camera.zoom, 1);
+  motion.setReducedMotion(false);
+  view.actions.zoomIn();
+  sample(60);
+  assert.ok(editor.camera.zoom > 1 && editor.camera.zoom < 1.25);
+  motion.setReducedMotion(true);
+  editor.updateMotion();
+  assert.equal(editor.camera.zoom, 1.25);
+  assert.deepEqual(view.camera, editor.camera);
+  clearRequests(); sample(360);
+  assert.equal(requests(), 0);
+});
+
+test('direct wheel panning and zooming interrupt animation at the displayed camera', (t) => {
+  const { editor, view, wheel, sample, clearRequests, requests } = animatedFixture(t);
+  for (let step = 0; step < 4; step++) view.actions.zoomIn();
+  sample(30);
+  const displayed = { ...editor.camera };
+  assert.ok(displayed.zoom > 1.5 && displayed.zoom < 2);
+  wheel(300, 250, { deltaX: 25, deltaY: -10 });
+  assert.deepEqual(editor.camera, { x: displayed.x - 25, y: displayed.y + 10, zoom: displayed.zoom });
+  const panned = { ...editor.camera };
+  clearRequests(); sample(300);
+  assert.deepEqual(editor.camera, panned);
+  assert.equal(requests(), 0);
+  view.actions.zoomIn();
+  sample(480);
+  assert.equal(editor.camera.zoom, 2, 'new steps use the interrupted value, not the abandoned 300% target');
+
+  view.actions.zoomIn(); sample(540);
+  const anchor = { x: 300, y: 250 };
+  const before = screenToWorld(editor.camera, anchor);
+  const zoom = editor.camera.zoom;
+  wheel(anchor.x, anchor.y, { ctrlKey: true, deltaY: 100 });
+  assert.equal(editor.camera.zoom, zoom * Math.exp(-0.2));
+  const after = screenToWorld(editor.camera, anchor);
+  assert.ok(Math.abs(after.x - before.x) < 1e-9 && Math.abs(after.y - before.y) < 1e-9);
+  const pinched = { ...editor.camera };
+  clearRequests(); sample(900);
+  assert.deepEqual(editor.camera, pinched);
+  assert.equal(requests(), 0);
+});
+
+for (const kind of ['move', 'pan', 'marquee']) {
+  test(`starting a ${kind} freezes animated zoom before capturing document coordinates`, (t) => {
+    const { editor, view, pointer, key, sample } = animatedFixture(t);
+    view.actions.zoomIn(); sample(60);
+    const displayed = { ...editor.camera };
+    const start = kind === 'move' ? [200 * displayed.zoom + displayed.x, 160 * displayed.zoom + displayed.y] : [700, 500];
+    if (kind === 'pan') key('keydown', ' ');
+    pointer('pointerdown', ...start);
+    assert.equal(view.state.gesture, kind);
+    sample(300);
+    assert.deepEqual(editor.camera, displayed);
+    pointer('pointermove', start[0] + 20, start[1] + 10);
+    pointer('pointerup', start[0] + 20, start[1] + 10);
+    if (kind === 'pan') {
+      key('keyup', ' ');
+      assert.deepEqual(editor.camera, { ...displayed, x: displayed.x + 20, y: displayed.y + 10 });
+    } else {
+      assert.deepEqual(editor.camera, displayed);
+      if (kind === 'move') {
+        const transform = editor.scene.children[0].transform;
+        assert.ok(Math.abs(transform.tx - 20 / displayed.zoom) < 1e-9);
+        assert.ok(Math.abs(transform.ty - 10 / displayed.zoom) < 1e-9);
+      }
+    }
+  });
+}
+
+for (const interruption of ['blur', 'deactivate', 'reset', 'destroy', 'resize', 'layer drag']) {
+  test(`${interruption} disposes an unfinished zoom without a late camera change`, (t) => {
+    const { editor, view, surface, window, sample, requests, clearRequests } = animatedFixture(t);
+    view.actions.zoomIn(); sample(60);
+    assert.ok(editor.camera.zoom > 1 && editor.camera.zoom < 1.25);
+    if (interruption === 'blur') emit(window, 'blur');
+    else if (interruption === 'deactivate') editor.setActive(false);
+    else if (interruption === 'reset') view.actions.reset();
+    else if (interruption === 'destroy') editor.destroy();
+    else if (interruption === 'resize') { surface.clientWidth = 800; editor.updateMotion(); }
+    else { view.isLayerDragging = true; editor.updateMotion(); }
+    const stopped = { ...editor.camera };
+    if (interruption === 'reset') assert.deepEqual(stopped, { x: 0, y: 0, zoom: 1 });
+    clearRequests(); sample(360); sample(720);
+    assert.deepEqual(editor.camera, stopped);
+    assert.equal(requests(), 0);
+    if (interruption === 'deactivate') {
+      editor.setActive(true); sample(900);
+      assert.deepEqual(editor.camera, stopped, 'returning to the screen does not resume the old target');
+    }
+  });
+}
 
 test('at 200% zoom, body movement, resize and drawing use document coordinates', (t) => {
   const { editor, view, pointer, key, drag, zoom2 } = fixture(t);

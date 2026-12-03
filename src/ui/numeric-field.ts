@@ -10,6 +10,7 @@ import type { NumericFieldLayout } from './numeric-field-layout';
 import { themeColor } from '../theme.ts';
 import { measureFontBox } from '../text-metrics.ts';
 import { measureText } from './text.ts';
+import { uiMetrics } from './metrics.ts';
 
 const WHITE = themeColor('text');
 const MUTED = themeColor('text-muted');
@@ -21,6 +22,8 @@ export type NumericFieldOptions<DraftValue extends number | string = number> = {
   label: string;
   /** Catalog ID for the icon drawn instead of the compact scrub-handle label. */
   icon?: IconId;
+  /** Override the theme radius when the field nests inside a rounded panel. */
+  cornerRadius?: number;
   accessibleLabel: string;
   semanticParent?: HTMLElement;
   motion?: Motion;
@@ -42,7 +45,7 @@ export type NumericFieldOptions<DraftValue extends number | string = number> = {
 
 type Press = { pointerId: number; kind: 'edit' | 'scrub'; startX: number; original: number; moved: boolean };
 
-type NumericFieldDrawing = Pick<NumericFieldOptions, 'id' | 'label' | 'icon'> & {
+type NumericFieldDrawing = Pick<NumericFieldOptions, 'id' | 'label' | 'icon' | 'cornerRadius'> & {
   layout: NumericFieldLayout;
   viewport?: Rect;
   fills?: InteractionFills;
@@ -61,7 +64,7 @@ type NumericFieldState = {
 
 /** Draws both live fields and pinned examples without creating an input or taking focus. */
 export function renderNumericField(
-  { id, label, icon, layout, valueText, fills, viewport }: NumericFieldDrawing, state: NumericFieldState = {},
+  { id, label, icon, cornerRadius, layout, valueText, fills, viewport }: NumericFieldDrawing, state: NumericFieldState = {},
 ): UiOverlay {
   const labels: TextLabel[] = [], icons: UiIcon[] = [];
   const { row } = layout;
@@ -98,7 +101,8 @@ export function renderNumericField(
   // Let the glow reach the viewport while keeping the scrub handle inside the field.
   if (shadow && (labels.length || icons.length)) layers.unshift({ rectangles: [], ...content });
   return {
-    rectangles: [{ type: 'rect', id, ...row, cornerRadius: 4,
+    rectangles: [{ type: 'rect', id, ...row,
+      cornerRadius: Math.max(0, Math.min(cornerRadius ?? uiMetrics.controlRadius, row.width / 2, row.height / 2)),
       fill: { type: 'solid', color: fills?.fill(id, tone, target) ?? target },
       shadow,
       stroke: state.scrubbing && !state.invalid ? {
@@ -356,7 +360,8 @@ export function createNumericField<DraftValue extends number | string = number>(
       positionInput();
       const valueText = editing ? undefined : displayValue ?? format(value) + (options.suffix ?? '');
       return {
-        ...renderNumericField({ id: options.id, label: options.label, icon: options.icon, layout, valueText, fills, viewport: clip },
+        ...renderNumericField({ id: options.id, label: options.label, icon: options.icon, cornerRadius: options.cornerRadius,
+          layout, valueText, fills, viewport: clip },
           { hover, pressed: !!pressed && (pressed.kind === 'scrub' || !!hover), disabled,
             focused: input.matches(':focus-visible'), invalid, scrubbing: pressed?.kind === 'scrub' }),
         tooltipTargets: options.hint && !disabled && !pressed ? [{

@@ -12,6 +12,7 @@ import { DEFAULT_DROP_SHADOW } from '../scene';
 import { uiLayers } from '../ui';
 import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
+import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout';
 import { createPaintPicker } from '../ui/color-picker';
@@ -159,6 +160,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
 
   const fields = numericSpecs.map((spec) => createNumericField(surface, {
     id: `editor-${spec.id}`, label: spec.label, icon: spec.icon, accessibleLabel: spec.accessible, semanticParent: groups.get(spec.target), motion,
+    cornerRadius: ACCORDION_CONTENT_RADIUS,
     revealOnFocus: reveal,
     minimum: spec.minimum, maximum: spec.maximum,
     parse: (text) => parseNumericValue(text, spec.minimum, spec.maximum),
@@ -338,7 +340,8 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
         const tone = button.kind === 'toggle' && active ? 'accent' : button.disabled ? 'disabled'
           : held ? 'pressed' : hovered === button.id ? 'hover' : 'surface';
         const background = tone === 'surface' || tone === 'disabled' ? FIELD : themeColor(tone);
-        rect(button.id, button.bounds, fills.fill(button.id, tone, background), 4);
+        const radius = Math.max(0, Math.min(button.kind === 'paint' ? ACCORDION_CONTENT_RADIUS : 4, width / 2, height / 2));
+        rect(button.id, button.bounds, fills.fill(button.id, tone, background), radius);
         if (button.kind === 'toggle') {
           const color = button.disabled ? { ...WHITE, a: WHITE.a * 0.4 } : WHITE;
           icons.push({ source: iconCatalog[active ? 'check' : 'minus'], ...button.bounds, color });
@@ -347,14 +350,14 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
           const box = { x: x + (showLabel ? 4 : (width - 24) / 2), y: y + 4, width: 24, height: height - 8 };
           const paint = getPaint(node, button.target) ?? { type: 'solid', color: getPaintColor(node, button.target) };
           const tint = button.disabled ? { ...FIELD, a: FIELD.a * 0.6 } : undefined;
-          rectangles.push(paintSwatch(`${button.id}-color`, box, paint, 2, tint));
+          rectangles.push(paintSwatch(`${button.id}-color`, box, paint, Math.max(0, radius - 4), tint));
           if (showLabel) {
             const text = button.target === 'shadow' ? colorToHex(getPaintColor(node, 'shadow'))
               : paint.type === 'linear-gradient' ? 'Linear' : paint.type === 'liquid-glass' ? 'Glass' : 'Solid';
             labels.push({ text, x: x + 36, y: y + height / 2, font: fontForRole('body', 13), color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
           }
         }
-        if ((focused === button.id || popup?.buttonId === button.id) && !button.disabled) rectangles.push({ type: 'rect', id: `${button.id}-focus`, ...button.bounds, cornerRadius: 4, stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
+        if ((focused === button.id || popup?.buttonId === button.id) && !button.disabled) rectangles.push({ type: 'rect', id: `${button.id}-focus`, ...button.bounds, cornerRadius: radius, stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
       }
       return { rectangles, labels, icons, clip, layers: fields.flatMap((field) => uiLayers(field.overlay)) };
     },

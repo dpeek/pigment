@@ -12,14 +12,15 @@ import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
 import { renderButton } from '../ui/button';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { createAccordion } from '../ui/accordion';
+import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout';
 import { inspectorLabelStyle } from '../ui/typography';
-import { surfaceRect } from '../ui/panel';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
 import { createPaintControls } from './paint-controls';
 import { createIconSelector } from './icon-selector';
 import { getNodeProperty, parsePropertyValue, propertyMaximum, propertyMinimum, RECT_PROPERTIES } from './properties';
 import type { NodeProperty } from './properties';
 import { layoutPropertiesPanel } from './properties-layout';
+import { layoutEditorPanelBody } from './panel-layout';
 import type { EditorActions } from './view';
 
 const LABELS: Record<NodeProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height', rotation: 'Rotation', cornerRadius: 'Radius', fontWeight: 'Font weight', fontSize: 'Font size', lineHeight: 'Line height' };
@@ -49,6 +50,7 @@ export function createPropertiesInspector(
   const semanticPanel = document.querySelector<HTMLElement>('#editor-properties')!;
   const accordion = createAccordion(semanticPanel, {
     id: 'editor-properties-trigger', label: 'Properties', labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
+    surfaceId: 'ui-properties-panel', shadow: 'panel',
     onChange(expanded) {
       if (!expanded) {
         hoveredMode = undefined;
@@ -64,6 +66,7 @@ export function createPropertiesInspector(
   const fontGroup = document.createElement('div');
   const fontSelector = createSelect(surface, {
     id: 'editor-property-fontFamily', label: 'Font family', options: fontFamilyOptions,
+    cornerRadius: ACCORDION_CONTENT_RADIUS,
     labelStyle: inspectorLabelStyle, semanticParent: fontGroup, motion, onChange: actions.setFontFamily,
     onOpen: () => paints.closePicker(true),
   });
@@ -98,6 +101,7 @@ export function createPropertiesInspector(
     if (property === 'fontWeight') accordion.content.append(fontGroup);
     return [property, createNumericField(surface, {
       id: `editor-property-${property}`, motion,
+      cornerRadius: ACCORDION_CONTENT_RADIUS,
       semanticParent: accordion.content, revealOnFocus: reveal,
       label: FIELD_LABELS[property],
       icon: FIELD_ICONS[property],
@@ -136,9 +140,9 @@ export function createPropertiesInspector(
 
   function refresh() {
     const current = currentLayout = getLayout();
-    const fieldClip = { ...current.clip, x: current.panel.x, width: current.panel.width };
+    const fieldClip = { ...current.clip, width: current.scroll.viewport.width };
     bounds = current.panel;
-    accordion.update(visible && node ? current.header : undefined);
+    accordion.update(visible && node ? current.header : undefined, undefined, undefined, current.panel);
     const displayedNode = visible && (accordion.expanded || accordion.expansion > 0) ? node : undefined;
     if (displayedNode) offset = current.scroll.offset;
     const icon = displayedNode?.type === 'icon' ? displayedNode.iconId : undefined;
@@ -235,12 +239,12 @@ export function createPropertiesInspector(
       }
       const owner = [...fields.values()].find((field) => field.pointerId !== undefined);
       if (owner) return owner.handlePointer(event);
-      if (accordion.expansion < 1 && !containsFieldPoint(bounds, point)) {
+      if (accordion.expansion < 1 && !containsFieldPoint(layoutEditorPanelBody(bounds), point)) {
         hoveredMode = undefined;
         clearFieldHover();
         paints.clearHover();
         selector.clearHover();
-        return false;
+        return containsFieldPoint(bounds, point);
       }
       if (selectorVisible && selector.handlePointer(event)) {
         clearFieldHover();
@@ -298,15 +302,15 @@ export function createPropertiesInspector(
     get overlay(): UiOverlay {
       if (!visible || !node) return { rectangles: [], labels: [], icons: [] };
       const current = currentLayout;
-      const header = accordion.layer;
-      const panel = { ...header, rectangles: [surfaceRect('ui-properties-panel', current.panel, 10), ...header.rectangles], clip: current.panel };
+      const panel = accordion.layer;
       if (accordion.expansion === 0) return panel;
       const scrollbar: UiLayer = { rectangles: current.scroll.thumb ? [{ type: 'rect', id: 'ui-properties-scrollbar', ...current.scroll.thumb,
         cornerRadius: 2, fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: panelPress?.grab !== undefined ? 0.65 : 0.3 } } }] : [], labels: [], icons: [] };
       const sizing = sizingRegions.map(({ mode, bounds }) => {
         const input = sizingInputs.get(mode)!;
         const button = renderButton({
-          id: `ui-text-sizing-${mode}`, text: SIZING_LABELS[mode], labelStyle: inspectorLabelStyle, bounds, cornerRadius: 4, motion: fills,
+          id: `ui-text-sizing-${mode}`, text: SIZING_LABELS[mode], labelStyle: inspectorLabelStyle, bounds,
+          cornerRadius: ACCORDION_CONTENT_RADIUS, motion: fills,
         }, { selected: node?.type === 'text' && (node.sizing ?? 'auto-width') === mode, hovered: hoveredMode === mode,
           pressed: panelPress?.mode === mode || input.matches(':active'), focused: input.matches(':focus-visible'), disabled });
         return { ...button, clip: current.clip };
@@ -314,7 +318,7 @@ export function createPropertiesInspector(
       const selectorLayers = selectorVisible ? selector.fieldLayers({}, current.clip) : [];
       const body = [...selectorLayers, ...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)];
       if (accordion.expanded && accordion.expansion === 1) return { ...panel, layers: body };
-      const reveal = { ...bounds, y: bounds.y + current.header.height, height: bounds.height - current.header.height };
+      const reveal = layoutEditorPanelBody(bounds);
       return { ...panel, layers: clipUiLayers(body, reveal, accordion.expanded) };
     },
     destroy(): void {

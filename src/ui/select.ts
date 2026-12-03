@@ -6,6 +6,7 @@ import { fontMetricsRevision } from '../text-metrics.ts';
 import { themeColor } from '../theme.ts';
 import type { UiLayer } from '../ui.ts';
 import { createInteractionFills } from './interaction-fill.ts';
+import { renderListRow } from './list-row.ts';
 import { metricsRevision, uiMetrics } from './metrics.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { surfaceRect } from './panel.ts';
@@ -30,6 +31,8 @@ export type SelectOptions<Value extends string> = {
   placeholder?: string;
   /** A fixed label style for chrome with its own type hierarchy. */
   labelStyle?: ControlLabelStyle;
+  /** Override the theme radius when the field nests inside a rounded panel. */
+  cornerRadius?: number;
   semanticParent?: HTMLElement;
   motion?: Motion;
   /** Restrict the popup to a pane in the surface's coordinate system. */
@@ -241,7 +244,8 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       : hovered || opened ? 'hover' : 'surface';
     const target = themeColor(tone === 'surface' || tone === 'disabled' ? 'field-background' : tone);
     const rectangles: UiLayer['rectangles'] = [{
-      type: 'rect', id: config.id, ...bounds, cornerRadius: uiMetrics.controlRadius,
+      type: 'rect', id: config.id, ...bounds,
+      cornerRadius: Math.max(0, Math.min(config.cornerRadius ?? uiMetrics.controlRadius, bounds.width / 2, bounds.height / 2)),
       fill: { type: 'solid', color: state.hovered ? target : fieldFills.fill(config.id, tone, target) },
       shadow: focused ? 'focus' : undefined,
     }];
@@ -345,19 +349,17 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       const layers: UiLayer[] = [{ rectangles: [surfaceRect(`${config.id}-select-popup`, current.panel, 6, 'panel')], labels: [], icons: [] }];
       for (const { index, bounds: row } of current.rows) {
         const option = config.options[index];
-        const color = themeColor('text');
         const selected = option.value === value;
         const id = `${config.id}-row-${index}`;
         visible.add(id);
-        const tone = pressed?.part === 'option' && pressed.index === index && hoveredOption === index ? 'pressed'
-          : index === (pointerHighlight ? hoveredOption : active) ? 'hover' : 'surface';
-        const { leading, trailing, labelX, labelWidth } = layoutSelectContent(row, !!option.icon, style);
         layers.push({
-          rectangles: [{ type: 'rect', id, ...row, cornerRadius: uiMetrics.listItemRadius,
-            fill: { type: 'solid', color: optionFills.fill(id, tone, themeColor(tone)) } }],
-          labels: [{ text: fitLabel(option.label, labelWidth, style.font), font: style.font, x: labelX, y: row.y + row.height / 2, color }],
-          icons: [...(option.icon ? [{ source: iconCatalog[option.icon], ...leading, color }] : []),
-            ...(selected ? [{ source: iconCatalog.check, ...trailing, color: themeColor('accent') }] : [])],
+          ...renderListRow({
+            id, bounds: row, label: option.label, icon: option.icon, style, motion: optionFills,
+            trailingIcon: selected ? 'check' : undefined, reserveTrailingIcon: true, trailingIconColor: themeColor('accent'),
+          }, {
+            pressed: pressed?.part === 'option' && pressed.index === index && hoveredOption === index,
+            hovered: index === (pointerHighlight ? hoveredOption : active),
+          }),
           clip: current.scroll.viewport,
         });
       }

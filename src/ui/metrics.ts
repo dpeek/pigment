@@ -9,7 +9,8 @@ const defaults = {
   contentGapEm: 0.5,
   toolbarPadding: 7,
   toolbarGap: 4,
-  toolbarRadius: 10,
+  // Toolbar layouts clamp this to a pill and derive circular tool buttons inside.
+  toolbarRadius: 999,
 } as const;
 
 export type MetricId = keyof typeof defaults;
@@ -23,7 +24,7 @@ export const metricDefinitions: readonly MetricDefinition[] = [
   { id: 'contentGapEm', label: 'Icon / label gap', minimum: 0, maximum: 2, unit: 'em' },
   { id: 'toolbarPadding', label: 'Toolbar padding', minimum: 0, maximum: 24, unit: 'px' },
   { id: 'toolbarGap', label: 'Toolbar gap', minimum: 0, maximum: 24, unit: 'px' },
-  { id: 'toolbarRadius', label: 'Toolbar radius', minimum: 0, maximum: 20, unit: 'px' },
+  { id: 'toolbarRadius', label: 'Toolbar radius', minimum: 0, maximum: 999, unit: 'px' },
 ];
 export const metricIds = metricDefinitions.map(({ id }) => id) as readonly MetricId[];
 const values: MetricsSnapshot = { ...defaults };

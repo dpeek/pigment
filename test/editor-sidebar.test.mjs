@@ -5,6 +5,7 @@ import { setMaxListeners } from 'node:events';
 import { appContentBounds } from '../src/app-layout.ts';
 import { createFrameClock } from '../src/core/frame-clock.ts';
 import { createMotion } from '../src/core/motion.ts';
+import { screenToWorld } from '../src/core/camera.ts';
 import { themeColor } from '../src/theme.ts';
 import { layerRowBounds, layoutLayers } from '../src/editor/layers-layout.ts';
 import { layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
@@ -13,6 +14,7 @@ import { getRectCorners } from '../src/editor/geometry.ts';
 import { findNode, resolveScene } from '../src/editor/scene-tree.ts';
 import { createTooltipController, renderTooltip } from '../src/ui/tooltip.ts';
 import { restoreTypography, snapshotTypography, updateTypography } from '../src/ui/typography.ts';
+import { restoreMetrics, snapshotMetrics, updateMetric } from '../src/ui/metrics.ts';
 
 register(new URL('./editor-sidebar-test-loader.mjs', import.meta.url));
 const { createEditor } = await import('../src/editor/editor.ts');
@@ -96,7 +98,9 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   const properties = new ElementStub('aside'); properties.id = 'editor-properties';
   inspector.append(layerTree); body.append(inspector, properties);
   for (const id of ['editor-surface', 'editor-select-tool', 'editor-rectangle-tool', 'editor-text-tool', 'editor-icon-tool',
-    'editor-frame-selection', 'editor-unframe-selection', 'editor-duplicate', 'editor-delete', 'editor-undo', 'editor-redo', 'editor-reset']) {
+    'editor-frame-selection', 'editor-unframe-selection', 'editor-duplicate', 'editor-delete',
+    'editor-send-to-back', 'editor-send-backward', 'editor-bring-forward', 'editor-bring-to-front',
+    'editor-undo', 'editor-redo', 'editor-reset']) {
     const node = new ElementStub(id === 'editor-surface' ? 'svg' : 'button');
     node.id = id; body.append(node);
   }
@@ -196,7 +200,7 @@ test('Layers and Properties disclosures independently reflow their content and p
   assert.equal(properties.attributes.get('aria-expanded'), 'true');
   assert.ok(layerContent.contains(selectedRow));
   assert.ok(propertyContent.contains(width));
-  const expandedY = overlayRect(properties.id).y;
+  const expandedY = overlayRect('ui-properties-panel').y;
 
   selectedRow.focus();
   emit(layers, 'click');
@@ -204,7 +208,7 @@ test('Layers and Properties disclosures independently reflow their content and p
   assert.equal(layerContent.hidden, true);
   assert.equal(document.activeElement, layers);
   assert.equal(overlayRect('ui-layer-a'), undefined);
-  assert.ok(overlayRect(properties.id).y < expandedY);
+  assert.ok(overlayRect('ui-properties-panel').y < expandedY);
   assert.equal(width.hidden, false);
   assert.equal(surface.dataset.selectedId, 'a');
   assert.equal(element('editor-undo').disabled, true);
@@ -220,7 +224,7 @@ test('Layers and Properties disclosures independently reflow their content and p
 
   emit(layers, 'click');
   assert.equal(layerContent.hidden, false);
-  assert.equal(overlayRect(properties.id).y, expandedY);
+  assert.equal(overlayRect('ui-properties-panel').y, expandedY);
   select('b');
   assert.equal(surface.dataset.selectedId, 'b');
   assert.equal(propertyContent.hidden, true, 'changing the selection retains the disclosure state');
@@ -239,7 +243,8 @@ test('collapsing Layers makes space for Arrange while multiple layers are select
   const layers = element('editor-layers-trigger');
   emit(layers, 'click');
   assert.ok(overlayRect('ui-arrangement-panel').y < expandedY);
-  assert.equal(overlayRect('editor-properties-trigger'), undefined);
+  assert.equal(element('editor-properties').hidden, true);
+  assert.equal(overlayRect('ui-properties-panel'), undefined);
   assert.equal(surface.dataset.selectedCount, '2');
   emit(layers, 'click');
   assert.equal(overlayRect('ui-arrangement-panel').y, expandedY);
@@ -253,22 +258,22 @@ test('Layers moves the detail header, its native hit area, and Arrange with the 
   select('a');
   const layers = element('editor-layers-trigger'), properties = element('editor-properties-trigger');
   const panel = () => overlayRect('ui-layers-panel');
-  const open = panel().height, closed = overlayRect(layers.id).height;
-  const top = overlayRect(properties.id).y;
+  const open = panel().height, closed = parseFloat(layers.style.height) + 4;
+  const top = overlayRect('ui-properties-panel').y;
   emit(layers, 'click');
   assert.equal(panel().height, open);
   motion.sample(now = 30);
   const mid = panel().height;
   assert.ok(mid > closed && mid < open);
-  const next = overlayRect(properties.id).y;
+  const next = overlayRect('ui-properties-panel').y;
   assert.equal(next, top - (open - mid));
-  assert.equal(properties.style.top, `${next}px`);
+  assert.equal(properties.style.top, `${next + 2}px`);
   assert.ok(overlayRect('ui-layer-f'));
   assert.equal(overlayRect('ui-layer-a'), undefined, 'fully concealed rows leave the paint list');
   emit(layers, 'click');
   assert.equal(panel().height, mid);
   motion.sample(now += 140);
-  assert.equal(overlayRect(properties.id).y, top);
+  assert.equal(overlayRect('ui-properties-panel').y, top);
   select('b', true);
   emit(layers, 'click');
   motion.sample(now += 30);
@@ -300,12 +305,103 @@ test('Properties clips full-size fields through collapse and gates pointer hits 
   assert.equal(overlayRect(input.id), undefined);
   emit(trigger, 'click');
   assert.equal(overlayRect(input.id), undefined);
+  motion.sample(now += 2);
+  const opening = overlayRect('ui-properties-panel');
+  const bottomInset = opening.y + opening.height - 1;
+  assert.ok(bottomInset > row.y && bottomInset < row.y + row.height);
+  clickField(bottomInset);
+  assert.equal(input.dataset.editing, undefined, 'the panel bottom inset blocks a partially revealed field');
   clickField(row.y + row.height - 1);
   assert.equal(input.dataset.editing, undefined, 'a newly opened field still below the reveal takes no hit');
+  select('a');
   motion.sample(now += 140);
   assert.equal(overlayRect('ui-properties-panel').height, openHeight);
   clickField(row.y + row.height - 1);
   assert.equal(input.dataset.editing, 'true');
+});
+
+test('each floating accordion has one rounded surface and its selection mask follows the animated bounds', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { editor, surface, element, select, overlayRect } = dragFixture(t, 'abc', false, motion);
+  select('a');
+  const painted = () => editor.overlay.layers.flatMap((layer) => layer.rectangles);
+  const checkSurfaces = () => {
+    const overlay = editor.overlay;
+    editor.setUiOccluders(overlay, []);
+    const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
+    const occluders = mask.children.find((node) => node.tagName === 'g');
+    for (const [surfaceId, triggerId] of [
+      ['ui-layers-panel', 'editor-layers-trigger'], ['ui-properties-panel', 'editor-properties-trigger'],
+    ]) {
+      const panels = painted().filter((rect) => rect.id === surfaceId);
+      assert.equal(panels.length, 1);
+      const panel = panels[0];
+      assert.ok(panel.fill && panel.cornerRadius > 0);
+      assert.equal(panel.shadow, 'panel');
+      const header = painted().find((rect) => rect.id === `${triggerId}-header`);
+      assert.ok(header);
+      assert.equal(header.x, panel.x + 2);
+      assert.equal(header.y, panel.y + 2);
+      assert.equal(header.width, panel.width - 4);
+      assert.equal(header.height, parseFloat(element(triggerId).style.height));
+      assert.equal(header.shadow, undefined, 'only the shared panel casts a shadow');
+      const masked = occluders.children.filter((node) => ['x', 'y', 'width', 'height']
+        .every((key) => node.attributes.get(key) === String(panel[key])));
+      assert.equal(masked.length, 1, 'only the visible panel footprint masks selection');
+      for (const key of ['rx', 'ry']) assert.equal(masked[0].attributes.get(key), String(panel.cornerRadius));
+    }
+    const layers = overlayRect('ui-layers-panel'), properties = overlayRect('ui-properties-panel');
+    const gap = { x: layers.x + 20, y: (layers.y + layers.height + properties.y) / 2 };
+    assert.equal(occluders.children.some((node) => {
+      const number = (key) => Number(node.attributes.get(key));
+      return gap.x >= number('x') && gap.x < number('x') + number('width')
+        && gap.y >= number('y') && gap.y < number('y') + number('height');
+    }), false, 'the space between panels does not mask canvas selection');
+  };
+  checkSurfaces();
+  const open = overlayRect('ui-layers-panel').height;
+  const trigger = element('editor-layers-trigger');
+  emit(trigger, 'click');
+  motion.sample(now = 40);
+  assert.ok(overlayRect('ui-layers-panel').height < open);
+  assert.ok(overlayRect('ui-layers-panel').height > parseFloat(trigger.style.height) + 4);
+  checkSurfaces();
+  motion.sample(now = 140);
+  assert.equal(overlayRect('ui-layers-panel').height, parseFloat(trigger.style.height) + 4);
+  const properties = element('editor-properties-trigger');
+  emit(properties, 'click');
+  motion.sample(now += 140);
+  assert.equal(overlayRect('ui-properties-panel').height, parseFloat(properties.style.height) + 4);
+  checkSurfaces();
+});
+
+test('Arrange collapses to its floating trigger and releases the former body to the canvas', (t) => {
+  const { editor, surface, element, select, overlayRect, wheel } = dragFixture(t, 'ab');
+  select('a'); select('b', true);
+  const trigger = element('editor-arrangement-trigger');
+  const open = overlayRect('ui-arrangement-panel');
+  assert.equal(trigger.attributes.get('aria-expanded'), 'true');
+  assert.ok(overlayRect('ui-align-left'));
+  const body = [open.x + 20, open.y + open.height - 2];
+  wheel(...body);
+  assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
+  emit(trigger, 'click');
+  assert.equal(trigger.attributes.get('aria-expanded'), 'false');
+  assert.equal(overlayRect('ui-arrangement-panel').height, parseFloat(trigger.style.height) + 4);
+  assert.equal(overlayRect('ui-align-left'), undefined);
+  assert.equal(overlayRect(trigger.id), undefined);
+  assert.equal(surface.dataset.selectedCount, '2');
+  wheel(...body);
+  const after = { ...editor.camera };
+  assert.notDeepEqual(after, { x: 0, y: 0, zoom: 1 });
+  wheel(open.x + 20, open.y + 16);
+  assert.deepEqual(editor.camera, after, 'the collapsed trigger still consumes camera gestures');
+  emit(trigger, 'click');
+  assert.equal(overlayRect('ui-arrangement-panel').height, open.height);
+  assert.ok(overlayRect('ui-align-left'));
+  wheel(...body);
+  assert.deepEqual(editor.camera, after);
 });
 
 test('Shift-click extends, contracts and reverses a range from the same layer anchor without history', (t) => {
@@ -502,6 +598,61 @@ test('frames expose an expandable indented layer tree with keyboard disclosure a
   assert.equal(element('editor-undo').disabled, true, 'expansion and selection are outside document history');
 });
 
+test('Layers shows a semantic type glyph for every row and keeps frame disclosure separate', (t) => {
+  const metrics = snapshotMetrics();
+  t.after(() => restoreMetrics(metrics));
+  updateMetric('listItemRadius', 6);
+  const fill = { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } };
+  const children = [
+    { type: 'rect', id: 'box-layer', name: 'Box', x: 10, y: 10, width: 50, height: 30 },
+    { type: 'text', id: 'copy-layer', name: 'Copy', text: 'Copy', fontSize: 20, fill,
+      x: 10, y: 50, width: 100, height: 30 },
+    { type: 'icon', id: 'symbol-layer', name: 'Symbol', iconId: 'reset', fill,
+      x: 10, y: 90, width: 24, height: 24 },
+  ];
+  const { editor, row, bounds, pointer, surface, ids } = treeFixture(t, [reparentFrame('type-frame', children)]);
+  const rowLayer = () => editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'ui-layer-type-frame'));
+  const rowIcons = (id) => {
+    const rect = bounds(id);
+    return rowLayer().icons.filter((icon) => icon.y >= rect.y && icon.y + icon.height <= rect.y + rect.height);
+  };
+  const glyphs = new Map();
+  for (const [id, typeIcon, description] of [
+    ['type-frame', 'frame', 'Frame layer'], ['box-layer', 'rectangle', 'Rectangle layer'],
+    ['copy-layer', 'text', 'Text layer'], ['symbol-layer', 'icons', 'Icon layer'],
+  ]) {
+    const rect = bounds(id);
+    const drawing = rowLayer();
+    const glyph = rowIcons(id).find((icon) => icon.source === iconCatalog[typeIcon]);
+    assert.ok(glyph, `${id} has its ${typeIcon} type glyph`);
+    assert.equal(row(id).attributes.get('aria-description'), description);
+    glyphs.set(id, glyph);
+    const label = drawing.labels.find((label) => label.y === rect.y + rect.height / 2);
+    assert.ok(label.x > glyph.x + glyph.width, `${id}'s label clears its glyph`);
+    assert.ok(glyph.x >= rect.x && glyph.x + glyph.width <= rect.x + rect.width);
+    const panel = editor.overlay.layers.flatMap((layer) => layer.rectangles).find((item) => item.id === 'ui-layers-panel');
+    assert.equal(drawing.rectangles.find((item) => item.id === `ui-layer-${id}`).cornerRadius,
+      panel.cornerRadius - (rect.x - panel.x), 'layer radii follow the panel inset');
+  }
+  for (const id of ['box-layer', 'copy-layer', 'symbol-layer']) {
+    assert.ok(glyphs.get(id).x > glyphs.get('type-frame').x, 'child glyphs follow tree indentation');
+  }
+  assert.equal(rowIcons('symbol-layer').some((icon) => icon.source === iconCatalog.reset), false,
+    'an icon layer uses its type glyph, not its document artwork');
+  const disclosure = rowIcons('type-frame').find((icon) => icon.source === iconCatalog['chevron-down']);
+  assert.ok(disclosure);
+  assert.ok(disclosure.x + disclosure.width <= glyphs.get('type-frame').x);
+  assert.equal(disclosure.transform, undefined);
+  pointer('pointerdown', disclosure.x + disclosure.width / 2, disclosure.y + disclosure.height / 2);
+  pointer('pointerup', disclosure.x + disclosure.width / 2, disclosure.y + disclosure.height / 2);
+  assert.deepEqual(ids(), ['type-frame']);
+  assert.equal(surface.dataset.selectedCount, '0', 'the disclosure still toggles without selecting the frame');
+  assert.ok(rowIcons('type-frame').find((icon) => icon.source === iconCatalog.frame));
+  assert.ok(rowIcons('type-frame').find((icon) => icon.source === iconCatalog['chevron-down']).transform);
+  emit(row('type-frame'), 'keydown', { key: 'ArrowRight' });
+  assert.equal(ids().length, 4);
+});
+
 test('frame disclosure is separate from selection and child drops can reorder or move back to root', (t) => {
   const { editor, pointer, point, bounds, row, ids, surface, key, overlayRect } = treeFixture(t);
   const frameBounds = bounds('frame');
@@ -579,6 +730,7 @@ test('dragging an unselected layer previews insertion and commits one undoable r
   assert.equal(overlayRect('ui-layer-drag-preview'), undefined);
   assert.equal(surface.hasPointerCapture(1), false);
   assert.equal(pendingFrames(), 0);
+  assert.equal(element('editor-send-backward').disabled, false, 'toolbar actions resume after the layer drop');
   for (const node of editor.scene.children) assert.equal(node, references.get(node.id));
   assert.deepEqual(editor.camera, camera);
   key('keydown', 'z', { metaKey: true });
@@ -635,6 +787,7 @@ for (const interruption of ['Escape', 'pointercancel', 'lostpointercapture', 'bl
     assert.equal(order(), 'abcde');
     assert.equal(surface.dataset.selectedId, 'd');
     assert.equal(element('editor-undo').disabled, true);
+    assert.equal(element('editor-bring-forward').disabled, false, 'canceling the layer drag restores available toolbar actions');
   });
 }
 
@@ -700,7 +853,7 @@ test('a stationary drag at the list edge autoscrolls to the end without moving t
   assert.equal(overlayRect('ui-layer-insertion'), undefined);
 });
 
-test('layer ordering buttons keep the list, multi-selection, focus and history in sync', (t) => {
+test('selection toolbar ordering keeps the list, multi-selection, focus and history in sync', (t) => {
   const { editor, surface, element, key } = setup(t, orderingShapes('abcde'));
   const layerRows = () => element('editor-layers').children;
   const select = (id, metaKey = false) => emit(layerRows().find((row) => row.dataset.layerId === id), 'click', { metaKey });
@@ -708,6 +861,7 @@ test('layer ordering buttons keep the list, multi-selection, focus and history i
   const selected = () => layerRows().filter((row) => row.attributes.get('aria-pressed') === 'true').map((row) => row.dataset.layerId);
   select('b'); select('d', true);
   const button = element('editor-bring-forward');
+  assert.equal(button.hidden, false);
   assert.equal(button.disabled, false);
   button.focus(); emit(button, 'click');
   assert.deepEqual(order(), ['a', 'c', 'b', 'e', 'd']);
@@ -726,7 +880,7 @@ test('layer ordering buttons keep the list, multi-selection, focus and history i
   assert.deepEqual(order(), ['a', 'c', 'b', 'e', 'd']);
 });
 
-test('Layers and Arrange keep fixed inspector icons centered with room inside narrow controls', (t) => {
+test('Arrange keeps fixed inspector icons centered with room inside narrow controls', (t) => {
   const { editor, select, surface } = dragFixture(t, 'abc');
   select('a'); select('b', true);
   const initial = snapshotTypography();
@@ -736,7 +890,7 @@ test('Layers and Arrange keep fixed inspector icons centered with room inside na
   for (const width of [1280, dockWidth + 79, 144]) {
     surface.clientWidth = width;
     const layers = editor.overlay.layers;
-    for (const action of ['send-to-back', 'align-left']) {
+    for (const action of ['align-left']) {
       const layer = layers.find(({ rectangles }) => rectangles.some((rect) => rect.id === `ui-${action}`));
       const button = layer.rectangles.find((rect) => rect.id === `ui-${action}`);
       const icon = layer.icons.find(({ source }) => source === iconCatalog[action]);
@@ -753,26 +907,40 @@ test('Layers and Arrange keep fixed inspector icons centered with room inside na
   }
 });
 
-test('pointer ordering uses fixed controls, disables boundary actions and updates canvas picking', (t) => {
+test('pointer ordering uses available selection toolbar actions and updates canvas picking', (t) => {
   const { editor, surface, element, pointer, key } = setup(t, orderingShapes('abc'));
   const commands = ['send-to-back', 'send-backward', 'bring-forward', 'bring-to-front'];
-  assert.ok(commands.every((action) => element(`editor-${action}`).disabled));
+  const overlayRect = (id) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === id);
+  function available(action, expected) {
+    assert.equal(element(`editor-${action}`).hidden, !expected, action);
+    assert.equal(element(`editor-${action}`).disabled, !expected, action);
+    assert.equal(!!overlayRect(`ui-toolbar-${action}`), expected, action);
+    assert.equal(overlayRect(`ui-${action}`), undefined, 'ordering is no longer painted in Layers');
+  }
+  for (const action of commands) available(action, false);
+  assert.equal(element('editor-layer-ordering'), undefined, 'Layers has no separate ordering row');
+  assert.ok(commands.every((action) => !element('editor-inspector').contains(element(`editor-${action}`))));
   emit(element('editor-layers').children[0], 'click');
   assert.equal(surface.dataset.selectedId, 'c');
-  assert.equal(element('editor-bring-forward').disabled, true);
-  assert.equal(element('editor-bring-to-front').disabled, true);
+  available('bring-forward', false);
+  available('bring-to-front', false);
+  available('send-backward', true);
+  available('send-to-back', true);
   emit(element('editor-bring-to-front'), 'click');
   assert.equal(element('editor-undo').disabled, true);
-  const button = layoutLayers(surface.clientWidth, surface.clientHeight, 3, 0).orderingButtons
-    .find((button) => button.action === 'send-to-back');
+  const button = overlayRect('ui-toolbar-send-to-back');
+  const toolbar = overlayRect('ui-toolbar-secondary');
+  assert.ok(button.x >= toolbar.x && button.x + button.width <= toolbar.x + toolbar.width);
+  assert.ok(button.y >= toolbar.y && button.y + button.height <= toolbar.y + toolbar.height);
   const point = [button.x + button.width / 2, button.y + button.height / 2];
   const camera = { ...editor.camera };
   pointer('pointerdown', ...point); pointer('pointerup', ...point);
   assert.deepEqual(editor.scene.children.map((node) => node.id), ['c', 'a', 'b']);
   assert.equal(surface.dataset.selectedId, 'c');
-  assert.equal(element('editor-send-to-back').disabled, true);
-  assert.equal(element('editor-send-backward').disabled, true);
-  assert.equal(element('editor-bring-forward').disabled, false);
+  available('send-to-back', false);
+  available('send-backward', false);
+  available('bring-forward', true);
+  available('bring-to-front', true);
   assert.deepEqual(editor.camera, camera);
   pointer('pointerdown', 200, 160); pointer('pointerup', 200, 160);
   assert.equal(surface.dataset.selectedId, 'b', 'canvas picking follows the reordered painter stack');
@@ -780,6 +948,39 @@ test('pointer ordering uses fixed controls, disables boundary actions and update
   assert.deepEqual(editor.scene.children.map((node) => node.id), ['a', 'b', 'c']);
   assert.equal(surface.dataset.selectedId, 'c');
   assert.equal(element('editor-undo').disabled, true);
+});
+
+test('ordering remains available with Layers collapsed and restores focus when an action disappears', (t) => {
+  const { editor, element, select, overlayRect, order, key, surface } = dragFixture(t, 'abc');
+  select('b');
+  emit(element('editor-layers-trigger'), 'click');
+  assert.equal(element('editor-layers-trigger').attributes.get('aria-expanded'), 'false');
+  assert.equal(overlayRect('ui-layer-b'), undefined);
+  const front = element('editor-bring-to-front');
+  assert.equal(front.hidden, false);
+  assert.equal(front.disabled, false);
+  assert.ok(overlayRect('ui-toolbar-bring-to-front'));
+  const back = element('editor-send-to-back');
+  back.focus(); emit(back, 'keydown', { key: 'ArrowRight' });
+  assert.equal(document.activeElement, element('editor-send-backward'), 'ordering participates in toolbar keyboard navigation');
+  front.focus(); emit(front, 'click');
+  assert.equal(order(), 'acb');
+  assert.equal(front.hidden, true);
+  assert.equal(overlayRect('ui-toolbar-bring-to-front'), undefined);
+  assert.equal(document.activeElement, element('editor-select-tool'), 'focus moves to Select when the action disappears');
+  assert.equal(surface.dataset.selectedId, 'b');
+  key('keydown', '[', { metaKey: true, shiftKey: true });
+  assert.equal(order(), 'bac', 'ordering shortcuts also work while Layers is collapsed');
+  assert.equal(element('editor-send-to-back').hidden, true);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(order(), 'acb');
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(order(), 'abc');
+  emit(element('editor-layers-trigger'), 'click');
+  assert.ok(overlayRect('ui-layer-b'));
+  assert.equal(surface.dataset.selectedId, 'b');
+  assert.deepEqual(element('editor-layers').children.map((row) => row.dataset.layerId), ['c', 'b', 'a']);
+  assert.equal(editor.scene.children[1].id, 'b');
 });
 
 test('ordering reveals a selected row after it moves to either end of a scrolling list', (t) => {
@@ -796,7 +997,7 @@ test('ordering reveals a selected row after it moves to either end of a scrollin
     assert.equal(surface.dataset.selectedId, 'h');
   }
   key('keydown', 'Escape');
-  assert.equal(element('editor-bring-forward').disabled, true);
+  assert.equal(element('editor-bring-forward').hidden, true);
 });
 
 test('the icon tool places a catalogue view at a click or draws a square in any direction', (t) => {
@@ -967,7 +1168,7 @@ test('numeric scrubs keep capture and their final sample when crossing the icon 
   assert.deepEqual(editor.scene.children.at(-1), initial, 'each completed scrub is one undo step');
 });
 
-test('disabled toolbar, layer ordering and arrangement buttons never open tooltips', (t) => {
+test('unavailable toolbar actions disappear while disabled inspector actions never open tooltips', (t) => {
   const { editor, select, pointer, element, overlayRect } = dragFixture(t, 'abc');
   select('b'); select('c', true);
   const tooltips = createTooltipController(window, new AbortController().signal);
@@ -978,9 +1179,13 @@ test('disabled toolbar, layer ordering and arrangement buttons never open toolti
     emit(window, 'pointermove', info);
     pointer('pointermove', bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, info);
   }
+  for (const action of ['undo', 'bring-forward']) {
+    assert.equal(element(`editor-${action}`).hidden, true);
+    assert.equal(overlayRect(`ui-toolbar-${action}`), undefined);
+    assert.equal(editor.overlay.layers.flatMap((layer) => layer.icons ?? []).some((icon) => icon.source === iconCatalog[action]), false);
+    assert.equal(targets().some((target) => target.id === `editor-${action}`), false);
+  }
   for (const [id, rectId] of [
-    ['editor-undo', 'ui-toolbar-undo'],
-    ['editor-bring-forward', 'ui-bring-forward'],
     ['editor-distribute-x', 'ui-distribute-x'],
   ]) {
     assert.equal(element(id).disabled, true);
@@ -999,6 +1204,120 @@ test('disabled toolbar, layer ordering and arrangement buttons never open toolti
   assert.equal(tooltips.nextDeadline, undefined);
 });
 
+test('history actions appear only when available and restore focus when they disappear', (t) => {
+  const { editor, element, select, overlayRect } = dragFixture(t, 'a');
+  const undo = element('editor-undo'), redo = element('editor-redo');
+  function assertHistory(canUndo, canRedo) {
+    for (const [action, button, available] of [['undo', undo, canUndo], ['redo', redo, canRedo]]) {
+      assert.equal(button.hidden, !available, action);
+      assert.equal(button.disabled, !available, action);
+      assert.equal(overlayRect(`ui-toolbar-${action}`) !== undefined, available, action);
+      assert.equal(editor.overlay.layers.flatMap((layer) => layer.tooltipTargets ?? [])
+        .some((target) => target.id === button.id), available, action);
+    }
+    assert.equal(element('editor-reset').hidden, false, 'reset remains available without history');
+  }
+  assertHistory(false, false);
+  select('a');
+  emit(element('editor-duplicate'), 'click');
+  assert.equal(editor.scene.children.length, 2);
+  assertHistory(true, false);
+  undo.focus(); emit(undo, 'click');
+  assert.equal(editor.scene.children.length, 1);
+  assertHistory(false, true);
+  assert.equal(document.activeElement, element('editor-select-tool'));
+  redo.focus(); emit(redo, 'click');
+  assert.equal(editor.scene.children.length, 2);
+  assertHistory(true, false);
+  assert.equal(document.activeElement, element('editor-select-tool'));
+});
+
+test('selection actions follow frame eligibility and disappear when selection clears', (t) => {
+  const { select, pointer, element, overlayRect } = treeFixture(t);
+  function assertAction(action, available) {
+    const id = action === 'frameSelection' ? 'frame-selection' : action === 'unframeSelection' ? 'unframe-selection' : action;
+    assert.equal(element(`editor-${id}`).hidden, !available, action);
+    assert.equal(overlayRect(`ui-toolbar-${action}`) !== undefined, available, action);
+  }
+  for (const action of ['frameSelection', 'unframeSelection', 'duplicate', 'delete']) assertAction(action, false);
+  select('x');
+  assertAction('frameSelection', true);
+  assertAction('unframeSelection', false);
+  assertAction('duplicate', true);
+  assertAction('delete', true);
+  select('a', { metaKey: true });
+  assertAction('frameSelection', false);
+  assertAction('unframeSelection', false);
+  assertAction('duplicate', true);
+  assertAction('delete', true);
+  select('frame');
+  assertAction('frameSelection', true);
+  assertAction('unframeSelection', true);
+  pointer('pointerdown', 800, 400); pointer('pointerup', 800, 400);
+  for (const action of ['frameSelection', 'unframeSelection', 'duplicate', 'delete']) assertAction(action, false);
+});
+
+test('toolbar gaps share hover and activation boundaries without starting canvas gestures', (t) => {
+  const { editor, surface, pointer, overlayRect } = dragFixture(t, 'a');
+  const select = overlayRect('ui-toolbar-select');
+  const rectangle = overlayRect('ui-toolbar-rectangle');
+  const boundary = (select.x + select.width + rectangle.x) / 2;
+  const y = rectangle.y + rectangle.height / 2;
+  const before = structuredClone(editor.scene);
+  const hovered = () => editor.overlay.layers.flatMap((layer) => layer.tooltipTargets ?? [])
+    .find((target) => target.hovered)?.id;
+
+  pointer('pointermove', boundary - 0.5, y, { buttons: 0 });
+  assert.equal(hovered(), 'editor-select-tool');
+  pointer('pointermove', boundary, y, { buttons: 0 });
+  assert.equal(hovered(), 'editor-rectangle-tool', 'the exact midpoint has one unambiguous owner');
+  pointer('pointerdown', boundary, y);
+  assert.equal(surface.dataset.gesture, '', 'a gap press belongs to the toolbar');
+  pointer('pointerup', boundary, y);
+  assert.equal(surface.dataset.tool, 'rectangle');
+  assert.deepEqual(editor.scene, before);
+
+  pointer('pointerdown', boundary - 0.5, y);
+  pointer('pointerup', boundary + 0.5, y);
+  assert.equal(surface.dataset.tool, 'rectangle', 'releasing over a different action cancels the press');
+  pointer('pointerdown', boundary - 0.5, y);
+  pointer('pointercancel', boundary - 0.5, y);
+  pointer('pointerup', boundary - 0.5, y);
+  assert.equal(surface.dataset.tool, 'rectangle', 'cancellation cannot activate a gap hit');
+  assert.equal(surface.captures.size, 0);
+
+  const panel = overlayRect('ui-toolbar');
+  pointer('pointermove', panel.x + 1, panel.y + 1, { buttons: 0 });
+  assert.equal(hovered(), 'editor-select-tool', 'outer padding belongs to the nearest tool');
+  pointer('pointerdown', panel.x + 1, panel.y + 1);
+  pointer('pointerup', panel.x + 1, panel.y + 1);
+  assert.equal(surface.dataset.tool, 'select');
+  assert.deepEqual(editor.scene, before);
+});
+
+test('the gap between toolbar panels allows canvas drawing and wheel gestures', (t) => {
+  const { editor, surface, pointer, wheel, element, overlayRect } = dragFixture(t, 'a');
+  const modes = overlayRect('ui-toolbar'), selection = overlayRect('ui-toolbar-secondary');
+  assert.ok(modes.x + modes.width < selection.x);
+  const x = (modes.x + modes.width + selection.x) / 2;
+  const y = modes.y + modes.height / 2;
+  const camera = { ...editor.camera };
+  wheel(modes.x + modes.width / 2, y);
+  wheel(selection.x + selection.width / 2, y);
+  assert.deepEqual(editor.camera, camera, 'each toolbar panel consumes wheel events');
+  wheel(x, y);
+  assert.notDeepEqual(editor.camera, camera, 'the gap leaves wheel events to the canvas');
+  emit(element('editor-reset'), 'click');
+  emit(element('editor-rectangle-tool'), 'click');
+  pointer('pointerdown', x, y);
+  pointer('pointermove', x + 40, y - 30);
+  pointer('pointerup', x + 40, y - 30);
+  assert.equal(editor.scene.children.length, 2);
+  const added = editor.scene.children.at(-1);
+  assert.deepEqual([added.x, added.y, added.width, added.height], [x, y - 30, 40, 30]);
+  assert.equal(surface.captures.size, 0);
+});
+
 test('the focused toolbar button supplies the app tooltip and only its surface masks selection', (t) => {
   const { editor, surface, element } = setup(t);
   const tooltips = createTooltipController(window, new AbortController().signal);
@@ -1006,6 +1325,13 @@ test('the focused toolbar button supplies the app tooltip and only its surface m
   const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
   const occluders = mask.children.find((node) => node.tagName === 'g');
   const before = occluders.children.length;
+  const panels = editor.overlay.layers.flatMap((layer) => layer.rectangles)
+    .filter((rect) => ['ui-toolbar', 'ui-toolbar-secondary'].includes(rect.id));
+  assert.equal(panels.length, 2);
+  for (const { x, y, width, height } of panels) {
+    assert.ok(occluders.children.some((node) => Object.entries({ x, y, width, height })
+      .every(([key, value]) => node.attributes.get(key) === String(value))), 'both toolbar panels mask selection graphics');
+  }
   const button = element('editor-rectangle-tool');
   const paintedButton = () => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'ui-toolbar-rectangle');
   button.focus();
@@ -1027,6 +1353,182 @@ test('the focused toolbar button supplies the app tooltip and only its surface m
   assert.equal(occluders.children.length, before + 1);
   assert.ok(occluders.children.some((node) => Object.entries({ x, y, width, height })
     .every(([key, value]) => node.attributes.get(key) === String(value))));
+});
+
+test('zoom controls own pointer and wheel input, mask selection, and preserve the drawing tool', (t) => {
+  const { editor, surface, select, element, pointer, wheel, overlayRect } = dragFixture(t, 'a');
+  select('a');
+  emit(element('editor-rectangle-tool'), 'click');
+  const scene = structuredClone(editor.scene);
+  const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
+  const anchor = screenToWorld(editor.camera, center);
+  const point = (id) => {
+    const bounds = overlayRect(`ui-zoom-toolbar-${id}`);
+    return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+  };
+  const panel = overlayRect('ui-zoom-toolbar');
+  assert.equal(panel.fill.type, 'liquid-glass');
+  assert.equal(element('editor-zoom-toolbar').attributes.get('role'), 'toolbar');
+  editor.setUiOccluders(editor.overlay, []);
+  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
+  const occluders = mask.children.find((node) => node.tagName === 'g');
+  const matches = occluders.children.filter((node) => ['x', 'y', 'width', 'height']
+    .every((key) => node.attributes.get(key) === String(panel[key])));
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].attributes.get('rx'), String(panel.cornerRadius));
+
+  for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
+    assert.equal(wheel(...point('zoom-reset'), modifiers).defaultPrevented, true);
+  }
+  assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
+  pointer('pointerdown', ...point('zoom-in'));
+  assert.equal(surface.captures.size, 1);
+  assert.equal(surface.dataset.gesture, '');
+  const layers = overlayRect('ui-layers-panel');
+  pointer('pointermove', layers.x + 20, layers.y + 20);
+  pointer('pointerup', layers.x + 20, layers.y + 20);
+  assert.equal(surface.captures.size, 0);
+  assert.equal(editor.camera.zoom, 1, 'a release over another panel cancels the zoom press');
+  pointer('pointerdown', ...point('zoom-in'));
+  pointer('pointerup', ...point('zoom-in'));
+  assert.equal(editor.camera.zoom, 1.25);
+  assert.deepEqual(screenToWorld(editor.camera, center), anchor);
+  assert.equal(surface.dataset.tool, 'rectangle');
+  assert.equal(surface.dataset.selectedId, 'a');
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(element('editor-undo').hidden, true);
+  assert.equal(surface.captures.size, 0);
+  emit(element('editor-zoom-reset'), 'click');
+  assert.equal(editor.camera.zoom, 1);
+  assert.equal(surface.dataset.tool, 'rectangle');
+  assert.deepEqual(editor.scene, scene);
+});
+
+test('animated zoom keeps camera, percentage and SVG selection synchronized while retargeting and then becomes idle', (t) => {
+  let now = 0, requests = 0;
+  const motion = createMotion(() => requests++, () => now);
+  const { editor, surface, select, element, frame, pendingFrames } = dragFixture(t, 'a', true, motion);
+  t.after(() => motion.destroy());
+  select('a');
+  const scene = structuredClone(editor.scene);
+  const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
+  const anchor = screenToWorld(editor.camera, center);
+  const corners = getRectCorners(scene.children[0]);
+  const outline = descendants(surface).find((node) => node.attributes.get('data-selection-node') === 'a');
+  const handles = new Map(descendants(surface).filter((node) => node.attributes.has('data-handle'))
+    .map((node) => [node.attributes.get('data-handle'), node]));
+
+  function assertSynchronized() {
+    const camera = editor.camera;
+    const zoomLayer = editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'ui-zoom-toolbar'));
+    const percent = `${Math.round(camera.zoom * 100)}%`;
+    assert.deepEqual(zoomLayer.labels.map((label) => label.text), [percent]);
+    assert.equal(element('editor-zoom-reset').attributes.get('aria-label'), `Reset zoom to 100% (current: ${percent})`);
+    assert.equal(surface.dataset.zoom, String(camera.zoom));
+    assert.equal(surface.dataset.cameraX, String(camera.x));
+    assert.equal(surface.dataset.cameraY, String(camera.y));
+    const points = ['nw', 'ne', 'se', 'sw'].map((corner) => {
+      const point = corners[corner];
+      const x = camera.x + point.x * camera.zoom, y = camera.y + point.y * camera.zoom;
+      assert.equal(handles.get(corner).attributes.get('transform'), `translate(${x} ${y})`);
+      assert.equal(handles.get(corner).attributes.get('visibility'), 'visible');
+      return `${x},${y}`;
+    });
+    assert.equal(outline.attributes.get('points'), points.join(' '));
+    const fixed = screenToWorld(camera, center);
+    assert.ok(Math.hypot(fixed.x - anchor.x, fixed.y - anchor.y) < 1e-9);
+  }
+  function sample(timestamp) {
+    motion.sample(now = timestamp);
+    editor.updateMotion();
+    assertSynchronized();
+    frame(timestamp);
+  }
+
+  assertSynchronized();
+  frame(now);
+  emit(element('editor-zoom-in'), 'click');
+  assert.equal(editor.camera.zoom, 1, 'requesting zoom retains the last displayed camera until the next sample');
+  sample(60);
+  assert.ok(editor.camera.zoom > 1 && editor.camera.zoom < 1.25);
+  const displayed = { ...editor.camera };
+  emit(element('editor-zoom-in'), 'click');
+  assert.deepEqual(editor.camera, displayed, 'rapid input retargets without jumping ahead of the displayed view');
+  sample(120);
+  assert.ok(editor.camera.zoom > displayed.zoom && editor.camera.zoom < 1.5);
+  sample(240);
+  assert.equal(editor.camera.zoom, 1.5);
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(surface.dataset.selectedId, 'a');
+  assert.equal(element('editor-undo').hidden, true);
+  assert.equal(pendingFrames(), 0);
+  const settledRequests = requests;
+  sample(300);
+  sample(500);
+  assert.equal(requests, settledRequests, 'settled camera and toolbar motion no longer invalidate frames');
+  assert.equal(pendingFrames(), 0);
+  assert.equal(editor.camera.zoom, 1.5);
+});
+
+test('zoom percentage follows wheel input and limit actions disappear from paint, tooltips and focus order', (t) => {
+  const { editor, surface, element, wheel, overlayRect } = dragFixture(t, 'a');
+  const percent = () => editor.overlay.layers.flatMap((layer) => layer.labels).find((label) => /^\d+%$/.test(label.text))?.text;
+  function available(action, expected) {
+    const overlay = editor.overlay;
+    const button = element(`editor-${action}`);
+    assert.equal(button.hidden, !expected);
+    assert.equal(button.disabled, !expected);
+    assert.equal(!!overlayRect(`ui-zoom-toolbar-${action}`), expected);
+    assert.equal(overlay.layers.some((layer) => layer.tooltipTargets?.some((target) => target.id === button.id)), expected);
+  }
+  assert.equal(percent(), '100%');
+  const resetWidth = overlayRect('ui-zoom-toolbar-zoom-reset').width;
+  wheel(400, 300, { ctrlKey: true, deltaY: -Math.log(1.37) / 0.002 });
+  assert.equal(percent(), '137%');
+  assert.match(element('editor-zoom-reset').attributes.get('aria-label'), /137%/);
+  assert.equal(overlayRect('ui-zoom-toolbar-zoom-reset').width, resetWidth);
+  element('editor-zoom-in').focus();
+  wheel(400, 300, { ctrlKey: true, deltaY: -1000 });
+  assert.equal(editor.camera.zoom, 8);
+  assert.equal(percent(), '800%');
+  available('zoom-in', false);
+  available('zoom-out', true);
+  assert.equal(document.activeElement, element('editor-zoom-reset'));
+  for (let count = 0; count < 3; count++) wheel(400, 300, { ctrlKey: true, deltaY: 1000 });
+  assert.equal(editor.camera.zoom, 0.1);
+  assert.equal(percent(), '10%');
+  available('zoom-out', false);
+  available('zoom-in', true);
+  assert.equal(overlayRect('ui-zoom-toolbar-zoom-reset').width, resetWidth);
+  emit(element('editor-zoom-reset'), 'click');
+  assert.equal(percent(), '100%');
+  available('zoom-out', true);
+  available('zoom-in', true);
+  assert.equal(surface.dataset.zoom, '1');
+  assert.equal(element('editor-undo').hidden, true);
+});
+
+test('a layer drag blocks semantic zoom actions until its pointer capture is released', (t) => {
+  const { editor, surface, point, pointer, element, key, overlayRect } = dragFixture(t, 'abc');
+  const [x, y] = point('b');
+  pointer('pointerdown', x, y);
+  pointer('pointermove', x, y + 10);
+  assert.ok(overlayRect('ui-layer-insertion'));
+  assert.equal(surface.captures.size, 1);
+  const camera = { ...editor.camera }, scene = structuredClone(editor.scene);
+  for (const action of ['zoom-out', 'zoom-reset', 'zoom-in']) {
+    assert.equal(element(`editor-${action}`).disabled, true);
+    emit(element(`editor-${action}`), 'click');
+    assert.deepEqual(editor.camera, camera);
+    assert.deepEqual(editor.scene, scene);
+  }
+  key('keydown', 'Escape');
+  assert.equal(surface.captures.size, 0);
+  assert.equal(element('editor-zoom-in').disabled, false);
+  emit(element('editor-zoom-in'), 'click');
+  assert.equal(editor.camera.zoom, 1.25);
+  assert.deepEqual(editor.scene, scene);
+  assert.equal(element('editor-undo').hidden, true);
 });
 
 test('drop shadow controls preview a field, undo a scrub in one step and cancel color edits', (t) => {
@@ -1089,12 +1591,14 @@ test('shadow fields display whole numbers and retain fractional edits', (t) => {
   assert.deepEqual([color.a, offsetX, offsetY, blur], [0.375, -13.7, 4.25, 6.5]);
 });
 
-test('sidebar padding and panel gaps keep selection, drawing and camera gestures out of the document', (t) => {
+test('floating panel surfaces keep selection, drawing and camera gestures out of the document', (t) => {
   const { editor, scene, surface, pointer, key, wheel } = setup(t);
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
   assert.equal(surface.dataset.selectedId, 'shape');
   const layers = layoutLayers(1280, 720, 1, 0).panel;
-  const positions = [[984, 200], [1100, layers.y + layers.height + 6], [1100, 650]];
+  const properties = layoutPropertiesPanel(1280, 720, 0, 1).panel;
+  const positions = [[layers.x + 20, layers.y + layers.height - 2],
+    [properties.x + 20, properties.y + properties.height - 2]];
   for (const [x, y] of positions) {
     for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
       assert.equal(pointer('pointerdown', x, y, modifiers).defaultPrevented, true);
@@ -1112,6 +1616,35 @@ test('sidebar padding and panel gaps keep selection, drawing and camera gestures
   }
   assert.deepEqual(editor.scene, scene);
   assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
+});
+
+test('the gap and exterior insets of floating panels remain usable canvas', (t) => {
+  const { editor, surface, pointer, key, wheel, select, overlayRect } = dragFixture(t, 'a');
+  select('a');
+  const layers = overlayRect('ui-layers-panel'), properties = overlayRect('ui-properties-panel');
+  const gap = [layers.x + 20, (layers.y + layers.height + properties.y) / 2];
+  pointer('pointerdown', ...gap); pointer('pointerup', ...gap);
+  assert.equal(surface.dataset.selectedCount, '0', 'the space between panels accepts canvas selection');
+  select('a');
+
+  const beforeWheel = { ...editor.camera };
+  wheel(...gap);
+  assert.notDeepEqual(editor.camera, beforeWheel, 'the panel gap accepts canvas wheel gestures');
+  const beforePan = { ...editor.camera };
+  const rightInset = surface.clientWidth - 4;
+  key('keydown', ' ');
+  pointer('pointerdown', rightInset, 200);
+  pointer('pointermove', rightInset - 40, 160); pointer('pointerup', rightInset - 40, 160);
+  key('keyup', ' ');
+  assert.equal(editor.camera.x, beforePan.x - 40);
+  assert.equal(editor.camera.y, beforePan.y - 40);
+
+  const count = editor.scene.children.length;
+  key('keydown', 'r');
+  pointer('pointerdown', layers.x - 4, 200);
+  pointer('pointermove', layers.x - 44, 160); pointer('pointerup', layers.x - 44, 160);
+  assert.equal(editor.scene.children.length, count + 1, 'the inset beside the floating stack accepts drawing');
+  assert.equal(surface.captures.size, 0);
 });
 
 test('focusing Properties controls reveals clipped geometry and appearance rows in either direction', (t) => {
@@ -1146,7 +1679,7 @@ test('focusing Properties controls reveals clipped geometry and appearance rows 
   assert.equal(element('editor-property-lineHeight').hidden, true);
 });
 
-test('docked native fields and layer selection use the same live stack bounds', (t) => {
+test('floating native fields and layer selection use the same live stack bounds', (t) => {
   const { editor, surface, element, pointer, key } = setup(t);
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
   for (let count = 1; count <= 4; count++) {
@@ -1688,9 +2221,10 @@ test('Unframe toolbar promotes a collapsed frame at its layer position and resto
   const button = element('editor-unframe-selection');
   assert.equal(button.hidden, true, 'selection actions are absent before selecting');
   select('x');
-  assert.equal(button.hidden, false);
+  assert.equal(button.hidden, true, 'ordinary layers have no Unframe action');
   assert.equal(button.disabled, true, 'ordinary layers cannot be unframed');
   select('frame');
+  assert.equal(button.hidden, false);
   assert.equal(button.disabled, false);
   assert.equal(button.attributes.get('aria-label'), 'Unframe selection');
   const before = structuredClone(editor.scene);
@@ -1712,7 +2246,8 @@ test('Unframe toolbar promotes a collapsed frame at its layer position and resto
   }
   assert.equal(element('editor-property-x').hidden, true, 'multi-selection replaces the single-layer inspector');
   assert.equal(button.disabled, true);
-  assert.equal(document.activeElement, element('editor-select-tool'), 'focus leaves the disabled Unframe button');
+  assert.equal(button.hidden, true);
+  assert.equal(document.activeElement, element('editor-select-tool'), 'focus leaves the hidden Unframe button');
   key('keydown', 'z', { metaKey: true });
   assert.deepEqual(editor.scene, before);
   assert.equal(surface.dataset.selectedId, 'frame');
@@ -1780,6 +2315,34 @@ test('Unframe handles multiple frame parents together and keeps selected ordinar
 function renameKey(input, key, extra = {}) {
   return emit(input, 'keydown', { key, repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...extra });
 }
+
+test('renaming an indented layer preserves its glyph and starts at the painted label', (t) => {
+  const { editor, element, surface, bounds } = treeFixture(t);
+  const rowBounds = bounds('b');
+  const rowLayer = () => editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'ui-layer-b'));
+  const glyph = () => rowLayer().icons.find((icon) => icon.source === iconCatalog.rectangle
+    && icon.y >= rowBounds.y && icon.y + icon.height <= rowBounds.y + rowBounds.height);
+  const label = rowLayer().labels.find((label) => label.text === 'B');
+  const beforeGlyph = glyph();
+  assert.ok(beforeGlyph);
+  emit(surface, 'dblclick', { clientX: beforeGlyph.x + beforeGlyph.width / 2,
+    clientY: beforeGlyph.y + beforeGlyph.height / 2, button: 0 });
+  assert.equal(element('editor-layer-name'), undefined, 'double-clicking a type glyph does not rename');
+  emit(surface, 'dblclick', { clientX: label.x + 1, clientY: label.y, button: 0 });
+  const input = element('editor-layer-name');
+  assert.ok(input);
+  assert.equal(input.dataset.layerId, 'b');
+  assert.deepEqual(glyph(), beforeGlyph, 'the layer type stays visible beside the native rename field');
+  assert.equal(rowLayer().labels.some((item) => item.text === 'B'), false, 'the native draft replaces the GPU name');
+  assert.ok(parseFloat(input.style.left) >= beforeGlyph.x + beforeGlyph.width);
+  assert.equal(parseFloat(input.style.left) + 5, label.x, 'the input border and padding align native text with the GPU label');
+  assert.ok(parseFloat(input.style.left) + parseFloat(input.style.width) <= rowBounds.x + rowBounds.width);
+  assert.ok(rowLayer().icons.some((icon) => icon.source === iconCatalog.frame));
+  assert.ok(rowLayer().icons.some((icon) => icon.source === iconCatalog['chevron-down']));
+  renameKey(input, 'Escape');
+  assert.equal(rowLayer().labels.find((item) => item.text === 'B').x, label.x);
+  assert.deepEqual(glyph(), beforeGlyph);
+});
 
 test('double-clicking a layer name edits a local draft and Enter commits one undoable rename', (t) => {
   const { editor, element, surface, point, row, key } = treeFixture(t);

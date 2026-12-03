@@ -4,8 +4,8 @@ import { fontFamilies } from '../font.ts';
 import { measureFontBox } from '../text-metrics.ts';
 import { themeColor } from '../theme.ts';
 import type { TextLabel, UiLayer, UiOverlay } from '../ui.ts';
-import { accordionContentBounds } from '../ui/accordion-layout.ts';
 import { accordionHeaderHeight, createAccordion } from '../ui/accordion.ts';
+import { ACCORDION_PANEL_INSET, insetAccordionPanel } from '../ui/accordion-layout.ts';
 import { uiMetrics } from '../ui/metrics.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import { fitLabel } from '../ui/text.ts';
@@ -44,7 +44,7 @@ export function createAccordionPreview(surface: HTMLElement, viewportBounds: () 
       const top = y;
       const expansion = accordion.expansion;
       const bodyHeight = expansion * (text.length * body.lineHeight + 16);
-      y += headerHeight + bodyHeight + 6;
+      y += headerHeight + 2 * ACCORDION_PANEL_INSET + bodyHeight + 6;
       return { accordion, text, top, expansion, bodyHeight };
     });
     const scroll = layoutScrollContainer(pane, y + page.margin, element.scrollTop);
@@ -56,18 +56,17 @@ export function createAccordionPreview(surface: HTMLElement, viewportBounds: () 
       x: page.left, y: top + page.margin + page.titleHeight / 2, color: themeColor('text') }];
     const layers: UiLayer[] = [];
     for (const row of rows) {
-      const bounds = { x: page.left, y: top + row.top, width, height: headerHeight };
-      row.accordion.update(bounds, { ...bounds, x: bounds.x - pane.x, y: row.top }, pane);
+      const panel = { x: page.left, y: top + row.top, width, height: headerHeight + row.bodyHeight + 2 * ACCORDION_PANEL_INSET };
+      const bounds = { ...insetAccordionPanel(panel), height: headerHeight };
+      row.accordion.update(bounds, { ...bounds, x: bounds.x - pane.x, y: bounds.y - top }, pane, panel);
       layers.push({ ...row.accordion.layer, clip: pane });
       if (row.bodyHeight <= 0) continue;
-      const content = accordionContentBounds(bounds);
       const bodyTop = bounds.y + headerHeight;
-      const clip = intersectRects({ ...content, y: bodyTop, height: row.bodyHeight }, pane);
+      const clip = intersectRects({ ...bounds, y: bodyTop, height: row.bodyHeight }, pane);
       if (!clip) continue;
-      const lines = row.text.map((text, index) => ({ text: fitLabel(text, content.width, body.font), font: body.font,
-        x: content.x, y: bodyTop + 8 + (index + 0.5) * body.lineHeight, color: themeColor('text') }));
-      if (row.expansion === 1) labels.push(...lines);
-      else layers.push({ rectangles: [], icons: [], labels: lines, clip });
+      const lines = row.text.map((text, index) => ({ text: fitLabel(text, bounds.width, body.font), font: body.font,
+        x: bounds.x, y: bodyTop + 8 + (index + 0.5) * body.lineHeight, color: themeColor('text') }));
+      layers.push({ rectangles: [], icons: [], labels: lines, clip });
     }
     const overlay: UiOverlay = { rectangles: [], icons: [], labels, layers, clip: pane };
     return { overlay, scroll };

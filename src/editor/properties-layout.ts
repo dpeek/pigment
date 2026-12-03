@@ -30,7 +30,7 @@ function geometry(type: SceneNode['type']): LayoutNode {
       row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP }),
     ] : []),
     ...(type === 'rect' ? [propertyBox('cornerRadius')] : []),
-  ], { id: 'geometry', width: 'fill', gap: GAP, padding: { bottom: GAP } });
+  ], { id: 'geometry', width: 'fill', gap: GAP });
 }
 
 export type PropertyFieldLayout = NumericFieldLayout & { property: NodeProperty };
@@ -64,7 +64,7 @@ function paintSection(target: AppearanceTarget, extraRows: LayoutNode[] = []): L
       ], { width: 'fill', gap: GAP }),
       ...extraRows,
     ], { width: 'fill', gap: GAP }),
-  ], { id: target, width: 'fill', padding: { bottom: GAP } });
+  ], { id: target, width: 'fill' });
 }
 
 function propertiesContent(type: SceneNode['type']): LayoutNode {
@@ -78,8 +78,8 @@ function propertiesContent(type: SceneNode['type']): LayoutNode {
   );
   return column([
     geometry(type),
-    column(sections, { id: 'appearance', width: 'fill' }),
-  ], { width: 'fill' });
+    column(sections, { id: 'appearance', width: 'fill', gap: GAP }),
+  ], { width: 'fill', gap: sections.length > 0 ? GAP : 0 });
 }
 
 function propertyFields(result: LayoutResult, type: SceneNode['type']): PropertyFieldLayout[] {
@@ -109,7 +109,8 @@ export function layoutPropertiesPanel(
   const desiredHeight = measureEditorPanelHeight(contentHeight, !!tree);
   const openPanel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, desiredHeight, layersExpansion).detail;
   const header = layoutEditorPanelHeader(openPanel);
-  const panel = { ...openPanel, height: header.height + (openPanel.height - header.height) * expansion };
+  const closedHeight = Math.min(openPanel.height, measureEditorPanelHeight(0, false));
+  const panel = { ...openPanel, height: closedHeight + (openPanel.height - closedHeight) * expansion };
   // Preserve control widths, scroll position and scrollbar geometry as the body is revealed.
   const viewport = layoutEditorPanelBody(openPanel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);

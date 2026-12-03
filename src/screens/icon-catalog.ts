@@ -1,5 +1,5 @@
 import type { Scene } from '../scene';
-import { appContentBounds } from '../app-layout.ts';
+import { appNavigationContentBounds } from '../app-layout.ts';
 import type { Motion } from '../core/motion.ts';
 import type { UiIcon, TextLabel, UiOverlay } from '../ui';
 import { iconIds, type IconId } from '../icons/index.ts';
@@ -69,10 +69,11 @@ export function createIconCatalog(
   let visibleCells: CatalogCell[] = [];
   function currentLayout() {
     const width = surface.clientWidth, height = surface.clientHeight;
-    const viewport = appContentBounds(width, height);
+    const viewport = appNavigationContentBounds(width, height);
     const previous = cachedLayout?.scroll;
     if (cachedLayout && previous?.offset === offset && previous.viewport.x === viewport.x
-      && previous.viewport.width === viewport.width && previous.viewport.height === height) return cachedLayout;
+      && previous.viewport.y === viewport.y && previous.viewport.width === viewport.width
+      && previous.viewport.height === viewport.height) return cachedLayout;
     const result = layoutIconCatalog(width, height, icons.length, offset);
     cachedLayout = result;
     offset = result.scroll.offset;

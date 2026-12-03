@@ -21,6 +21,7 @@ import { createInteractionFills } from './interaction-fill.ts';
 import { renderButton } from './button.ts';
 import { focusRing } from './focus-ring.ts';
 import { createAccordion } from './accordion.ts';
+import { ACCORDION_CONTENT_RADIUS } from './accordion-layout.ts';
 import { layoutFamilyField, layoutIntervalOptions, layoutThemePanel, themeSections } from './theme-panel-layout.ts';
 import type { ThemeAction } from './theme-toolbar-layout.ts';
 import type { ThemeSection } from './theme-panel-layout.ts';
@@ -31,7 +32,7 @@ type Snapshot = { colors: ThemeSnapshot; metrics: MetricsSnapshot; typography: T
 type FieldId = MetricId | 'baseSize';
 const sectionIds = Object.keys(themeSections) as ThemeSection[];
 const colorHeights = colorTokenIds.map(() => 36);
-const spacingHeights = metricDefinitions.map(() => 36);
+const spacingHeights = metricDefinitions.map(() => 32);
 const intervals = { standard: 'Standard', subtle: 'Subtle' } as const;
 const intervalIds = Object.keys(intervals) as TypographySettings['interval'][];
 const familyRows = [
@@ -45,7 +46,7 @@ const restore = (value: Snapshot) => { restoreTheme(value.colors); restoreMetric
 const equal = (a: Snapshot, b: Snapshot) => JSON.stringify(a) === JSON.stringify(b);
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
-/** A persistent sidebar inspector; its column and popup intercept pointer input. */
+/** Floating theme accordions and their popups intercept only their own surfaces. */
 export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   const fills = createInteractionFills(motion);
   const colorFills = createInteractionFills(motion);
@@ -61,19 +62,28 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   surface.setAttribute('role', 'region');
   surface.setAttribute('aria-label', 'Theme');
   surface.tabIndex = -1;
-  const panelHit = document.createElement('div');
   const popupHit = document.createElement('div');
   const rowControls = document.createElement('div');
   const rowContent = document.createElement('div');
-  panelHit.style.cssText = 'position:absolute;pointer-events:auto';
   popupHit.style.cssText = 'position:absolute;pointer-events:auto;z-index:1';
-  rowControls.style.cssText = 'position:absolute;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;touch-action:pan-y;pointer-events:auto';
+  rowControls.style.cssText = 'position:absolute;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;touch-action:pan-y;pointer-events:none';
   rowControls.tabIndex = -1;
   rowContent.style.position = 'relative';
+  const scrollbarHit = document.createElement('div');
+  scrollbarHit.style.cssText = 'position:absolute;pointer-events:auto;touch-action:pan-y';
+  scrollbarHit.setAttribute('aria-hidden', 'true');
+  rowContent.append(scrollbarHit);
   rowControls.append(rowContent);
   rowControls.addEventListener('scroll', refresh, { signal: events.signal });
   popupHit.hidden = true;
-  surface.append(panelHit, rowControls, popupHit);
+  surface.append(rowControls, popupHit);
+  const panelHits = new Map(sectionIds.map((key) => {
+    const hit = document.createElement('div');
+    hit.style.cssText = 'position:absolute;pointer-events:auto';
+    hit.setAttribute('aria-hidden', 'true');
+    rowContent.append(hit);
+    return [key, hit] as const;
+  }));
 
   function owned(target: EventTarget | null): boolean {
     return target instanceof Element && !!target.closest('#theme-panel,[data-theme-panel]');
@@ -84,6 +94,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   }
   const section = (key: ThemeSection) => createAccordion(rowContent, {
     id: `theme-${key}`, label: themeSections[key], labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
+    shadow: 'panel',
     onChange() { finishEditing(); refresh(); },
   });
   const sections = { colors: section('colors'), spacing: section('spacing'), typography: section('typography') };
@@ -92,11 +103,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
 
   function currentLayout() {
     const expansion = { colors: sections.colors.expansion, spacing: sections.spacing.expansion, typography: sections.typography.expansion };
-    const familyRowHeight = resolveSelectSize(inspectorLabelStyle).height + 4;
+    const familyRowHeight = resolveSelectSize(inspectorLabelStyle).height;
     return layoutThemePanel(surface.clientWidth, surface.clientHeight, {
       colors: sections.colors.expanded || expansion.colors > 0 ? colorHeights : [],
       spacing: sections.spacing.expanded || expansion.spacing > 0 ? spacingHeights : [],
-      typography: sections.typography.expanded || expansion.typography > 0 ? [36, ...familyRows.map(() => familyRowHeight), 36, 36] : [],
+      typography: sections.typography.expanded || expansion.typography > 0 ? [32, ...familyRows.map(() => familyRowHeight), 24, 32] : [],
     }, rowControls.scrollTop, expansion);
   }
   function canPerform(action: ThemeAction): boolean {
@@ -202,6 +213,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     const field = createNumericField(surface, {
       semanticParent: sections[section].content, revealOnFocus: () => revealRow(section, index),
       id: elementId, motion, label: unit, accessibleLabel: label, minimum, maximum,
+      cornerRadius: ACCORDION_CONTENT_RADIUS,
       scrubStep: unit === 'em' ? 0.01 : 1, format: String,
       hint: unit === 'em' ? 'One em equals the font size of the control.'
         : id === 'baseSize' ? `Choose a size from ${minimum} to ${maximum} pixels.` : undefined,
@@ -237,6 +249,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     const row = 1 + index;
     const select = createSelect(surface, {
       id: `theme-${id}`, label: `${label} font`, options: typographyFamilyOptions[key], motion, labelStyle: inspectorLabelStyle, semanticParent: sections.typography.content,
+      cornerRadius: ACCORDION_CONTENT_RADIUS,
       onOpen: finishEditing,
       onChange(value) {
         const before = snapshot(); updateTypography({ [key]: value }); record(before); refresh();
@@ -265,13 +278,16 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     // The browser scrolls hit areas; GPU rows use the same scrollTop in currentLayout.
     const headerBounds = (row: Rect) => ({ ...row, x: row.x - viewport.x, y: row.y - viewport.y + current.scroll.offset });
     const contentBounds = (row: Rect, body: Rect) => ({ ...row, x: row.x - body.x, y: row.y - body.y });
-    setBounds(panelHit, current.panel); setBounds(rowControls, viewport);
+    setBounds(rowControls, viewport);
+    scrollbarHit.hidden = !current.scroll.track;
+    if (current.scroll.track) setBounds(scrollbarHit, headerBounds(current.scroll.track));
     rowContent.style.height = `${current.scroll.contentHeight}px`;
     if (rowControls.scrollTop !== current.scroll.offset) rowControls.scrollTop = current.scroll.offset;
     surface.dataset.scrollOffset = String(current.scroll.offset);
     for (const key of sectionIds) {
-      const { header, body } = current.sections[key];
-      sections[key].update(opened ? header : undefined, headerBounds(header), viewport);
+      const { header, body, panel } = current.sections[key];
+      setBounds(panelHits.get(key)!, headerBounds(panel));
+      sections[key].update(opened ? header : undefined, headerBounds(header), viewport, panel);
       setBounds(sections[key].content, headerBounds(body));
     }
     for (const { key, row, select } of familyControls) {
@@ -419,7 +435,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       const popup = editing?.kind === 'color' ? layoutColorPicker(surface.clientWidth, surface.clientHeight,
         current.sections.colors.rows[colorTokenIds.indexOf(editing.id)].bounds, 'solid', { solidOnly: true }).panel
         : familyControls.find(({ select }) => select.isOpen)?.select.popupBounds;
-      return popup ? [current.panel, popup] : [current.panel];
+      const panels = sectionIds.flatMap((key) => {
+        const visible = intersectRects(current.sections[key].panel, current.scroll.viewport);
+        return visible ? [visible] : [];
+      });
+      return popup ? [...panels, popup] : panels;
     },
     get overlay(): UiOverlay {
       if (!opened) return EMPTY;
@@ -428,7 +448,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       const state = (id: string) => ({ hovered: hover === id, focused: focused === id && nativeButtons.get(id)?.matches(':focus-visible') });
       const bodyLayer = (clip: Rect) => ({ rectangles: [] as UiRect[], labels: [] as TextLabel[], icons: [], clip });
       const colorRows = bodyLayer(colors.clip), spacingRows = bodyLayer(spacing.clip), typeRows = bodyLayer(typography.clip);
-      const layers: UiLayer[] = [colorRows, spacingRows, typeRows];
+      const layers: UiLayer[] = [];
       function drawField(id: FieldId, section: ThemeSection) {
         const field = uiLayers(fields.get(id)!.overlay);
         const { clip } = current.sections[section];
@@ -436,9 +456,14 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         layers.push(...(expanded && clip === current.scroll.viewport ? field : clipUiLayers(field, clip, expanded)));
       }
       for (const key of sectionIds) {
-        const clip = intersectRects(current.sections[key].header, current.scroll.viewport);
-        if (clip) layers.push({ ...sections[key].layer, clip });
+        const clip = intersectRects(current.sections[key].panel, current.scroll.viewport);
+        if (clip) {
+          const { rectangles, ...content } = sections[key].layer;
+          layers.push({ rectangles: rectangles.slice(0, 1), labels: [], icons: [], clip: current.surfaceClip },
+            { ...content, rectangles: rectangles.slice(1), clip });
+        }
       }
+      layers.push(colorRows, spacingRows, typeRows);
       if (colors.body.height > 0) for (let index = 0; index < colorTokenIds.length; index++) {
         const id = colorTokenIds[index], row = colors.rows[index], color = themeColor(id);
         const visible = sections.colors.expanded && !!intersectRects(row.bounds, colors.clip);
@@ -446,10 +471,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         const control = `color-${id}`;
         const tone = nativeButtons.get(control)!.matches(':active') ? 'pressed' : hover === control ? 'hover' : 'surface';
         const target = themeColor(tone);
-        colorRows.rectangles.push({ type: 'rect', id: `theme-color-row-${id}`, ...row.bounds, cornerRadius: 4,
+        colorRows.rectangles.push({ type: 'rect', id: `theme-color-row-${id}`, ...row.bounds, cornerRadius: ACCORDION_CONTENT_RADIUS,
           fill: { type: 'solid', color: visible ? colorFills.fill(id, tone, target) : target },
           stroke: state(control).focused ? focusRing() : undefined });
-        colorRows.rectangles.push({ type: 'rect', id: `theme-color-swatch-${id}`, ...row.swatch, cornerRadius: 3,
+        colorRows.rectangles.push({ type: 'rect', id: `theme-color-swatch-${id}`, ...row.swatch, cornerRadius: ACCORDION_CONTENT_RADIUS - 4,
           fill: { type: 'solid', color }, stroke: { width: 1, paint: { type: 'solid', color: themeColor('border') } } });
         const nameFont = fontForRole('body', 12), valueFont = fontForRole('code', 10);
         const value = `${colorToHex(color)}${color.a < 1 ? ` · ${Math.round(color.a * 100)}%` : ''}`;
@@ -459,22 +484,22 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       if (spacing.body.height > 0) for (let index = 0; index < metricDefinitions.length; index++) {
         const definition = metricDefinitions[index], row = spacing.rows[index];
         const font = fontForRole('body', 12);
-        spacingRows.labels.push({ text: fitLabel(definition.label, row.field.row.x - row.bounds.x - 4, font),
-          font, x: row.bounds.x, y: row.bounds.y + row.bounds.height / 2, color: themeColor('text') });
+        spacingRows.labels.push({ text: fitLabel(definition.label, row.field.row.x - row.label.x - 4, font),
+          font, x: row.label.x, y: row.label.y + row.label.height / 2, color: themeColor('text') });
         drawField(definition.id, 'spacing');
       }
       if (typography.body.height > 0) {
         const base = typography.rows[0], interval = typography.rows[intervalRow], choices = typography.rows[intervalRow + 1];
         const font = fontForRole('body', 12);
-        typeRows.labels.push({ text: fitLabel('Base font size', base.field.row.x - base.bounds.x - 4, font), font,
-          x: base.bounds.x, y: base.bounds.y + base.bounds.height / 2, color: themeColor('text') },
-          { text: fitLabel('Scale interval', interval.bounds.width, font), font,
-            x: interval.bounds.x, y: interval.bounds.y + interval.bounds.height / 2, color: themeColor('text') });
+        typeRows.labels.push({ text: fitLabel('Base font size', base.field.row.x - base.label.x - 4, font), font,
+          x: base.label.x, y: base.label.y + base.label.height / 2, color: themeColor('text') },
+          { text: fitLabel('Scale interval', interval.label.width, font), font,
+            x: interval.label.x, y: interval.label.y + interval.label.height / 2, color: themeColor('text') });
         drawField('baseSize', 'typography');
         for (const { row, label, select } of familyControls) {
-          const bounds = typography.rows[row].bounds, field = layoutFamilyField(bounds);
-          typeRows.labels.push({ text: fitLabel(label, field.x - bounds.x - 4, font), font,
-            x: bounds.x, y: bounds.y + bounds.height / 2, color: themeColor('text') });
+          const { bounds, label: labelBounds } = typography.rows[row], field = layoutFamilyField(bounds);
+          typeRows.labels.push({ text: fitLabel(label, field.x - labelBounds.x - 4, font), font,
+            x: labelBounds.x, y: labelBounds.y + labelBounds.height / 2, color: themeColor('text') });
           layers.push(...select.fieldLayers({}, typography.clip));
         }
         const options = layoutIntervalOptions(choices.bounds);
@@ -484,6 +509,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
           if (!visible) fills.clear(element.id);
           const option = renderButton({
             id: element.id, bounds: options[key], text: intervals[key], labelStyle: inspectorLabelStyle, motion: visible ? fills : undefined,
+            cornerRadius: ACCORDION_CONTENT_RADIUS,
           }, { ...state(`interval-${key}`), pressed: element.matches(':active'), selected: key === typographySettings.interval });
           typeRows.rectangles.push(...option.rectangles); typeRows.labels.push(...option.labels);
         }

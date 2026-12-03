@@ -15,6 +15,8 @@ import { strokeWidthGraphic } from './stroke-width';
 import { checkGraphic } from './check';
 import { chevronDownGraphic } from './chevron-down';
 import { minusGraphic } from './minus';
+import { plusGraphic } from './plus';
+import { backGraphic } from './back';
 import { alignLeftGraphic } from './arrange-align-left';
 import { alignCenterXGraphic } from './arrange-align-center-x';
 import { alignRightGraphic } from './arrange-align-right';
@@ -31,6 +33,11 @@ import { handlesFreeGraphic, handlesAlignedGraphic, handlesMirroredGraphic } fro
 import { penGraphic } from './pen';
 import { colorsGraphic } from './colors';
 import { componentsGraphic } from './components';
+import { caseSensitiveGraphic } from './case-sensitive';
+import { squareMousePointerGraphic } from './square-mouse-pointer';
+import { chevronsUpDownGraphic } from './chevrons-up-down';
+import { listCollapseGraphic } from './list-collapse';
+import { hashGraphic } from './hash';
 import { isValidVectorGraphic } from '../core/path';
 import type { VectorGraphic } from '../core/path';
 import type { IconSource } from './types';
@@ -45,7 +52,7 @@ const sources = {
   undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
   rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
   'line-height': path(lineHeightGraphic),
-  check: path(checkGraphic), minus: path(minusGraphic), 'chevron-down': path(chevronDownGraphic),
+  check: path(checkGraphic), minus: path(minusGraphic), plus: path(plusGraphic), back: path(backGraphic), 'chevron-down': path(chevronDownGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),
   'distribute-x': path(distributeXGraphic), 'distribute-y': path(distributeYGraphic),
@@ -56,6 +63,8 @@ const sources = {
   'handles-free': path(handlesFreeGraphic), 'handles-aligned': path(handlesAlignedGraphic),
   'handles-mirrored': path(handlesMirroredGraphic),
   pen: path(penGraphic), colors: path(colorsGraphic), components: path(componentsGraphic),
+  'case-sensitive': path(caseSensitiveGraphic), 'square-mouse-pointer': path(squareMousePointerGraphic),
+  'chevrons-up-down': path(chevronsUpDownGraphic), 'list-collapse': path(listCollapseGraphic), hash: path(hashGraphic),
 };
 
 export const iconCatalog: Readonly<typeof sources> = sources;

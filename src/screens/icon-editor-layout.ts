@@ -1,77 +1,111 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import { box, column, findLayout, layout, row } from '../core/layout.ts';
-import { appContentBounds } from '../app-layout.ts';
-import { layoutActionToolbar } from '../ui/action-toolbar-layout.ts';
+import { DEFAULT_CAMERA, worldToScreen, type Camera } from '../core/camera.ts';
+import { appContentBounds, appToolbarFrame, layoutScreenNavigation, toolbarFrameScale } from '../app-layout.ts';
+import { layoutSplitActionToolbarInFrame, type ActionToolbarGroup } from '../ui/action-toolbar-layout.ts';
+import { insetAccordionPanel } from '../ui/accordion-layout.ts';
+import { resolveIconButtonSize } from '../ui/button-size.ts';
+import { uiMetrics } from '../ui/metrics.ts';
+import { EDITOR_PANEL_GAP, layoutEditorPanelBody,
+  layoutEditorPanelHeader, measureEditorPanelHeight } from '../editor/panel-layout.ts';
+import { floatingPanelViewport, layoutZoomToolbarBounds } from '../editor/top-chrome-layout.ts';
+import { layoutZoomToolbarInBounds } from '../editor/zoom-toolbar-layout.ts';
 
 export type IconEditorAction = 'select' | 'pen' | 'handles-free' | 'handles-aligned' | 'handles-mirrored' | 'delete' | 'undo' | 'redo' | 'reset' | 'snap';
+export type IconEditorLayoutOptions = {
+  availability?: Partial<Record<IconEditorAction, boolean>>;
+  previewExpansion?: number;
+  appearanceExpansion?: number;
+  showAppearance?: boolean;
+  camera?: Camera;
+};
+export type IconEditorPanelLayout = { panel: Rect; header: Rect; body: Rect; clip: Rect };
 
-/** The artboard has a fixed fitted scale; resizing the window never edits geometry. */
-export function layoutIconEditor(width: number, height: number, viewBox: Rect, showHandleModes = false) {
+function floatingPanel(open: Rect, expansion: number, visible = true): IconEditorPanelLayout {
+  const progress = Number.isFinite(expansion) ? Math.max(0, Math.min(1, expansion)) : 1;
+  const closedHeight = Math.min(open.height, measureEditorPanelHeight(0, false));
+  const panel = { ...open, height: visible ? closedHeight + (open.height - closedHeight) * progress : 0 };
+  const body = layoutEditorPanelBody(open);
+  const inner = insetAccordionPanel(panel);
+  return { panel, header: visible ? layoutEditorPanelHeader(open) : { ...layoutEditorPanelHeader(open), height: 0 }, body,
+    clip: { ...body, height: Math.min(body.height, Math.max(0, inner.y + inner.height - body.y)) } };
+}
+
+/** Panels and toolbar actions change without moving the fitted artboard under the pointer. */
+export function layoutIconEditor(
+  width: number, height: number, viewBox: Rect, showHandleModes = false, options: IconEditorLayoutOptions = {},
+) {
   const viewport = appContentBounds(width, height);
-  const margin = Math.min(16, viewport.width / 2);
-  const innerWidth = Math.max(0, viewport.width - margin * 2);
-  const baseGroups = [
-    { actions: ['select', 'pen'] as IconEditorAction[], gapBefore: 0 },
-    { actions: ['delete'] as IconEditorAction[], gapBefore: 8 },
-    { actions: ['undo', 'redo', 'reset'] as IconEditorAction[], gapBefore: 8 },
-    { actions: ['snap'] as IconEditorAction[], gapBefore: 8 },
-  ];
-  const baseToolbar = layoutActionToolbar(width, height, baseGroups);
-  const toolbar = showHandleModes ? layoutActionToolbar<IconEditorAction>(width, height, [
-    { actions: ['select', 'pen'], gapBefore: 0 },
-    { actions: ['handles-free', 'handles-aligned', 'handles-mirrored'], gapBefore: 8 },
-    { actions: ['delete'], gapBefore: 8 },
-    { actions: ['undo', 'redo', 'reset'], gapBefore: 8 },
-    { actions: ['snap'], gapBefore: 8 },
-  ]) : baseToolbar;
-  // The contextual toolbar shrinks in narrow windows. Reserve its usual height
-  // so selecting an anchor never shifts the artboard underneath the pointer.
-  const toolbarTop = baseToolbar.panel.y;
-  const headerY = Math.min(margin, viewport.height);
-  const tileHeight = Math.min(112, Math.max(0, toolbarTop - headerY - 12));
-  const backWidth = Math.min(56, innerWidth / 3);
-  const tileWidth = Math.min(160, Math.max(0, innerWidth - backWidth - Math.min(12, innerWidth / 3)));
-  const tileScale = tileHeight / 112;
-  const inset = Math.min(8, tileWidth / 2);
-  const iconSize = Math.min(32 * tileScale, Math.max(0, tileWidth - inset * 2));
-  const heading = row([
-    box('back', { width: backWidth, height: Math.min(32, tileHeight) }),
-    box('spacer', { width: 'fill', height: 0 }),
-    column([
-      box('preview-icon', { width: iconSize, height: iconSize }),
-      box('preview-label', { width: 'fill', height: 20 * tileScale }),
-    ], {
-      id: 'preview-tile', width: tileWidth, height: tileHeight,
-      padding: { left: inset, right: inset, top: 22 * tileScale },
-      gap: 16 * tileScale, align: 'center',
-    }),
-  ], { width: 'fill' });
-  const resolved = layout(heading, { x: viewport.x + margin, y: headerY, width: innerWidth, height: tileHeight });
-  const tile = findLayout(resolved, 'preview-tile').bounds;
-  const appearance = { x: tile.x, y: tile.y + tile.height + 8, width: tile.width,
-    height: Math.max(0, Math.min(132, toolbarTop - (tile.y + tile.height + 8) - 12)) };
+  const margin = Math.min(viewport.width <= 420 ? 8 : 16, viewport.width / 2, viewport.height / 2);
+  const available = (action: IconEditorAction) => options.availability === undefined || options.availability[action] === true;
+  const modes = (['select', 'pen', 'snap'] as const).filter(available);
+  const handles = showHandleModes ? (['handles-free', 'handles-aligned', 'handles-mirrored'] as const).filter(available) : [];
+  const selection = (['delete'] as const).filter(available);
+  const history = (['undo', 'redo', 'reset'] as const).filter(available);
+  const groups: ActionToolbarGroup<IconEditorAction>[] = [];
+  for (const actions of [handles, selection, history]) {
+    if (actions.length) groups.push({ actions, gapBefore: groups.length ? 8 : 0 });
+  }
+  // Reserve the full natural toolbar and expanded stack, independently of selection and animation.
   const sidebar = viewport.width >= 552;
-  const header = { x: viewport.x, y: 0, width: viewport.width,
-    height: Math.min(viewport.height, sidebar ? headerY + tileHeight + 12 : appearance.y + appearance.height + 12) };
-  const body = { x: viewport.x, y: header.height,
-    width: sidebar ? Math.max(0, appearance.x - 12 - viewport.x) : viewport.width,
+  const innerWidth = Math.max(0, viewport.width - 2 * margin);
+  const region = floatingPanelViewport(width, height);
+  const panelWidth = sidebar ? region.width : Math.min(160, innerWidth);
+  const panelX = viewport.width - margin - panelWidth;
+  const toolbarFrame = appToolbarFrame(width, height, sidebar
+    ? { x: panelX, y: region.y, width: panelWidth, height: region.height } : undefined);
+  const navigation = layoutScreenNavigation(width, height, toolbarFrame, true).bounds;
+  const contentTop = Math.min(viewport.height, navigation.y + navigation.height + 12);
+  const toolbarHeight = resolveIconButtonSize().buttonSize + uiMetrics.toolbarPadding * 2;
+  const toolbarTop = Math.max(contentTop, viewport.height - margin - toolbarHeight);
+  const zoomBounds = layoutZoomToolbarBounds(width, height, toolbarFrame, [], navigation);
+  const panelY = sidebar ? region.y : Math.min(viewport.height, Math.max(contentTop,
+    zoomBounds.height > 0 ? zoomBounds.y + zoomBounds.height + EDITOR_PANEL_GAP : contentTop));
+  const availableHeight = Math.max(0, toolbarTop - EDITOR_PANEL_GAP - panelY);
+  const toolbar = layoutSplitActionToolbarInFrame<IconEditorAction>(toolbarFrame,
+    [{ actions: modes, gapBefore: 0 }], groups, { maxScale: toolbarFrameScale(toolbarFrame) });
+  const closedHeight = measureEditorPanelHeight(0, false);
+  const gap = Math.min(EDITOR_PANEL_GAP, Math.max(0, availableHeight - 2 * closedHeight));
+  const headerHeight = Math.min(closedHeight, availableHeight / 2);
+  const previewExtra = measureEditorPanelHeight(80) - closedHeight;
+  const appearanceExtra = measureEditorPanelHeight(112) - closedHeight;
+  const bodyScale = Math.min(1, Math.max(0, availableHeight - gap - 2 * headerHeight) / (previewExtra + appearanceExtra));
+  const previewHeight = headerHeight + previewExtra * bodyScale;
+  const appearanceHeight = headerHeight + appearanceExtra * bodyScale;
+  const previewPanel = floatingPanel({ x: panelX, y: panelY, width: panelWidth, height: previewHeight }, options.previewExpansion ?? 1);
+  const appearancePanel = floatingPanel({ x: panelX, y: previewPanel.panel.y + previewPanel.panel.height + gap,
+    width: panelWidth, height: appearanceHeight }, options.appearanceExpansion ?? 1, options.showAppearance !== false);
+
+  const stackBottom = panelY + previewHeight + gap + appearanceHeight;
+  const topChromeBottom = Math.max(contentTop, zoomBounds.y + zoomBounds.height + (zoomBounds.height > 0 ? 12 : 0));
+  const header = { x: 0, y: 0, width: viewport.width,
+    height: Math.min(toolbarTop, sidebar ? topChromeBottom : Math.max(topChromeBottom, stackBottom + 12)) };
+  const fitBounds = { x: 0, y: header.height,
+    width: sidebar ? Math.max(0, panelX - 12) : viewport.width,
     height: Math.max(0, toolbarTop - 12 - header.height) };
-  const padding = Math.min(32, body.width / 2, body.height / 2);
-  const scale = Math.max(0, Math.min(20,
-    Math.max(0, body.width - padding * 2) / viewBox.width,
-    Math.max(0, body.height - padding * 2) / viewBox.height));
-  const artboard = {
-    x: body.x + (body.width - viewBox.width * scale) / 2,
-    y: body.y + (body.height - viewBox.height * scale) / 2,
-    width: viewBox.width * scale, height: viewBox.height * scale,
-  };
+  const body = viewport;
+  const padding = Math.min(32, fitBounds.width / 2, fitBounds.height / 2);
+  const baseScale = Math.max(0, Math.min(20,
+    viewBox.width > 0 ? Math.max(0, fitBounds.width - padding * 2) / viewBox.width : 0,
+    viewBox.height > 0 ? Math.max(0, fitBounds.height - padding * 2) / viewBox.height : 0));
+  const baseArtboard = { x: fitBounds.x + (fitBounds.width - viewBox.width * baseScale) / 2,
+    y: fitBounds.y + (fitBounds.height - viewBox.height * baseScale) / 2,
+    width: viewBox.width * baseScale, height: viewBox.height * baseScale };
+  const camera = options.camera && [options.camera.x, options.camera.y, options.camera.zoom].every(Number.isFinite) && options.camera.zoom > 0
+    ? options.camera : DEFAULT_CAMERA;
+  const artboard = { ...worldToScreen(camera, baseArtboard), width: baseArtboard.width * camera.zoom, height: baseArtboard.height * camera.zoom };
+  const scale = baseScale * camera.zoom;
+  const zoomToolbar = layoutZoomToolbarInBounds(zoomBounds, camera.zoom);
+  const tile = previewPanel.body;
+  const tileScale = Math.min(1, tile.height / 80);
+  const inset = Math.min(8, tile.width / 2);
+  const iconSize = Math.min(32 * tileScale, Math.max(0, tile.width - 2 * inset));
   return {
-    viewport, header, body, artboard, scale, toolbar, appearance,
-    back: findLayout(resolved, 'back').bounds,
+    viewport, header, body, fitBounds, navigation, artboard, scale, baseArtboard, baseScale, toolbar, toolbarFrame, zoomToolbar,
+    previewPanel, appearancePanel, appearance: appearancePanel.body,
     previewTile: {
-      bounds: findLayout(resolved, 'preview-tile').bounds,
-      icon: findLayout(resolved, 'preview-icon').bounds,
-      label: findLayout(resolved, 'preview-label').bounds,
+      bounds: tile,
+      icon: { x: tile.x + (tile.width - iconSize) / 2, y: tile.y + 8 * tileScale, width: iconSize, height: iconSize },
+      label: { x: tile.x + inset, y: tile.y + 52 * tileScale, width: Math.max(0, tile.width - 2 * inset), height: 20 * tileScale },
     },
   };
 }

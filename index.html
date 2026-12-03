@@ -15,17 +15,23 @@
     <svg id="editor-surface" aria-label="Scene editor" role="group" tabindex="0">
       <rect width="100%" height="100%" fill="transparent" />
     </svg>
-    <div id="editor-toolbar" class="visually-hidden" role="group" aria-label="Editor toolbar">
+    <div id="editor-toolbar" class="visually-hidden" role="group" aria-label="Editor modes">
       <button id="editor-select-tool" type="button" aria-pressed="true">Select</button>
       <button id="editor-rectangle-tool" type="button" aria-pressed="false">Rectangle</button>
       <button id="editor-text-tool" type="button" aria-pressed="false" aria-keyshortcuts="T">Text</button>
       <button id="editor-icon-tool" type="button" aria-pressed="false" aria-keyshortcuts="I">Icon</button>
+    </div>
+    <div id="editor-selection-toolbar" class="visually-hidden" role="group" aria-label="Selection actions and history">
       <button id="editor-frame-selection" type="button" hidden disabled>Frame selection</button>
       <button id="editor-unframe-selection" type="button" hidden disabled>Unframe selection</button>
       <button id="editor-duplicate" type="button" hidden disabled>Duplicate</button>
       <button id="editor-delete" type="button" hidden disabled>Delete</button>
-      <button id="editor-undo" type="button" disabled>Undo</button>
-      <button id="editor-redo" type="button" disabled>Redo</button>
+      <button id="editor-send-to-back" type="button" hidden disabled>Send to back</button>
+      <button id="editor-send-backward" type="button" hidden disabled>Send backward</button>
+      <button id="editor-bring-forward" type="button" hidden disabled>Bring forward</button>
+      <button id="editor-bring-to-front" type="button" hidden disabled>Bring to front</button>
+      <button id="editor-undo" type="button" hidden disabled>Undo</button>
+      <button id="editor-redo" type="button" hidden disabled>Redo</button>
       <button id="editor-reset" type="button">Reset</button>
     </div>
     <aside id="editor-inspector" aria-label="Scene layers">

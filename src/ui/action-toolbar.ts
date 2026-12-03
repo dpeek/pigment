@@ -4,9 +4,8 @@ import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import type { IconId } from '../icons';
 import { containsPoint, pickActionToolbarButton } from './action-toolbar-layout';
 import type { ActionToolbarLayout } from './action-toolbar-layout';
-import { renderButton } from './button.ts';
 import { createInteractionFills } from './interaction-fill.ts';
-import { surfaceRect } from './panel';
+import { renderToolbarButton, renderToolbarPanel } from './toolbar-paint.ts';
 import type { TooltipTarget } from './tooltip';
 
 export type ActionToolbarItem<Action extends string> = {
@@ -102,6 +101,7 @@ export function createActionToolbar<Action extends string>(
   }, { signal: events.signal });
 
   return {
+    get pointerId() { return pressed?.pointerId; },
     update(next: readonly ActionToolbarItem<Action>[], blocked = false) {
       items = new Map(next.map((item) => [item.action, item]));
       busy = blocked;
@@ -125,7 +125,10 @@ export function createActionToolbar<Action extends string>(
       if (focused && !enabled(focused)) focused = undefined;
       if (restoreFocus) focusDefault();
     },
-    hit(point: Point): boolean { return containsPoint(options.layout().panel, point); },
+    hit(point: Point): boolean {
+      const layout = options.layout();
+      return (layout.panels ?? [layout.panel]).some((panel) => containsPoint(panel, point));
+    },
     clearHover() { pointer = undefined; },
     handlePointer(event: PointerEvent): boolean {
       if (pressed && event.pointerId !== pressed.pointerId) return true;
@@ -133,7 +136,7 @@ export function createActionToolbar<Action extends string>(
       const bounds = surface.getBoundingClientRect();
       const point = { x: (event.clientX - bounds.left) * surface.clientWidth / bounds.width,
         y: (event.clientY - bounds.top) * surface.clientHeight / bounds.height };
-      const inside = containsPoint(layout.panel, point);
+      const inside = (layout.panels ?? [layout.panel]).some((panel) => containsPoint(panel, point));
       pointer = !busy && inside ? point : undefined;
       const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
       if (inside || pressed) surface.style.cursor = hover && enabled(hover) ? 'pointer' : 'default';
@@ -166,7 +169,8 @@ export function createActionToolbar<Action extends string>(
     get overlay(): UiOverlay {
       const layout = options.layout();
       const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
-      const rectangles: UiRect[] = [surfaceRect(options.id, layout.panel, layout.panel.cornerRadius, 'panel')];
+      const rectangles: UiRect[] = (layout.panels ?? [layout.panel]).map((panel, index) =>
+        renderToolbarPanel(index === 0 ? options.id : `${options.id}-secondary`, panel));
       const icons: UiIcon[] = [];
       const labels: TextLabel[] = [];
       const tooltipTargets: TooltipTarget[] = [];
@@ -185,7 +189,7 @@ export function createActionToolbar<Action extends string>(
         const isHover = button.action === hover && isEnabled;
         const id = paintId(button.action);
         if (!paintable) fills.clear(id);
-        const drawing = renderButton({
+        const drawing = renderToolbarButton({
           id, bounds: button, icon: item.icon, text: item.text, motion: paintable && !busy ? fills : undefined,
           iconSize: layout.iconSize, cornerRadius: button.cornerRadius,
         }, {

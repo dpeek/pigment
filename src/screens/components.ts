@@ -2,7 +2,7 @@ import { layoutComponentWorkspace } from '../app-layout.ts';
 import type { Motion } from '../core/motion.ts';
 import type { Scene } from '../scene.ts';
 import { themeColor } from '../theme.ts';
-import type { UiOverlay } from '../ui.ts';
+import { uiLayers, type UiOverlay } from '../ui.ts';
 import { containsPoint } from '../ui/action-toolbar-layout.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
 import { layoutThemeToolbar } from '../ui/theme-toolbar-layout.ts';
@@ -40,7 +40,7 @@ export function createComponentsScreen(surface: HTMLElement, onPageChange?: (pag
   const viewport = () => {
     const preview = workspace().preview;
     const { panel } = layoutThemeToolbar(surface.clientWidth, surface.clientHeight);
-    return { ...preview, height: Math.max(0, panel.y - preview.y) };
+    return { ...preview, height: Math.min(preview.height, Math.max(0, panel.y - preview.y)) };
   };
   const previews: Record<ComponentPage, ComponentPreview> = {
     button: createButtonPreview(surface, viewport, motion),
@@ -49,9 +49,17 @@ export function createComponentsScreen(surface: HTMLElement, onPageChange?: (pag
     'numeric-field': createNumericFieldPreview(surface, viewport, motion),
     accordion: createAccordionPreview(surface, viewport, motion),
   };
+  function syncNavigation() {
+    const { navigation: bounds, horizontal, navigationViewport } = workspace();
+    // Compact menus share the preview's vertical clearance above its floating actions.
+    const bottom = horizontal ? Math.min(navigationViewport.y + navigationViewport.height,
+      layoutThemeToolbar(surface.clientWidth, surface.clientHeight).panel.y) : navigationViewport.y + navigationViewport.height;
+    navigation.update(bounds, page, active, horizontal, {
+      ...navigationViewport, height: Math.max(0, bottom - navigationViewport.y),
+    });
+  }
   function syncPage() {
-    const { navigation: bounds, horizontal } = workspace();
-    navigation.update(bounds, page, active, horizontal);
+    syncNavigation();
     previews[page].setActive(active);
     surface.dataset.componentPage = page;
   }
@@ -126,10 +134,9 @@ export function createComponentsScreen(surface: HTMLElement, onPageChange?: (pag
     scene, setPage,
     setActive(value: boolean) { if (!value) finishPan(); active = value; syncPage(); },
     get overlay(): UiOverlay {
-      const { navigation: bounds, horizontal } = workspace();
-      navigation.update(bounds, page, active, horizontal);
+      syncNavigation();
       const preview = previews[page].overlay;
-      return { ...preview, layers: [...(preview.layers ?? []), navigation.overlay] };
+      return { ...preview, layers: [...(preview.layers ?? []), ...uiLayers(navigation.overlay)] };
     },
     destroy() {
       finishPan(); events.abort(); navigation.destroy();

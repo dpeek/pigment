@@ -9,6 +9,7 @@ const { createIconEditor } = await import('../src/screens/icon-editor.ts');
 const { themeColor } = await import('../src/theme.ts');
 const { iconCatalog, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
 const { layoutIconEditor, iconPointToScreen } = await import('../src/screens/icon-editor-layout.ts');
+const { uiLayers } = await import('../src/ui.ts');
 
 const fixtureGraphic = () => ({
   viewBox: { x: 0, y: 0, width: 24, height: 24 },
@@ -22,11 +23,12 @@ class ElementStub extends EventTarget {
     super(); this.tagName = tagName; this.style = { setProperty(name, value) { this[name] = value; } }; this.dataset = {}; this.children = [];
     this.attributes = new Map(); this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800;
   }
-  append(child) { child.parent = this; this.children.push(child); }
+  append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
   matches() { return false; }
+  contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   closest(selector) {
     const matches = selector.split(',').some((part) => {
       if (part === 'button') return this.tagName === 'button';
@@ -57,7 +59,13 @@ class ElementStub extends EventTarget {
 function descendants(element) { return element.children.flatMap((child) => [child, ...descendants(child)]); }
 
 function setup(t, motion) {
-  const globals = { Element: ElementStub, window: new EventTarget(), document: {
+  const globals = { Element: ElementStub, HTMLElement: ElementStub, window: new EventTarget(),
+    WheelEvent: { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 }, OffscreenCanvas: class { getContext() {
+    return { measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)?.[1]) || 14;
+      return { width: text.length * size / 2, actualBoundingBoxAscent: size * 0.7 };
+    } };
+  } }, document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
   } };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
@@ -66,7 +74,8 @@ function setup(t, motion) {
   const drawing = fixtureGraphic();
   updateIconGraphic('select', drawing);
   const surface = new ElementStub();
-  const editor = createIconEditor(surface, () => {}, motion);
+  let backRequests = 0;
+  const editor = createIconEditor(surface, () => backRequests++, motion);
   // The screen owns many semantic controls under one abort signal, as it does in the browser.
   setMaxListeners(1000);
   editor.open('select');
@@ -75,9 +84,12 @@ function setup(t, motion) {
   const current = layoutIconEditor(surface.clientWidth, surface.clientHeight, drawing.viewBox);
   const anchor = iconPointToScreen(drawing.shapes[0].path[0].to, drawing.viewBox, current.artboard);
   function pointer(type, point = anchor, extra = {}) {
-    surface.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
-      clientX: point.x, clientY: point.y, pointerId: 1, button: 0, isPrimary: true, altKey: false, ...extra,
-    }));
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      clientX: point.x, clientY: point.y, pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+      isPrimary: true, altKey: false, ...extra,
+    });
+    surface.dispatchEvent(event);
+    return event;
   }
   const screenPoint = (point) => iconPointToScreen(point, drawing.viewBox, current.artboard);
   function click(point = anchor, extra = {}) {
@@ -96,17 +108,42 @@ function setup(t, motion) {
   }
   function key(value, extra = {}, target) {
     const event = Object.assign(new Event('keydown', { cancelable: true }), {
-      key: value, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, isComposing: false, ...extra,
+      key: value, code: value === ' ' ? 'Space' : value, repeat: false,
+      shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, isComposing: false, ...extra,
     });
     if (target) Object.defineProperty(event, 'target', { value: target });
     window.dispatchEvent(event);
     return event;
   }
+  function keyup(value) {
+    window.dispatchEvent(Object.assign(new Event('keyup'), { key: value, code: value === ' ' ? 'Space' : value }));
+  }
+  function wheel(point, extra = {}) {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), {
+      clientX: point.x, clientY: point.y, deltaX: 0, deltaY: 0, deltaMode: 0,
+      shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...extra,
+    });
+    surface.dispatchEvent(event);
+    return event;
+  }
   function action(name) {
     void editor.overlay;
     const button = descendants(surface).find((child) => child.id === `icon-editor-${name}`);
-    assert.ok(button && !button.disabled, `${name} is enabled`);
+    assert.ok(button && !button.hidden && !button.disabled, `${name} is available`);
     button.dispatchEvent(new Event('click'));
+  }
+  const rect = (id) => uiLayers(editor.overlay).flatMap((layer) => layer.rectangles).find((item) => item.id === id);
+  const liveScreenPoint = (point) => iconPointToScreen(point, iconCatalog.select.graphic.viewBox, rect('icon-artboard'));
+  function zoom(action) {
+    void editor.overlay;
+    const button = appearanceControl(surface, `icon-editor-zoom-${action}`);
+    assert.ok(button && !button.hidden && !button.disabled, `zoom ${action} is available`);
+    button.dispatchEvent(new Event('click'));
+  }
+  function toolbarPoint(action) {
+    const bounds = rect(`icon-editor-toolbar-${action}`);
+    assert.ok(bounds, `${action} is painted`);
+    return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   }
   t.after(() => {
     editor.destroy();
@@ -117,7 +154,8 @@ function setup(t, motion) {
     }
   });
   return { surface, editor, drawing, anchor, layout: current, scale: current.scale,
-    pointer, action, screenPoint, click, doubleClick, selected, key };
+    get backRequests() { return backRequests; },
+    pointer, action, screenPoint, liveScreenPoint, click, doubleClick, selected, key, keyup, wheel, zoom, rect, toolbarPoint };
 }
 
 function cubicPoint(from, command, t) {
@@ -131,6 +169,352 @@ function nearPoint(actual, expected, tolerance = 1e-6) {
   assert.ok(Math.hypot(actual.x - expected.x, actual.y - expected.y) < tolerance,
     `${JSON.stringify(actual)} is near ${JSON.stringify(expected)}`);
 }
+
+test('the icon canvas fills the viewport and supports transformed point editing and navigation around floating chrome', (t) => {
+  const { editor, surface, drawing, liveScreenPoint, pointer, selected, key, keyup, wheel, action, rect } = setup(t);
+  const viewport = { x: 0, y: 0, width: surface.clientWidth, height: surface.clientHeight };
+  const anchor = drawing.shapes[0].path[0].to;
+  const areas = [
+    { name: 'former header', point: { x: viewport.width / 2, y: 8 }, delta: { x: 0, y: 8 } },
+    { name: 'beside the floating panels', point: { x: viewport.width - 8, y: viewport.height / 2 }, delta: { x: -8, y: 0 } },
+    { name: 'below the floating tools', point: { x: viewport.width / 2, y: viewport.height - 8 }, delta: { x: 0, y: -8 } },
+  ];
+  for (const { name, point, delta } of areas) {
+    const before = liveScreenPoint(anchor);
+    assert.equal(wheel(point, { deltaX: before.x - point.x, deltaY: before.y - point.y }).defaultPrevented, true);
+    nearPoint(liveScreenPoint(anchor), point);
+    const previousZoom = editor.camera.zoom;
+    wheel(point, { ctrlKey: true, deltaY: -Math.log(1.25) / 0.002 });
+    assert.equal(editor.camera.zoom, previousZoom * 1.25, `${name} accepts pointer-anchored zoom`);
+    nearPoint(liveScreenPoint(anchor), point);
+
+    const layers = uiLayers(editor.overlay);
+    const drawingLayer = layers.find((layer) => layer.rectangles.some((item) => item.id === 'icon-artboard'));
+    const handleLayer = layers.find((layer) => layer.rectangles.some((item) => item.id === 'icon-point-0:0:to'));
+    assert.deepEqual(drawingLayer.clip, viewport);
+    assert.deepEqual(handleLayer.clip, viewport);
+    const handle = rect('icon-point-0:0:to');
+    nearPoint({ x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }, point);
+    const scale = rect('icon-artboard').width / drawing.viewBox.width;
+    pointer('pointerdown', point);
+    assert.equal(surface.captures.size, 1, `${name} can capture its visible anchor`);
+    pointer('pointerup', { x: point.x + delta.x, y: point.y + delta.y }, { altKey: true });
+    nearPoint(iconCatalog.select.graphic.shapes[0].path[0].to,
+      { x: anchor.x + delta.x / scale, y: anchor.y + delta.y / scale });
+    assert.deepEqual(selected(), ['0:0:to']);
+    action('undo');
+    assert.equal(iconCatalog.select.graphic, drawing);
+
+    const camera = { ...editor.camera };
+    key(' ');
+    pointer('pointerdown', point);
+    assert.equal(surface.captures.size, 1);
+    pointer('pointerup', { x: point.x + delta.x, y: point.y + delta.y });
+    keyup(' ');
+    nearPoint(editor.camera, { x: camera.x + delta.x, y: camera.y + delta.y });
+    assert.equal(editor.camera.zoom, camera.zoom);
+    assert.deepEqual(selected(), ['0:0:to']);
+    assert.equal(iconCatalog.select.graphic, drawing, `${name} panning preserves path geometry`);
+  }
+});
+
+test('the icon editor removes its standalone Back control and preserves contextual Escape navigation', (t) => {
+  const fixture = setup(t);
+  const { editor, surface, click, selected, key, rect } = fixture;
+  assert.equal(descendants(surface).find((child) => child.id === 'icon-editor-back'), undefined);
+  assert.equal(rect('icon-action-back'), undefined);
+  assert.equal(uiLayers(editor.overlay).some((layer) => layer.labels.some((label) => label.text === 'Back')), false);
+  click();
+  key('Escape');
+  assert.deepEqual(selected(), []);
+  assert.equal(fixture.backRequests, 0, 'Escape first clears the point selection');
+  key('Escape');
+  assert.equal(fixture.backRequests, 1);
+  editor.setActive(false);
+  key('Escape');
+  assert.equal(fixture.backRequests, 1, 'an inactive icon editor does not handle navigation');
+});
+
+test('icon camera pan and pointer-anchored zoom move the artboard while preview and chrome stay fixed', (t) => {
+  const { editor, surface, drawing, click, selected, wheel, zoom, liveScreenPoint, rect, layout } = setup(t);
+  click();
+  const selection = selected();
+  const before = { ...rect('icon-artboard') };
+  const fixed = ['icon-preview-panel', 'icon-path-appearance', 'icon-editor-toolbar', 'icon-editor-toolbar-secondary']
+    .map((id) => [id, { ...rect(id) }]);
+  const previewIcons = () => uiLayers(editor.overlay).find((layer) => layer.labels.some((label) => label.text === 'select')).icons;
+  const preview = structuredClone(previewIcons());
+  const center = { x: layout.fitBounds.x + layout.fitBounds.width / 2, y: layout.fitBounds.y + layout.fitBounds.height / 2 };
+  assert.equal(wheel(center, { deltaX: 18, deltaY: 26 }).defaultPrevented, true);
+  nearPoint(rect('icon-artboard'), { x: before.x - 18, y: before.y - 26 });
+  wheel(center, { deltaY: 14, shiftKey: true });
+  nearPoint(rect('icon-artboard'), { x: before.x - 32, y: before.y - 26 });
+  const anchor = liveScreenPoint(drawing.shapes[0].path[0].to);
+  wheel(anchor, { deltaY: -Math.log(2) / 0.002, ctrlKey: true });
+  assert.equal(editor.camera.zoom, 2);
+  nearPoint(liveScreenPoint(drawing.shapes[0].path[0].to), anchor);
+  assert.equal(rect('icon-artboard').width, before.width * 2);
+  for (const [id, bounds] of fixed) assert.deepEqual(rect(id), bounds);
+  assert.deepEqual(previewIcons(), preview);
+  assert.deepEqual(selected(), selection);
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.equal(appearanceControl(surface, 'icon-editor-undo').hidden, true);
+
+  const board = rect('icon-artboard');
+  const centerInIcon = { x: (center.x - board.x) / board.width * 24, y: (center.y - board.y) / board.height * 24 };
+  zoom('reset');
+  assert.equal(editor.camera.zoom, 1);
+  nearPoint(liveScreenPoint(centerInIcon), center);
+  assert.notEqual(editor.camera.x, 0, 'reset zoom preserves the panned view center');
+  const saved = { ...editor.camera };
+  editor.open('select');
+  assert.deepEqual(editor.camera, saved);
+  editor.setActive(false); editor.setActive(true);
+  assert.deepEqual(editor.camera, saved);
+  editor.open('undo');
+  assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
+  editor.open('select');
+  assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
+});
+
+test('point drags and curve insertion use the transformed icon coordinates without recording the camera in history', (t) => {
+  const { editor, drawing, wheel, liveScreenPoint, pointer, doubleClick, selected, action, rect } = setup(t);
+  const originalAnchor = liveScreenPoint(drawing.shapes[0].path[0].to);
+  wheel(originalAnchor, { ctrlKey: true, deltaY: -Math.log(2) / 0.002 });
+  wheel(originalAnchor, { deltaX: -20, deltaY: 15 });
+  const camera = { ...editor.camera };
+  const anchor = liveScreenPoint(drawing.shapes[0].path[0].to);
+  const scale = rect('icon-artboard').width / drawing.viewBox.width;
+  pointer('pointerdown', anchor);
+  pointer('pointerup', { x: anchor.x + scale * 1.5, y: anchor.y - scale * 0.25 }, { altKey: true });
+  nearPoint(iconCatalog.select.graphic.shapes[0].path[0].to, { x: 4.75, y: 6.55 });
+  action('undo');
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.deepEqual(editor.camera, camera);
+  const midpoint = cubicPoint(drawing.shapes[0].path[0].to, drawing.shapes[0].path[1], 0.5);
+  doubleClick(liveScreenPoint(midpoint));
+  nearPoint(iconCatalog.select.graphic.shapes[0].path[1].to, midpoint);
+  assert.equal(iconCatalog.select.graphic.shapes[0].path.length, 3);
+  assert.deepEqual(selected(), ['0:1:to']);
+  action('undo');
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.deepEqual(editor.camera, camera);
+  action('redo');
+  assert.equal(iconCatalog.select.graphic.shapes[0].path.length, 3);
+  assert.deepEqual(editor.camera, camera);
+});
+
+test('a pen draft keeps icon-space anchors and handles while the camera changes between presses', (t) => {
+  const { editor, drawing, action, wheel, liveScreenPoint, click, pointer, key, rect, layout } = setup(t);
+  const center = { x: layout.body.x + layout.body.width / 2, y: layout.body.y + layout.body.height / 2 };
+  wheel(center, { metaKey: true, deltaY: -Math.log(1.25) / 0.002 });
+  action('pen');
+  click(liveScreenPoint({ x: 4, y: 16 }));
+  wheel(center, { deltaX: -24, deltaY: 16 });
+  assert.equal(iconCatalog.select.graphic, drawing, 'navigation does not commit an unfinished path');
+  const camera = { ...editor.camera };
+  pointer('pointerdown', liveScreenPoint({ x: 12, y: 10 }));
+  pointer('pointerup', liveScreenPoint({ x: 14, y: 6 }));
+  click(liveScreenPoint({ x: 20, y: 16 }));
+  key('Enter');
+  const path = iconCatalog.select.graphic.shapes[drawing.shapes.length].path;
+  nearPoint(path[0].to, { x: 4, y: 16 });
+  nearPoint(path[1].to, { x: 12, y: 10 });
+  nearPoint(path[1].control2, { x: 10, y: 14 });
+  nearPoint(path[2].control1, { x: 14, y: 6 });
+  nearPoint(path[2].to, { x: 20, y: 16 });
+  assert.deepEqual(editor.camera, camera);
+  assert.equal(rect('icon-artboard').width, layout.artboard.width * camera.zoom);
+  action('undo');
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.deepEqual(editor.camera, camera);
+});
+
+test('Space panning owns capture, applies the final release and handles cancellation, blur and screen exit', (t) => {
+  const { editor, surface, drawing, click, selected, liveScreenPoint, pointer, key, keyup, action, wheel, rect, layout } = setup(t);
+  click();
+  const selection = selected();
+  const anchor = liveScreenPoint(drawing.shapes[0].path[0].to);
+  assert.equal(key(' ').defaultPrevented, true);
+  pointer('pointerdown', anchor);
+  assert.equal(surface.captures.size, 1);
+  pointer('pointermove', { x: anchor.x + 30, y: anchor.y - 15 });
+  assert.deepEqual(editor.camera, { x: 30, y: -15, zoom: 1 });
+  pointer('pointermove', { x: anchor.x + 90, y: anchor.y + 90 }, { pointerId: 2 });
+  assert.deepEqual(editor.camera, { x: 30, y: -15, zoom: 1 });
+  pointer('pointerup', { x: anchor.x + 40, y: anchor.y - 20 });
+  keyup(' ');
+  assert.deepEqual(editor.camera, { x: 40, y: -20, zoom: 1 });
+  assert.equal(surface.captures.size, 0);
+  assert.deepEqual(selected(), selection);
+  assert.equal(iconCatalog.select.graphic, drawing);
+  const saved = { ...editor.camera };
+  const center = { x: layout.body.x + layout.body.width / 2, y: layout.body.y + layout.body.height / 2 };
+  for (const interrupt of [() => key('Escape'), () => window.dispatchEvent(new Event('blur'))]) {
+    key(' ');
+    pointer('pointerdown', center);
+    pointer('pointermove', { x: center.x + 50, y: center.y + 25 });
+    interrupt();
+    assert.deepEqual(editor.camera, saved);
+    assert.equal(surface.captures.size, 0);
+    assert.deepEqual(selected(), selection);
+    keyup(' ');
+  }
+  const point = liveScreenPoint(drawing.shapes[0].path[0].to);
+  pointer('pointerdown', point);
+  pointer('pointerup', { x: point.x + rect('icon-artboard').width / 24, y: point.y }, { altKey: true });
+  nearPoint(iconCatalog.select.graphic.shapes[0].path[0].to, { x: 4.25, y: 6.8 });
+  assert.deepEqual(editor.camera, saved, 'blur clears Space before the next ordinary point edit');
+  action('undo');
+  key(' ');
+  pointer('pointerdown', center);
+  pointer('pointermove', { x: center.x + 10, y: center.y - 15 });
+  const displayed = { ...editor.camera };
+  editor.setActive(false);
+  assert.equal(surface.captures.size, 0);
+  assert.deepEqual(editor.camera, displayed, 'leaving the screen commits the last displayed pan');
+  wheel(center, { ctrlKey: true, deltaY: -500 });
+  const zoomIn = appearanceControl(surface, 'icon-editor-zoom-in');
+  assert.equal(zoomIn.disabled, true);
+  zoomIn.dispatchEvent(new Event('click'));
+  assert.deepEqual(editor.camera, displayed);
+  editor.setActive(true);
+  assert.deepEqual(editor.camera, displayed);
+  assert.equal(iconCatalog.select.graphic, drawing);
+});
+
+test('HUD wheel input and active point, pen, appearance and toolbar captures cannot move the icon camera', (t) => {
+  const { editor, surface, drawing, click, liveScreenPoint, pointer, key, action, wheel, rect, toolbarPoint, layout } = setup(t);
+  click();
+  const center = { x: layout.body.x + layout.body.width / 2, y: layout.body.y + layout.body.height / 2 };
+  const initial = { ...editor.camera };
+  const panels = ['icon-preview-panel', 'icon-path-appearance', 'icon-editor-toolbar', 'icon-editor-toolbar-secondary', 'icon-zoom-toolbar']
+    .map((id) => [id, rect(id)]);
+  panels.push(['navigation', layout.navigation]);
+  for (const [id, panel] of panels) {
+    for (const modifier of [{}, { ctrlKey: true }, { metaKey: true }]) {
+      assert.equal(wheel({ x: panel.x + panel.width / 2, y: panel.y + panel.height / 2 },
+        { deltaX: 12, deltaY: -100, ...modifier }).defaultPrevented, true);
+      assert.deepEqual(editor.camera, initial, id);
+    }
+  }
+  wheel({ x: -10, y: center.y }, { deltaY: -100, ctrlKey: true });
+  assert.deepEqual(editor.camera, initial, 'wheel input outside the edit viewport has no camera effect');
+  const expectBlocked = () => {
+    const camera = { ...editor.camera };
+    wheel(center, { deltaX: 30, deltaY: 50 });
+    wheel(center, { ctrlKey: true, deltaY: -100 });
+    appearanceControl(surface, 'icon-editor-zoom-in').dispatchEvent(new Event('click'));
+    assert.deepEqual(editor.camera, camera);
+  };
+  const anchor = liveScreenPoint(drawing.shapes[0].path[0].to);
+  pointer('pointerdown', anchor);
+  expectBlocked();
+  pointer('pointercancel', anchor);
+  action('pen');
+  const penPoint = liveScreenPoint({ x: 12, y: 16 });
+  pointer('pointerdown', penPoint);
+  expectBlocked();
+  pointer('pointercancel', penPoint);
+  key('Escape'); action('select');
+  click(liveScreenPoint(drawing.shapes[0].path[0].to));
+  void editor.overlay;
+  const input = appearanceControl(surface, 'icon-path-stroke-width');
+  assert.equal(input.disabled, false);
+  input.focus(); input.value = '3.5'; input.dispatchEvent(new Event('input'));
+  assert.equal(input.dataset.editing, 'true');
+  expectBlocked();
+  inputKey(input, 'Escape');
+  const snap = toolbarPoint('snap');
+  pointer('pointerdown', snap);
+  assert.equal(surface.captures.size, 1);
+  expectBlocked();
+  pointer('pointerup', snap);
+  assert.equal(surface.captures.size, 0);
+  assert.equal(iconCatalog.select.graphic, drawing);
+});
+
+test('icon zoom limits hide unavailable controls and reset returns to a fitted view without changing path history', (t) => {
+  const { editor, surface, drawing, wheel, zoom, rect, layout } = setup(t);
+  const center = { x: layout.body.x + layout.body.width / 2, y: layout.body.y + layout.body.height / 2 };
+  const percent = () => uiLayers(editor.overlay).find((layer) => layer.rectangles.some((item) => item.id === 'icon-zoom-toolbar')).labels[0].text;
+  for (let index = 0; index < 2; index++) wheel(center, { ctrlKey: true, deltaY: -1000 });
+  assert.equal(editor.camera.zoom, 8);
+  assert.equal(percent(), '800%');
+  assert.equal(appearanceControl(surface, 'icon-editor-zoom-in').hidden, true);
+  assert.equal(rect('icon-zoom-toolbar-zoom-in'), undefined);
+  for (let index = 0; index < 3; index++) wheel(center, { metaKey: true, deltaY: 1000 });
+  assert.equal(editor.camera.zoom, 0.1);
+  assert.equal(percent(), '10%');
+  assert.equal(appearanceControl(surface, 'icon-editor-zoom-out').hidden, true);
+  assert.equal(rect('icon-zoom-toolbar-zoom-out'), undefined);
+  zoom('reset');
+  assert.equal(editor.camera.zoom, 1);
+  assert.equal(percent(), '100%');
+  assert.equal(rect('icon-artboard').width, layout.artboard.width);
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.equal(appearanceControl(surface, 'icon-editor-undo').hidden, true);
+});
+
+test('animated icon zoom keeps artboard, point handles and percent synchronized when retargeted and stops when settled', (t) => {
+  let now = 0, requests = 0;
+  const motion = createMotion(() => requests++, () => now);
+  const { editor, surface, drawing, click, zoom, wheel, liveScreenPoint, rect, layout } = setup(t, motion);
+  click();
+  const preview = { ...rect('icon-preview-panel') };
+  const sample = (time) => { motion.sample(now = time); editor.updateMotion(); };
+  function synchronized() {
+    const percent = `${Math.round(editor.camera.zoom * 100)}%`;
+    const zoomLayer = uiLayers(editor.overlay).find((layer) => layer.rectangles.some((item) => item.id === 'icon-zoom-toolbar'));
+    assert.equal(zoomLayer.labels[0].text, percent);
+    assert.equal(appearanceControl(surface, 'icon-editor-zoom-reset').attributes.get('aria-label'),
+      `Reset zoom to 100% (current: ${percent})`);
+    assert.equal(rect('icon-artboard').width, layout.artboard.width * editor.camera.zoom);
+    const handle = rect('icon-point-0:0:to');
+    nearPoint({ x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 },
+      liveScreenPoint(drawing.shapes[0].path[0].to));
+    assert.equal(handle.width, 7, 'point hit affordances retain their screen size');
+    assert.deepEqual(rect('icon-preview-panel'), preview);
+  }
+  zoom('in');
+  assert.equal(editor.camera.zoom, 1, 'animated zoom starts from the displayed camera');
+  sample(60);
+  assert.ok(editor.camera.zoom > 1 && editor.camera.zoom < 1.25);
+  synchronized();
+  const displayed = { ...editor.camera };
+  zoom('in');
+  assert.deepEqual(editor.camera, displayed, 'rapid zoom clicks retarget without a visual jump');
+  sample(120);
+  assert.ok(editor.camera.zoom > displayed.zoom && editor.camera.zoom < 1.5);
+  synchronized();
+  sample(240);
+  assert.equal(editor.camera.zoom, 1.5, 'the second click advances the pending zoom level');
+  synchronized();
+  const settledRequests = requests;
+  sample(500); sample(1000);
+  assert.equal(requests, settledRequests, 'settled camera and controls do not request more frames');
+
+  motion.setReducedMotion(true);
+  zoom('out');
+  assert.equal(editor.camera.zoom, 1.25);
+  synchronized();
+  zoom('reset');
+  assert.equal(editor.camera.zoom, 1);
+  synchronized();
+  motion.setReducedMotion(false);
+  zoom('in');
+  sample(1060);
+  const interruptedZoom = editor.camera.zoom;
+  const center = { x: layout.body.x + layout.body.width / 2, y: layout.body.y + layout.body.height / 2 };
+  wheel(center, { deltaX: 12, deltaY: 20 });
+  const panned = { ...editor.camera };
+  assert.equal(panned.zoom, interruptedZoom);
+  sample(1400);
+  assert.deepEqual(editor.camera, panned, 'direct wheel navigation cancels the pending zoom target');
+  synchronized();
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.equal(appearanceControl(surface, 'icon-editor-undo').hidden, true);
+});
 
 test('a point click does not snap fractional geometry or create undo history', (t) => {
   const { editor, surface, drawing, anchor, pointer } = setup(t);
@@ -181,7 +565,7 @@ test('Alt bypasses unit snapping and reset remains undoable', (t) => {
   pointer('pointerdown');
   pointer('pointerup', { x: anchor.x + 1.5 * scale, y: anchor.y }, { altKey: true });
   const edited = iconCatalog.select.graphic;
-  assert.deepEqual(edited.shapes[0].path[0].to, { x: 4.75, y: 6.8 });
+  nearPoint(edited.shapes[0].path[0].to, { x: 4.75, y: 6.8 });
   action('reset');
   assert.equal(iconCatalog.select.graphic, originalIconGraphic('select'));
   action('undo');
@@ -190,6 +574,10 @@ test('Alt bypasses unit snapping and reset remains undoable', (t) => {
 
 test('floating toolbar padding and actions preserve point selection and never start point edits', (t) => {
   const { surface, editor, drawing, anchor, layout, pointer } = setup(t);
+  const panel = editor.overlay.layers.flatMap((layer) => layer.rectangles)
+    .find((rect) => rect.id === 'icon-editor-toolbar');
+  assert.equal(panel.fill.type, 'liquid-glass');
+  assert.equal(panel.shadow, 'glass');
   pointer('pointerdown', anchor);
   pointer('pointerup', anchor);
   void editor.overlay;
@@ -228,17 +616,18 @@ test('toolbar hover retargets into a press from the displayed color and releases
   const target = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   const fill = () => editor.overlay.layers.flatMap((layer) => layer.rectangles)
     .find((rect) => rect.id === 'icon-editor-toolbar-pen').fill.color;
-  const surfaceColor = themeColor('surface');
+  const light = themeColor('text');
+  const surfaceColor = { ...light, a: 0 };
   assert.deepEqual(fill(), surfaceColor);
   pointer('pointermove', target);
   assert.deepEqual(fill(), surfaceColor);
   motion.sample(now = 20);
   const hovered = { ...fill() };
-  assert.ok(hovered.r > surfaceColor.r && hovered.r < themeColor('hover').r);
+  assert.ok(hovered.a > 0 && hovered.a < light.a * 0.1);
   pointer('pointerdown', target);
   assert.deepEqual(fill(), hovered);
   motion.sample(now = 35);
-  assert.ok(fill().r > hovered.r && fill().r < themeColor('pressed').r);
+  assert.ok(fill().a > hovered.a && fill().a < light.a * 0.18);
 
   editor.setActive(false);
   requests = 0;
@@ -250,6 +639,8 @@ test('toolbar hover retargets into a press from the displayed color and releases
 
 test('focused toolbar buttons show a held keyboard press and leave activation to the native click', (t) => {
   const { editor, surface, key } = setup(t);
+  const light = themeColor('text');
+  const idle = { ...light, a: 0 }, pressed = { ...light, a: light.a * 0.18 };
   const pen = descendants(surface).find((button) => button.id === 'icon-editor-pen');
   const fill = () => editor.overlay.layers.flatMap((layer) => layer.rectangles)
     .find((rect) => rect.id === 'icon-editor-toolbar-pen').fill.color;
@@ -261,20 +652,78 @@ test('focused toolbar buttons show a held keyboard press and leave activation to
   for (const activation of [' ', 'Enter']) {
     pen.focus();
     send('keydown', activation);
-    assert.deepEqual(fill(), themeColor('pressed'));
+    assert.deepEqual(fill(), pressed);
     assert.equal(pen.attributes.get('aria-pressed'), 'false');
     send('keyup', activation);
-    assert.deepEqual(fill(), themeColor('surface'));
+    assert.deepEqual(fill(), idle);
     send('keydown', activation);
     key('Escape');
-    assert.deepEqual(fill(), themeColor('surface'));
+    assert.deepEqual(fill(), idle);
     send('keydown', activation);
     pen.blur();
-    assert.deepEqual(fill(), themeColor('surface'));
+    assert.deepEqual(fill(), idle);
   }
   pen.dispatchEvent(new Event('click'));
   assert.deepEqual(fill(), themeColor('accent'));
   assert.equal(pen.attributes.get('aria-pressed'), 'true');
+});
+
+test('split toolbars expose only available actions and restore focus when history disappears', (t) => {
+  const { editor, surface, drawing, click, key, action } = setup(t);
+  const button = (action) => descendants(surface).find((child) => child.id === `icon-editor-${action}`);
+  function available(action, expected) {
+    const layers = uiLayers(editor.overlay);
+    assert.equal(button(action).hidden, !expected, `${action} native visibility`);
+    assert.equal(button(action).disabled, !expected, `${action} native availability`);
+    assert.equal(layers.some((layer) => layer.rectangles.some((rect) => rect.id === `icon-editor-toolbar-${action}`)), expected,
+      `${action} painted availability`);
+    assert.equal(layers.some((layer) => layer.tooltipTargets?.some((target) => target.id === button(action).id)), expected,
+      `${action} tooltip availability`);
+  }
+  const groups = descendants(surface).filter((child) => child.attributes.get('role') === 'toolbar');
+  assert.equal(groups.length, 3);
+  assert.deepEqual(groups[0].children.map((child) => child.id), ['icon-editor-select', 'icon-editor-pen', 'icon-editor-snap']);
+  assert.deepEqual(groups.find((group) => group.id === 'icon-editor-zoom-toolbar').children.map((child) => child.id),
+    ['icon-editor-zoom-out', 'icon-editor-zoom-reset', 'icon-editor-zoom-in']);
+  for (const id of ['select', 'pen', 'snap', 'reset']) available(id, true);
+  for (const id of ['undo', 'redo', 'delete', 'handles-free', 'handles-aligned', 'handles-mirrored']) available(id, false);
+
+  click();
+  available('delete', true);
+  key('ArrowRight');
+  available('undo', true);
+  button('undo').focus();
+  action('undo');
+  available('undo', false);
+  available('redo', true);
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.ok(groups.some((group) => group.contains(document.activeElement)));
+  assert.ok(!document.activeElement.hidden && !document.activeElement.disabled, 'focus stays on an available toolbar action');
+  action('redo');
+  available('undo', true);
+  available('redo', false);
+  key('Escape');
+  available('delete', false);
+  available('reset', true);
+});
+
+test('a captured toolbar press releases over Properties without editing either the path or the field', (t) => {
+  const { editor, surface, drawing, click, pointer, rect, toolbarPoint } = setup(t);
+  click();
+  const field = rect('icon-path-stroke-width');
+  const overProperties = { x: field.x + 8, y: field.y + field.height / 2 };
+  pointer('pointerdown', toolbarPoint('pen'), { buttons: 1 });
+  assert.equal(surface.captures.size, 1);
+  pointer('pointermove', overProperties, { buttons: 1 });
+  pointer('pointerup', overProperties, { buttons: 0 });
+  assert.equal(surface.captures.size, 0);
+  assert.equal(iconCatalog.select.graphic, drawing);
+  void editor.overlay;
+  const pen = descendants(surface).find((child) => child.id === 'icon-editor-pen');
+  assert.equal(pen.attributes.get('aria-pressed'), 'false');
+  click(toolbarPoint('pen'));
+  void editor.overlay;
+  assert.equal(pen.attributes.get('aria-pressed'), 'true', 'the next toolbar click works after capture ends');
 });
 
 test('Shift-click toggles anchors, a selected anchor retains the group, and handles select independently', (t) => {
@@ -358,8 +807,8 @@ test('group dragging bypasses snapping with Alt and cancelling restores every po
   click(screenPoint(drawing.shapes[0].path[1].to), { shiftKey: true });
   pointer('pointerdown', anchor);
   pointer('pointermove', { x: anchor.x + 1.5 * scale, y: anchor.y }, { altKey: true });
-  assert.deepEqual(iconCatalog.select.graphic.shapes[0].path[0].to, { x: 4.75, y: 6.8 });
-  assert.deepEqual(iconCatalog.select.graphic.shapes[0].path[1].to, { x: 17.5, y: 12 });
+  nearPoint(iconCatalog.select.graphic.shapes[0].path[0].to, { x: 4.75, y: 6.8 });
+  nearPoint(iconCatalog.select.graphic.shapes[0].path[1].to, { x: 17.5, y: 12 });
   key('Escape');
   assert.equal(iconCatalog.select.graphic, drawing);
   assert.deepEqual(selected(), ['0:0:to', '0:1:to']);
@@ -377,9 +826,9 @@ test('a coincident handle does not steal a group drag from its selected anchor',
   pointer('pointerdown', anchor);
   pointer('pointerup', { x: anchor.x + 1.5 * scale, y: anchor.y }, { altKey: true });
   const path = iconCatalog.select.graphic.shapes[0].path;
-  assert.deepEqual(path[0].to, { x: 4.75, y: 6.8 });
+  nearPoint(path[0].to, { x: 4.75, y: 6.8 });
   assert.deepEqual(path[1].control1, path[0].to);
-  assert.deepEqual(path[1].to, { x: 17.5, y: 12 });
+  nearPoint(path[1].to, { x: 17.5, y: 12 });
   assert.deepEqual(selected(), ['0:0:to', '0:1:to']);
 
   action('undo');
@@ -525,24 +974,22 @@ test('Delete reconnects selected anchors in one undo step and restores their sel
   assert.deepEqual(selected(), []);
 });
 
-test('the delete toolbar button is disabled without anchors and its canvas hit area deletes the selection', (t) => {
-  const { editor, surface, drawing, layout, screenPoint, click, selected, action } = setup(t);
+test('the delete toolbar button appears for selected anchors and its canvas hit area deletes the selection', (t) => {
+  const { editor, surface, drawing, screenPoint, click, selected, action, toolbarPoint, rect } = setup(t);
   const button = () => descendants(surface).find((child) => child.id === 'icon-editor-delete');
-  assert.ok(button(), 'delete is present in the toolbar');
+  assert.equal(button().hidden, true);
   assert.equal(button().disabled, true);
-  const bounds = layout.toolbar.buttons.find((item) => item.action === 'delete');
-  assert.ok(bounds);
-  const target = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-  click(target);
-  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.equal(rect('icon-editor-toolbar-delete'), undefined);
   click(screenPoint(drawing.shapes[0].path[1].to));
   void editor.overlay;
+  assert.equal(button().hidden, false);
   assert.equal(button().disabled, false);
   assert.equal(button().attributes.get('aria-label'), 'Delete anchors');
-  click(target);
+  click(toolbarPoint('delete'));
   assert.deepEqual(iconCatalog.select.graphic.shapes[0].path, [drawing.shapes[0].path[0]]);
   assert.deepEqual(selected(), []);
   assert.equal(button().disabled, true);
+  assert.equal(button().hidden, true);
   assert.equal(surface.captures.size, 0);
   action('undo');
   assert.equal(iconCatalog.select.graphic, drawing);
@@ -683,15 +1130,11 @@ test('mirrored handle dragging and nudging keep the opposite handle paired and c
 });
 
 test('aligned mode preserves opposite handle length and free mode releases the pair', (t) => {
-  const { editor, drawing, screenPoint, click, pointer } = setup(t);
+  const { editor, drawing, screenPoint, click, pointer, toolbarPoint } = setup(t);
   updateIconGraphic('select', pairedHandlesGraphic(drawing));
   click(screenPoint({ x: 12, y: 12 }));
   void editor.overlay;
-  const current = layoutIconEditor(1000, 800, drawing.viewBox, true);
-  const toolbarClick = (action) => {
-    const button = current.toolbar.buttons.find((item) => item.action === action);
-    click({ x: button.x + button.width / 2, y: button.y + button.height / 2 });
-  };
+  const toolbarClick = (action) => click(toolbarPoint(action));
   toolbarClick('handles-aligned');
   pointer('pointerdown', screenPoint({ x: 8, y: 12 }));
   pointer('pointerup', screenPoint({ x: 12, y: 6 }));
@@ -847,6 +1290,135 @@ function inputKey(input, key) {
   }));
 }
 
+test('Preview and Properties collapse independently with clipped content and a stable artboard', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { editor, surface, click, rect } = setup(t, motion);
+  click();
+  const preview = appearanceControl(surface, 'icon-preview-trigger');
+  const properties = appearanceControl(surface, 'icon-path-properties-trigger');
+  const previewContent = appearanceControl(surface, 'icon-preview-trigger-content');
+  const propertiesContent = appearanceControl(surface, 'icon-path-properties-trigger-content');
+  const board = { ...rect('icon-artboard') };
+  const originalPreview = { ...rect('icon-preview-panel') };
+  const originalProperties = { ...rect('icon-path-appearance') };
+  const toolbarFrame = layoutIconEditor(surface.clientWidth, surface.clientHeight, iconCatalog.select.graphic.viewBox).toolbarFrame;
+  const assertToolbarFrame = () => {
+    const modes = rect('icon-editor-toolbar'), actions = rect('icon-editor-toolbar-secondary');
+    assert.equal(modes.x, toolbarFrame.x);
+    assert.ok(Math.abs(actions.x + actions.width - toolbarFrame.x - toolbarFrame.width) < 1e-9);
+    assert.ok(actions.x + actions.width <= originalPreview.x - 8 + 1e-9);
+  };
+  assertToolbarFrame();
+  const previewLayer = () => uiLayers(editor.overlay).find((layer) => layer.labels.some((label) => label.text === 'select'));
+  const originalContent = previewLayer();
+  assert.equal(rect('icon-preview-tile'), undefined, 'the preview uses the accordion surface');
+  assert.equal(originalPreview.cornerRadius, 10);
+  assert.equal(originalPreview.shadow, 'panel');
+
+  preview.dispatchEvent(new Event('click'));
+  assert.equal(preview.attributes.get('aria-expanded'), 'false');
+  assert.equal(properties.attributes.get('aria-expanded'), 'true');
+  assert.equal(previewContent.hidden, true);
+  motion.sample(now = 70);
+  const halfway = rect('icon-preview-panel');
+  assert.ok(halfway.height > 36 && halfway.height < originalPreview.height);
+  assert.ok(previewLayer().clip.height > 0 && previewLayer().clip.height < originalContent.clip.height);
+  assert.deepEqual(previewLayer().icons, originalContent.icons, 'the icon remains full size while its clip shrinks');
+  assert.ok(rect('icon-path-appearance').y < originalProperties.y);
+  assert.deepEqual(rect('icon-artboard'), board);
+  assertToolbarFrame();
+
+  motion.sample(now = 160);
+  const closedPreview = rect('icon-preview-panel');
+  const previewHeader = rect('icon-preview-trigger-header');
+  assert.equal(closedPreview.height, previewHeader.height + 4);
+  assert.equal(previewLayer(), undefined);
+  assert.equal(rect('icon-path-appearance').height, originalProperties.height);
+  assert.equal(rect('icon-path-appearance').y, closedPreview.y + closedPreview.height + 8);
+
+  properties.dispatchEvent(new Event('click'));
+  assert.equal(propertiesContent.hidden, true);
+  assert.equal(propertiesContent.inert, true);
+  motion.sample(now = 230);
+  const propertyBody = uiLayers(editor.overlay).find((layer) => layer.rectangles.some((item) => item.id === 'icon-path-fill-box'));
+  assert.ok(propertyBody.clip.height > 0 && propertyBody.clip.height < originalProperties.height - 36);
+  assert.equal(appearanceControl(surface, 'icon-path-stroke-width').disabled, true);
+  assert.deepEqual(rect('icon-artboard'), board);
+  assertToolbarFrame();
+  motion.sample(now = 320);
+  assert.equal(rect('icon-path-appearance').height, rect('icon-path-properties-trigger-header').height + 4);
+  assert.equal(rect('icon-path-fill-box'), undefined);
+  preview.dispatchEvent(new Event('click'));
+  motion.sample(now = 480);
+  assert.equal(rect('icon-preview-panel').height, originalPreview.height);
+  assert.equal(properties.attributes.get('aria-expanded'), 'false');
+  assert.deepEqual(rect('icon-artboard'), board);
+  assertToolbarFrame();
+});
+
+test('the floating Preview and navigation block selection, insertion and pen gestures', (t) => {
+  const { editor, surface, drawing, layout, anchor, click, pointer, selected, action, key } = setup(t);
+  for (const bounds of [layout.previewPanel.body, layout.navigation]) {
+    click();
+    const before = selected();
+    const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    pointer('pointerdown', point);
+    assert.equal(surface.captures.size, 0);
+    pointer('pointermove', anchor, { buttons: 1 });
+    pointer('pointerup', anchor);
+    pointer('dblclick', point);
+    assert.deepEqual(selected(), before);
+    assert.equal(iconCatalog.select.graphic, drawing);
+    action('pen');
+    pointer('pointerdown', point);
+    assert.equal(surface.captures.size, 0, 'floating chrome does not start a pen gesture');
+    pointer('pointerup', point);
+    key('Enter');
+    assert.equal(iconCatalog.select.graphic, drawing);
+    action('select');
+  }
+  void editor.overlay;
+});
+
+test('collapsing panels commits appearance edits and releases an active field scrub', (t) => {
+  const { editor, surface, drawing, click, pointer, action, rect } = setup(t);
+  click();
+  void editor.overlay;
+  const input = appearanceControl(surface, 'icon-path-stroke-width');
+  input.focus();
+  input.value = '4.25';
+  input.dispatchEvent(new Event('input'));
+  appearanceControl(surface, 'icon-preview-trigger').dispatchEvent(new Event('click'));
+  const typed = iconCatalog.select.graphic;
+  assert.equal(typed.shapes[0].stroke.width, 4.25);
+  action('undo');
+  assert.equal(iconCatalog.select.graphic, drawing);
+  action('redo');
+  assert.equal(iconCatalog.select.graphic, typed);
+
+  const field = rect('icon-path-stroke-width');
+  const start = { x: field.x + 8, y: field.y + field.height / 2 };
+  pointer('pointerdown', start, { buttons: 1 });
+  pointer('pointermove', { x: start.x + 10, y: start.y }, { buttons: 1 });
+  assert.equal(surface.captures.size, 1);
+  const scrubbed = iconCatalog.select.graphic;
+  assert.equal(scrubbed.shapes[0].stroke.width, 14.25);
+  const properties = appearanceControl(surface, 'icon-path-properties-trigger');
+  properties.focus();
+  properties.dispatchEvent(new Event('click'));
+  assert.equal(surface.captures.size, 0);
+  assert.equal(document.activeElement, properties);
+  pointer('pointerup', { x: start.x + 50, y: start.y }, { buttons: 0 });
+  assert.equal(iconCatalog.select.graphic, scrubbed, 'a later release cannot alter the committed field');
+  action('undo');
+  assert.equal(iconCatalog.select.graphic, typed);
+  properties.dispatchEvent(new Event('click'));
+  void editor.overlay;
+  assert.equal(input.disabled, false);
+  assert.equal(input.hidden, false);
+});
+
 test('appearance toggles target the selected anchor path and retain its disabled fill and stroke', (t) => {
   const { editor, surface, drawing, click, action } = setup(t);
   const original = { ...drawing, shapes: [
@@ -921,7 +1493,7 @@ test('appearance supports mixed selected paths and stays inactive during a pen d
   updateIconGraphic('select', original);
   click();
   click(screenPoint({ x: 3, y: 18 }), { shiftKey: true });
-  const appearance = editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'icon-path-appearance'));
+  const appearance = editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'icon-path-fill-box'));
   assert.deepEqual(appearance.icons.map((icon) => icon.source), [iconCatalog.minus, iconCatalog.check]);
   const fill = appearanceControl(surface, 'icon-path-fill');
   assert.equal(fill.attributes.get('aria-checked'), 'mixed');

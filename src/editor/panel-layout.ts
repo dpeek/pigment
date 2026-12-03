@@ -1,13 +1,18 @@
 import type { Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
-import { appSidebarBounds, SIDEBAR_GAP, SIDEBAR_PADDING } from '../app-layout.ts';
-import { accordionContentBounds, accordionHeaderHeight } from '../ui/accordion-layout.ts';
+import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel } from '../ui/accordion-layout.ts';
 import { inspectorLabelStyle } from '../ui/typography.ts';
+import { layoutEditorTopChrome } from './top-chrome-layout.ts';
 
 export const LAYER_ROW_HEIGHT = 32;
 export const LAYER_ROW_GAP = 2;
 export const LAYER_ROW_STRIDE = LAYER_ROW_HEIGHT + LAYER_ROW_GAP;
-export const LAYER_ORDER_HEIGHT = 36;
+export const EDITOR_PANEL_GAP = 8;
+
+/** Floating inspectors clear the navigation, zoom controls, and bottom toolbars. */
+export function editorPanelViewport(width: number, height: number): Rect {
+  return layoutEditorTopChrome(width, height).panelViewport;
+}
 
 /** Shared fixed heading, padded body, and bottom inset for sidebar panels. */
 function panelContent(contentHeight: number, headerHeight = 32, inset = 8) {
@@ -32,46 +37,45 @@ const bodyGap = 4;
 
 export function measureEditorPanelHeight(contentHeight: number, expanded = true): number {
   const headerHeight = accordionHeaderHeight(inspectorLabelStyle);
-  return expanded ? headerHeight + bodyGap * 2 + contentHeight : headerHeight;
+  return 2 * ACCORDION_PANEL_INSET + headerHeight + (expanded ? bodyGap + contentHeight : 0);
 }
 
 export function layoutEditorPanelHeader(panel: Rect): Rect {
-  return { ...panel, height: Math.min(panel.height, accordionHeaderHeight(inspectorLabelStyle)) };
+  const inner = insetAccordionPanel(panel);
+  return { ...inner, height: Math.min(inner.height, accordionHeaderHeight(inspectorLabelStyle)) };
 }
 
 export function layoutEditorPanelBody(panel: Rect): Rect {
+  const inner = insetAccordionPanel(panel);
   const header = layoutEditorPanelHeader(panel);
-  const content = accordionContentBounds(header, inspectorLabelStyle);
-  const remaining = panel.height - header.height;
-  return { ...content, y: header.y + header.height + Math.min(bodyGap, remaining),
-    height: Math.max(0, remaining - bodyGap * 2) };
+  const remaining = inner.height - header.height;
+  return { ...header, y: header.y + header.height + Math.min(bodyGap, remaining),
+    height: Math.max(0, remaining - bodyGap) };
 }
 
-/** Stack both inspectors from the same layer count so their bounds never overlap. */
+/** Stack floating inspectors from the same layer count so their bounds never overlap. */
 export function layoutEditorPanels(
   viewportWidth: number, viewportHeight: number, layerCount: number, detailHeight = Infinity, layersExpansion: number | boolean = 1,
 ): { layers: Rect; openLayersHeight: number; detail: Rect } {
-  const sidebar = appSidebarBounds(viewportWidth, viewportHeight);
-  const insetX = Math.min(SIDEBAR_PADDING, sidebar.width / 2);
-  const insetY = Math.min(SIDEBAR_PADDING, sidebar.height / 2);
-  const availableHeight = Math.max(0, sidebar.height - insetY * 2);
-  const headerHeight = accordionHeaderHeight(inspectorLabelStyle);
-  const gap = Math.min(SIDEBAR_GAP, Math.max(0, availableHeight - 2 * headerHeight));
+  const viewport = editorPanelViewport(viewportWidth, viewportHeight);
+  const availableHeight = viewport.height;
+  const headerHeight = measureEditorPanelHeight(0, false);
+  const gap = Math.min(EDITOR_PANEL_GAP, Math.max(0, availableHeight - 2 * headerHeight));
   const detailHeaderHeight = Math.min(headerHeight, availableHeight / 2);
   const contentHeight = Math.max(0, layerCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
-  const desiredLayersHeight = measureEditorPanelHeight(LAYER_ORDER_HEIGHT + Math.min(224, Math.max(LAYER_ROW_HEIGHT, contentHeight)));
+  const desiredLayersHeight = measureEditorPanelHeight(Math.min(224, Math.max(LAYER_ROW_HEIGHT, contentHeight)));
   // A detail row and its trailing content inset must fit, including the last row
   // at maximum scroll; each panel still scrolls independently on short windows.
-  const roomForDetail = Math.max(measureEditorPanelHeight(LAYER_ORDER_HEIGHT), availableHeight - gap - measureEditorPanelHeight(40));
+  const roomForDetail = Math.max(measureEditorPanelHeight(0), availableHeight - gap - measureEditorPanelHeight(40));
   const openLayersHeight = Math.min(desiredLayersHeight, availableHeight - gap - detailHeaderHeight, roomForDetail,
-    Math.max(measureEditorPanelHeight(LAYER_ROW_HEIGHT + LAYER_ORDER_HEIGHT), Math.floor(availableHeight * 0.4)));
+    Math.max(measureEditorPanelHeight(LAYER_ROW_HEIGHT), Math.floor(availableHeight * 0.4)));
   const closedLayersHeight = Math.min(headerHeight, openLayersHeight);
   const layersHeight = closedLayersHeight + (openLayersHeight - closedLayersHeight) * Number(layersExpansion);
-  const common = { x: sidebar.x + insetX, width: Math.max(0, sidebar.width - insetX * 2) };
+  const common = { x: viewport.x, width: viewport.width };
   return {
-    layers: { ...common, y: insetY, height: layersHeight }, openLayersHeight,
+    layers: { ...common, y: viewport.y, height: layersHeight }, openLayersHeight,
     detail: {
-      ...common, y: insetY + layersHeight + gap,
+      ...common, y: viewport.y + layersHeight + gap,
       height: Math.min(Math.max(0, detailHeight), Math.max(0, availableHeight - layersHeight - gap)),
     },
   };

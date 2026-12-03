@@ -1,12 +1,13 @@
 import type { Motion } from '../core/motion.ts';
 import { intersectRects, type Point } from '../core/geometry.ts';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
-import { fontForRole } from '../ui/typography.ts';
+import { createAccordion } from '../ui/accordion.ts';
+import { fontForRole, inspectorLabelStyle } from '../ui/typography.ts';
 import type { RectNode } from '../scene';
 import type { TextLabel, UiLayer, UiOverlay } from '../ui';
 import { iconCatalog } from '../icons/index.ts';
 import { inspectorIconSize } from '../ui/button-size.ts';
-import { renderPanel, UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
+import { UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
 import type { TooltipTarget } from '../ui/tooltip';
 import { fieldFitsClip } from '../ui/numeric-field-layout';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
@@ -25,13 +26,28 @@ export function createArrangementPanel(
 ) {
   const fills = createInteractionFills(motion);
   const events = new AbortController();
+  const host = document.querySelector<HTMLElement>('#editor-inspector')!;
+  const accordion = createAccordion(host, {
+    id: 'editor-arrangement-trigger', label: 'Arrange', labelStyle: inspectorLabelStyle, initiallyExpanded: true,
+    surfaceId: 'ui-arrangement-panel', shadow: 'panel', motion,
+    onChange(expanded) {
+      if (!expanded) {
+        fills.clear();
+        release();
+        pointer = undefined;
+        focused = undefined;
+      }
+      syncButtons();
+      layout();
+    },
+  });
   const group = document.createElement('div');
   group.id = 'editor-arrangement';
   group.className = 'visually-hidden';
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', 'Arrange selection');
   group.hidden = true;
-  document.body.append(group);
+  accordion.content.append(group);
   const buttons = new Map<ArrangementAction, HTMLButtonElement>();
   let state: EditorViewState | undefined;
   let offset = 0;
@@ -39,15 +55,26 @@ export function createArrangementPanel(
   let focused: ArrangementAction | undefined;
   let pressed: { pointerId: number; action?: ArrangementAction; thumbGrab?: number } | undefined;
 
-  function visible(): boolean { return (state?.selectionCount ?? 0) >= 2; }
+  function visible(): boolean { return state?.active !== false && (state?.selectionCount ?? 0) >= 2; }
   function enabled(action: ArrangementAction): boolean {
-    return visible() && state?.gesture === null && state.tool === 'select'
+    return visible() && accordion.expanded && state?.gesture === null && state.tool === 'select'
       && (!action.startsWith('distribute-') || state.selectionCount >= 3);
   }
   function layout() {
-    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), layersExpansion());
+    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), layersExpansion(), accordion.expansion);
     offset = current.scroll.offset;
+    accordion.update(visible() ? current.header : undefined, undefined, undefined, current.panel);
     return current;
+  }
+  function syncButtons(): void {
+    let restoreFocus = false;
+    for (const [action, button] of buttons) {
+      const disabled = !enabled(action);
+      if (disabled && document.activeElement === button) restoreFocus = true;
+      button.disabled = disabled;
+    }
+    if (restoreFocus) surface.focus({ preventScroll: true });
+    if (focused && !enabled(focused)) focused = undefined;
   }
   function release(): void {
     const previous = pressed;
@@ -98,6 +125,9 @@ export function createArrangementPanel(
   }, { signal: events.signal });
 
   return {
+    trigger: accordion.trigger,
+    get expanded(): boolean { return accordion.expanded; },
+    get expansion(): number { return accordion.expansion; },
     update(next: EditorViewState): void {
       const wasVisible = visible();
       state = next;
@@ -106,14 +136,7 @@ export function createArrangementPanel(
       if (wasVisible !== visible()) offset = 0;
       if (!visible() || state.gesture !== null) pointer = undefined;
       if (pressed && (!visible() || state.gesture !== null || pressed.action && !enabled(pressed.action))) release();
-      let restoreFocus = false;
-      for (const [action, button] of buttons) {
-        const disabled = !enabled(action);
-        if (disabled && document.activeElement === button) restoreFocus = true;
-        button.disabled = disabled;
-      }
-      if (restoreFocus) surface.focus({ preventScroll: true });
-      if (focused && !enabled(focused)) focused = undefined;
+      syncButtons();
       layout();
     },
     hit(point: Point): boolean { return visible() && containsPoint(layout().panel, point); },
@@ -124,6 +147,7 @@ export function createArrangementPanel(
       const current = layout();
       const point = pointFromEvent(event);
       const inside = containsPoint(current.panel, point);
+      if (!accordion.expanded) return inside;
       pointer = inside ? point : undefined;
       const hover = pointer && pickArrangementButton(current, pointer)?.action;
       if (inside || pressed) surface.style.cursor = hover && enabled(hover) ? 'pointer' : 'default';
@@ -161,7 +185,7 @@ export function createArrangementPanel(
       const point = pointFromEvent(event);
       if (!visible() || !containsPoint(layout().panel, point)) return false;
       event.preventDefault();
-      if (state?.gesture !== null || pressed || event.ctrlKey || event.metaKey || event.altKey) return true;
+      if (!accordion.expanded || state?.gesture !== null || pressed || event.ctrlKey || event.metaKey || event.altKey) return true;
       const current = layout();
       const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 36 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? current.clip.height : 1);
       offset = clampScrollOffset(offset + delta, current.scroll.contentHeight, current.clip.height);
@@ -172,7 +196,8 @@ export function createArrangementPanel(
       if (!visible()) return EMPTY;
       const current = layout();
       const hover = pointer && pickArrangementButton(current, pointer)?.action;
-      const panel = renderPanel('ui-arrangement-panel', current.panel, 'Arrange');
+      const panel = accordion.layer;
+      if (accordion.expansion === 0) return panel;
       const rectangles: RectNode[] = [];
       const tooltipTargets: TooltipTarget[] = [];
       const icons = current.buttons.map((button) => {
@@ -200,9 +225,10 @@ export function createArrangementPanel(
       const labels: TextLabel[] = [{ text: 'Distribute', font: fontForRole('title', 12), x: current.heading.x + 4, y: current.heading.y + current.heading.height / 2, color: UI_MUTED_COLOR }];
       const layers: UiLayer[] = [{ rectangles, icons, labels, clip: current.clip }];
       if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: 'ui-arrangement-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
-        fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [], clip: current.scroll.viewport });
+        fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [],
+        clip: { ...current.clip, width: current.scroll.viewport.width } });
       return { ...panel, layers, tooltipTargets };
     },
-    destroy(): void { fills.clear(); events.abort(); release(); group.remove(); },
+    destroy(): void { fills.clear(); events.abort(); release(); accordion.destroy(); },
   };
 }
