@@ -1,6 +1,8 @@
 import type { Color } from '../core/color.ts';
+import type { Rect } from '../core/geometry.ts';
 import type { Paint } from '../core/paint.ts';
-import type { RectNode, SceneNode } from '../scene.ts';
+import type { RectNode, Scene, SceneNode } from '../scene.ts';
+import type { PaintPickerChange } from '../ui/color-picker.ts';
 import { DEFAULT_DROP_SHADOW } from '../scene.ts';
 import { MAX_PROPERTY_VALUE } from './properties.ts';
 
@@ -56,6 +58,11 @@ function validColor(color: Color): boolean {
     .every((value) => Number.isFinite(value) && value >= 0 && value <= 1);
 }
 
+function validPaintChange(change: PaintPickerChange): boolean {
+  if (change?.kind === 'paintMode') return ['solid', 'linear-gradient', 'liquid-glass'].includes(change.mode);
+  return change?.kind === 'color' && (change.stop === 0 || change.stop === 1) && validColor(change.color);
+}
+
 /** Shared validation keeps rejected previews from replacing a valid draft. */
 export function isValidAppearanceChange(change: AppearanceChange): boolean {
   if (!change) return false;
@@ -67,8 +74,8 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
   if (!APPEARANCE_TARGETS.includes(change.target)) return false;
   switch (change.kind) {
     case 'enabled': return typeof change.enabled === 'boolean';
-    case 'color': return (change.stop === 0 || change.stop === 1 && change.target !== 'shadow') && validColor(change.color);
-    case 'paintMode': return ['fill', 'stroke'].includes(change.target) && ['solid', 'linear-gradient', 'liquid-glass'].includes(change.mode);
+    case 'color': return validPaintChange(change) && (change.target !== 'shadow' || change.stop === 0);
+    case 'paintMode': return validPaintChange(change) && ['fill', 'stroke'].includes(change.target);
     case 'opacity': return Number.isFinite(change.opacity) && change.opacity >= 0 && change.opacity <= 100;
     default: return false;
   }
@@ -81,6 +88,35 @@ function sameColor(a: Color, b: Color): boolean {
 function replacePaint(node: RectNode, target: PaintTarget, paint: Paint): RectNode {
   return target === 'fill' ? { ...node, fill: paint }
     : { ...node, stroke: { ...node.stroke!, paint } };
+}
+
+function editPaint(paint: Paint, change: PaintPickerChange, alternate: Paint | undefined, size: Pick<Rect, 'width' | 'height'>): Paint {
+  if (change.kind === 'paintMode') {
+    if (paint.type === change.mode) return paint;
+    if (alternate?.type === change.mode) return alternate;
+    const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
+    if (change.mode !== 'linear-gradient') return { type: change.mode, color: { ...color } };
+    return {
+      type: 'linear-gradient', start: { x: 0, y: size.height / 2 }, end: { x: size.width, y: size.height / 2 },
+      colors: [{ ...color }, { ...color, a: 0 }],
+    };
+  }
+  if (paint.type !== 'linear-gradient') {
+    if (change.stop !== 0 || sameColor(paint.color, change.color)) return paint;
+    return { ...paint, color: { ...change.color } };
+  }
+  if (sameColor(paint.colors[change.stop], change.color)) return paint;
+  const colors: [Color, Color] = [...paint.colors];
+  colors[change.stop] = { ...change.color };
+  return { ...paint, colors };
+}
+
+export function setBackgroundPaint(scene: Scene, change: PaintPickerChange, viewport: Pick<Rect, 'width' | 'height'>): Scene {
+  if (!validPaintChange(change)) return scene;
+  const background = editPaint(scene.background, change, scene.backgroundAlternate, viewport);
+  if (background === scene.background) return scene;
+  return change.kind === 'paintMode' ? { ...scene, background, backgroundAlternate: scene.background }
+    : { ...scene, background };
 }
 
 /** Immutable appearance changes preserve geometry and inactive paint settings. */
@@ -127,28 +163,13 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     return sameColor(shadow.color, color) ? node : { ...node, dropShadow: { ...shadow, color: { ...color } } };
   }
   const paint = getPaint(node, change.target)!;
-  if (change.kind === 'paintMode') {
-    if (paint.type === change.mode) return node;
+  if (change.kind === 'paintMode' || change.kind === 'color') {
     const alternate = change.target === 'fill' ? node.fillAlternate : node.strokeAlternate;
-    const color = paint.type !== 'linear-gradient' ? paint.color : paint.colors[0];
-    const replacement: Paint = alternate?.type === change.mode ? alternate
-      : change.mode === 'solid' || change.mode === 'liquid-glass' ? { type: change.mode, color: { ...color } }
-        : {
-          type: 'linear-gradient', start: { x: 0, y: node.height / 2 }, end: { x: node.width, y: node.height / 2 },
-          colors: [{ ...color }, { ...color, a: 0 }],
-        };
+    const replacement = editPaint(paint, change, alternate, node);
+    if (replacement === paint) return node;
     const changed = replacePaint(node, change.target, replacement);
+    if (change.kind === 'color') return changed;
     return change.target === 'fill' ? { ...changed, fillAlternate: paint } : { ...changed, strokeAlternate: paint };
-  }
-  if (change.kind === 'color') {
-    if (paint.type !== 'linear-gradient') {
-      if (change.stop !== 0 || sameColor(paint.color, change.color)) return node;
-      return replacePaint(node, change.target, { ...paint, color: { ...change.color } });
-    }
-    if (sameColor(paint.colors[change.stop], change.color)) return node;
-    const colors: [Color, Color] = [...paint.colors];
-    colors[change.stop] = { ...change.color };
-    return replacePaint(node, change.target, { ...paint, colors });
   }
   const alpha = change.opacity / 100;
   if (paint.type !== 'linear-gradient') {

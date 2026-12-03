@@ -18,7 +18,7 @@ import { uiLayers } from './ui';
 import { createTooltipController } from './ui/tooltip';
 import { createScreenNavigation } from './screen-navigation';
 import { appToolbarFrame, layoutComponentWorkspace, type Screen } from './app-layout';
-import { floatingPanelViewport, layoutEditorTopChrome } from './editor/top-chrome-layout';
+import { floatingPanelViewport } from './editor/top-chrome-layout';
 import { isIconId } from './icons';
 import type { IconId } from './icons';
 import { colorTokenIds, themeColor, themeRevision } from './theme';
@@ -104,9 +104,9 @@ async function start(): Promise<void> {
   const navigation = createScreenNavigation(navigationElement,
     (screen) => navigate(screen === 'components' ? { screen, page: activePage ?? 'button' } : { screen }), motion, () => {
       const width = canvas.clientWidth, height = canvas.clientHeight;
-      return activeScreen === 'editor' ? layoutEditorTopChrome(width, height).toolbarFrame
-        : activeScreen === 'components' ? layoutComponentWorkspace(width, height).toolbarFrame
-        : appToolbarFrame(width, height, activeIcon && width >= 552 ? floatingPanelViewport(width, height) : undefined);
+      if (activeScreen === 'components') return layoutComponentWorkspace(width, height).toolbarFrame;
+      const inspector = activeScreen === 'icons' && activeIcon && width >= 552 ? floatingPanelViewport(width, height) : undefined;
+      return appToolbarFrame(width, height, inspector);
     }, () => navigate({ screen: 'icons' }));
   const tooltips = createTooltipController(window, events.signal, motion);
 

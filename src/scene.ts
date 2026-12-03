@@ -90,6 +90,8 @@ export type SceneNode = RectNode | TextNode | IconNode | FrameNode;
 export type Scene = {
   /** Drawn as a viewport-sized rectangle before the children. */
   background: Paint;
+  /** Last inactive canvas paint, retained when switching paint modes. */
+  backgroundAlternate?: Paint;
   /** Painter's order: later children draw over earlier children. */
   children: SceneNode[];
 };

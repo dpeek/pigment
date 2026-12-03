@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { containsPoint, layoutToolbar, pickToolbarButton, toolbarTooltip } from '../src/editor/toolbar-layout.ts';
 import { renderTooltip } from '../src/ui/tooltip.ts';
-import { appWorkspaceBounds, layoutComponentWorkspace, layoutScreenNavigation } from '../src/app-layout.ts';
+import { appToolbarFrame, appWorkspaceBounds, layoutComponentWorkspace, layoutScreenNavigation } from '../src/app-layout.ts';
 import { layoutThemeToolbar } from '../src/ui/theme-toolbar-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { resetTypography, updateTypography } from '../src/ui/typography.ts';
@@ -80,7 +80,7 @@ test('mode and selection toolbars stay in opposite bottom corners without overla
     for (const availability of [{}, { hasSelection: true }, allActions]) {
       const current = layoutToolbar(width, 720, availability);
       const [modes, selection] = current.panels;
-      const { toolbarFrame: frame } = layoutEditorTopChrome(width, 720);
+      const frame = appToolbarFrame(width, 720);
       assert.equal(modes.x, frame.x);
       assert.ok(Math.abs(selection.x + selection.width - frame.x - frame.width) < 1e-9);
       assert.ok(modes.x + modes.width <= selection.x);
@@ -148,12 +148,10 @@ test('floating editor panels clear the action toolbars at live sizes and leave t
           assert.ok(region.y >= navigation.y + navigation.height);
         } else assert.ok(region.y >= margin);
         const zoom = layoutZoomToolbar(width, height).panel;
-        assert.ok(region.x >= zoom.x + zoom.width + EDITOR_PANEL_GAP - 1e-9
-          || region.y >= zoom.y + zoom.height + EDITOR_PANEL_GAP - 1e-9);
+        assert.ok(region.y >= zoom.y + zoom.height + EDITOR_PANEL_GAP - 1e-9);
         for (const availability of [{}, allActions]) {
           for (const panel of layoutToolbar(width, height, availability).panels) {
-            assert.ok(panel.x + panel.width + EDITOR_PANEL_GAP <= region.x + 1e-9
-              || region.y + region.height + EDITOR_PANEL_GAP <= panel.y + 1e-9);
+            assert.ok(region.y + region.height + EDITOR_PANEL_GAP <= panel.y + 1e-9);
           }
         }
       }
@@ -375,7 +373,7 @@ test('each toolbar preserves natural spacing and nested radii', () => {
     const result = layoutToolbar(1280, 720, availability);
     const [modes, selection] = result.panels;
     assert.deepEqual(modes, { x: 16, y: 658, width: 154, height: 46, cornerRadius: 23 });
-    assert.deepEqual(selection, { x: 980 - selectionWidth, y: 658, width: selectionWidth, height: 46, cornerRadius: 23 });
+    assert.deepEqual(selection, { x: 1264 - selectionWidth, y: 658, width: selectionWidth, height: 46, cornerRadius: 23 });
     assert.deepEqual(result.buttons.slice(0, 4).map((button) => button.x - modes.x), [7, 43, 79, 115]);
     assert.deepEqual(result.buttons.slice(4).map((button) => button.x - selection.x), selectionOffsets);
     for (const button of result.buttons) {

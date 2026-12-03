@@ -352,7 +352,7 @@ test('typography previews live, cancels invalid edits and shares undoable theme 
   input.focus(); draft(input.id, 20); draft(input.id, 28);
   assert.equal(typographySettings.baseSize, 28);
   const header = panel.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'theme-typography-header'));
-  assert.equal(header.icons[0].width, 16, 'the accordion header uses the compact inspector label');
+  assert.deepEqual(header.icons.map((icon) => icon.width), [16, 16], 'both header icons use the compact inspector sizing');
   key(input, 'Escape');
   assert.deepEqual(snapshotTypography(), baseline.typography);
   input.focus(); draft(input.id, 100);
@@ -368,6 +368,7 @@ test('typography previews live, cancels invalid edits and shares undoable theme 
   const labels = () => panel.overlay.layers.flatMap((layer) => layer.labels);
   assert.ok(labels().some((label) => label.text === 'Typography'));
   surface.clientWidth = 150;
+  click('theme-typography');
   assert.ok(labels().some((label) => label.text.endsWith('…')));
   panel.perform('reset');
   assert.deepEqual(snapshotTypography(), baseline.typography);
@@ -417,6 +418,7 @@ test('family selectors commit by keyboard and share full theme undo, redo and re
 test('focusing an offscreen family reveals it and places the menu above a short inspector', (t) => {
   const { panel, surface, element, click, pointer } = setup(t);
   surface.clientWidth = 390; surface.clientHeight = 640;
+  click('theme-typography');
   const mono = element('theme-mono-family');
   mono.focus(); click(mono.id);
   assert.ok(Number(surface.dataset.scrollOffset) > 0);
@@ -506,6 +508,41 @@ test('floating panels leave the canvas visible around their surfaces and stay an
   assert.equal(wheel.defaultPrevented, true);
 });
 
+test('compact theme sections start as right-aligned icon buttons and reveal full-width color rows', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { panel, surface, element, click } = setup(t, motion);
+  surface.clientWidth = 390;
+  const layer = (id) => panel.overlay.layers.find((part) => part.rectangles.some((rect) => rect.id === id));
+  const rect = (id) => layer(id).rectangles.find((rect) => rect.id === id);
+  const trigger = element('theme-colors'), viewport = surface.children[0];
+  assert.equal(panel.occluders.length, 3);
+  for (const id of ['colors', 'spacing', 'typography']) {
+    const collapsed = rect(`theme-${id}`);
+    assert.equal(collapsed.width, collapsed.height);
+    assert.equal(collapsed.x + collapsed.width, 382);
+    assert.equal(element(`theme-${id}`).attributes.get('aria-expanded'), 'false');
+    assert.equal(layer(`theme-${id}-header`).icons.length, 1);
+  }
+  const closed = rect('theme-colors');
+  assert.equal(parseFloat(trigger.style.left) + parseFloat(viewport.style.left), closed.x + 2);
+  assert.equal(parseFloat(trigger.style.width), closed.width - 4);
+  click(trigger.id);
+  motion.sample(now = 50);
+  const middle = rect(trigger.id), rowId = 'theme-color-row-surface';
+  const row = rect(rowId), clip = layer(rowId).clip;
+  assert.ok(middle.width > closed.width && middle.width < 276);
+  assert.equal(middle.x + middle.width, 382);
+  assert.equal(row.width, 272);
+  assert.ok(row.x < clip.x && clip.x === middle.x + 2);
+  const body = element('theme-colors-content');
+  assert.equal(parseFloat(body.style.width), clip.width);
+  assert.equal(parseFloat(body.style.left) + parseFloat(viewport.style.left) + parseFloat(element('theme-color-surface').style.left), row.x);
+  motion.sample(now = 140);
+  assert.equal(rect(trigger.id).width, 276);
+  assert.deepEqual(rect(rowId), row);
+});
+
 test('activating the sidebar never steals keyboard focus and deactivation releases a numeric scrub', (t) => {
   const { panel, surface, element, click, pointer } = setup(t);
   assert.equal(document.activeElement, undefined);
@@ -526,6 +563,7 @@ test('activating the sidebar never steals keyboard focus and deactivation releas
 test('native scrolling includes the first and last panel padding, moves GPU rows once and preserves position after collapse', (t) => {
   const { panel, surface, element, click, key } = setup(t);
   surface.clientWidth = 390; surface.clientHeight = 640;
+  for (const section of ['colors', 'spacing', 'typography']) click(`theme-${section}`);
   const first = element('theme-color-canvas-background');
   const viewport = first.parent.parent.parent;
   const paintedRow = () => panel.overlay.layers.flatMap((layer) => layer.rectangles)
@@ -604,8 +642,10 @@ test('all three sections open independently and collapsing a section finishes it
 });
 
 test('growing the control padding keeps the active spacing row revealed through commit', (t) => {
-  const { panel, surface, element, draft, key } = setup(t);
+  const { panel, surface, element, click, draft, key } = setup(t);
   surface.clientWidth = 390; surface.clientHeight = 640;
+  click('theme-colors');
+  click('theme-spacing');
   const input = element('theme-metric-controlPaddingYEm');
   input.focus();
   const before = Number(surface.dataset.scrollOffset);

@@ -15,7 +15,7 @@ import { renderListRow } from '../ui/list-row';
 import { layoutListRowContent, resolveListRowSize } from '../ui/list-row-layout';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
-import { layerRowBounds, LAYER_ROW_HEIGHT, LAYER_ROW_STRIDE, layoutLayers, pickLayerRow, visibleLayerRange,
+import { layerRowBounds, layerRowsClip, LAYER_ROW_HEIGHT, LAYER_ROW_STRIDE, layoutLayers, pickLayerRow, visibleLayerRange,
   layerInsertionY, layerDragScrollVelocity } from './layers-layout';
 import { containsPoint } from './toolbar-layout';
 import type { EditorActions, EditorViewState } from './view';
@@ -38,7 +38,8 @@ export function createLayersPanel(surface: SVGSVGElement,
   const semanticList = document.querySelector<HTMLDivElement>('#editor-layers')!;
   const rowFills = createInteractionFills(options.motion);
   const accordion = createAccordion(host, {
-    id: 'editor-layers-trigger', label: 'Layers', initiallyExpanded: true, labelStyle: inspectorLabelStyle,
+    id: 'editor-layers-trigger', label: 'Layers', icon: 'layers', initiallyExpanded: true, labelStyle: inspectorLabelStyle,
+    viewportWidth: () => surface.clientWidth,
     motion: options.motion, surfaceId: 'ui-layers-panel', shadow: 'panel',
     onChange(expanded) {
       if (!expanded) {
@@ -109,7 +110,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     if (index < 0) { finishRename(false); return; }
     const current = layout();
     const row = layerRowBounds(current, index);
-    const viewport = current.rowClip;
+    const viewport = layerRowsClip(current);
     const surfaceBounds = surface.getBoundingClientRect();
     const sx = surface.clientWidth > 0 ? surfaceBounds.width / surface.clientWidth : 1;
     const sy = surface.clientHeight > 0 ? surfaceBounds.height / surface.clientHeight : 1;
@@ -127,7 +128,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     style.font = inspectorLabelStyle.font;
     style.fontSize = `${inspectorLabelStyle.fontSize * sy}px`;
     style.lineHeight = `${height * sy}px`;
-    style.clipPath = width <= 0 || viewport.height <= 0 ? 'inset(50%)' : `inset(${Math.min(height, Math.max(0, viewport.y - y)) * sy}px ${Math.min(width, Math.max(0, x + width - viewport.x - current.rowsWidth)) * sx}px ${Math.min(height, Math.max(0, y + height - viewport.y - viewport.height)) * sy}px ${Math.min(width, Math.max(0, viewport.x - x)) * sx}px)`;
+    style.clipPath = width <= 0 || viewport.height <= 0 ? 'inset(50%)' : `inset(${Math.min(height, Math.max(0, viewport.y - y)) * sy}px ${Math.min(width, Math.max(0, x + width - viewport.x - viewport.width)) * sx}px ${Math.min(height, Math.max(0, y + height - viewport.y - viewport.height)) * sy}px ${Math.min(width, Math.max(0, viewport.x - x)) * sx}px)`;
   }
 
   function beginRename(id: string): void {
@@ -634,7 +635,7 @@ export function createLayersPanel(surface: SVGSVGElement,
       accordion.update(state.active !== false ? current.header : undefined, undefined, undefined, current.panel);
       const panel = accordion.layer;
       if (accordion.expansion === 0) return panel;
-      const rowsLayer: UiLayer = { rectangles: [], labels: [], icons: [], clip: { ...current.rowClip, width: current.rowsWidth } };
+      const rowsLayer: UiLayer = { rectangles: [], labels: [], icons: [], clip: layerRowsClip(current) };
       const rowsLayerIcons: UiIcon[] = [];
       rowsLayer.icons = rowsLayerIcons;
       const rectangles: RectNode[] = [];
@@ -676,7 +677,7 @@ export function createLayersPanel(surface: SVGSVGElement,
       rowsLayer.labels = labels;
       const layers: UiLayer[] = [rowsLayer];
       if (drag && pointer && current.rowsWidth > 0 && current.rowClip.height > 0) {
-        const viewport = { ...current.rowClip, width: current.rowsWidth };
+        const viewport = layerRowsClip(current);
         const preview: UiLayer = { rectangles: [], labels: [], icons: [], clip: viewport };
         const feedback: UiRect[] = [];
         const parent = drag.target?.parentId ? findNode(currentScene, drag.target.parentId) : undefined;

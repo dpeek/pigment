@@ -1,7 +1,7 @@
 import { layoutComponentWorkspace } from '../app-layout.ts';
 import { intersectRects, type Rect } from '../core/geometry.ts';
 import { layoutScrollContainer, scrollTrackWidth } from './scroll-container.ts';
-import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel } from './accordion-layout.ts';
+import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel, layoutAccordionWidth } from './accordion-layout.ts';
 import { inspectorLabelStyle } from './typography.ts';
 import { layoutNumericField } from './numeric-field-layout.ts';
 
@@ -55,8 +55,11 @@ export function layoutThemePanel(width: number, height: number, rows: ThemeRows,
   let y = viewport.y + contentPadding.top - scroll.offset;
 
   function section(key: ThemeSection) {
-    const sectionPanel = { x: viewport.x, y, width: rowWidth, height: headerHeight + heights[key] + 2 * ACCORDION_PANEL_INSET };
+    const closedHeight = headerHeight + 2 * ACCORDION_PANEL_INSET;
+    const fullPanel = { x: viewport.x, y, width: rowWidth, height: closedHeight + heights[key] };
+    const sectionPanel = layoutAccordionWidth(fullPanel, width, expansion[key], closedHeight);
     const inner = insetAccordionPanel(sectionPanel);
+    const content = insetAccordionPanel(fullPanel);
     const header = { ...inner, height: headerHeight };
     const body = { ...inner, y: header.y + headerHeight, height: heights[key] };
     const clip = expansion[key] === 1 ? viewport : intersectRects(body, viewport) ?? { ...body, height: 0 };
@@ -64,7 +67,7 @@ export function layoutThemePanel(width: number, height: number, rows: ThemeRows,
     // Control surfaces retain the editor's panel inset; standalone text gets its own padding.
     let rowY = body.y + 4;
     const items = rows[key].map((height) => {
-      const bounds = { x: header.x, y: rowY, width: header.width, height };
+      const bounds = { x: content.x, y: rowY, width: content.width, height };
       rowY += rowGap + height;
       const fieldWidth = Math.min(90, bounds.width * 0.4);
       const swatchInset = Math.min(4, bounds.width / 2);

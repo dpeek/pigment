@@ -77,7 +77,12 @@ test('arrangement disclosure reveals its inset body without shifting controls or
         assert.equal(open.scroll.viewport.width, open.panel.width - 4);
         for (const expansion of [0, 0.25, 0.5, 0.75, 1]) {
           const current = layoutArrangementPanel(width, height, 1e6, 12, layersExpansion, expansion);
-          assert.deepEqual(current.header, open.header);
+          assert.equal(current.panel.x + current.panel.width, open.panel.x + open.panel.width);
+          const inner = insetAccordionPanel(current.panel);
+          assert.equal(current.header.x, inner.x);
+          assert.equal(current.header.width, inner.width);
+          if (width < 560) assert.equal(closed.panel.width, closed.panel.height);
+          else assert.deepEqual(current.header, open.header);
           assert.deepEqual(current.buttons, open.buttons);
           assert.deepEqual(current.scroll, open.scroll);
           assert.equal(current.panel.height, closed.panel.height + (open.panel.height - closed.panel.height) * expansion);

@@ -6,6 +6,7 @@ import { setMaxListeners } from 'node:events';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createComponentsScreen } = await import('../src/screens/components.ts');
+const { iconCatalog } = await import('../src/icons/index.ts');
 const { UI_SHADOWS } = await import('../src/ui.ts');
 const { snapshotTheme, restoreTheme, themeColor, updateThemeColor } = await import('../src/theme.ts');
 const { snapshotMetrics, restoreMetrics, updateMetric } = await import('../src/ui/metrics.ts');
@@ -582,6 +583,38 @@ test('accordion height moves the next trigger and clips its body throughout a re
   assert.equal(layout().body, undefined);
 });
 
+test('compact Accordion specimens expand from their left edges with matching native hit bounds', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { screen, surface, find } = setup(t, undefined, motion);
+  surface.clientWidth = 390;
+  screen.setPage('accordion');
+  const id = 'accordion-sample-typography', trigger = find(id);
+  const closed = paintedRect(screen, id);
+  assert.equal(closed.width, closed.height);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  const padding = paintedRect(screen, 'accordion-sample-padding');
+  assert.equal(padding.x, closed.x);
+  assert.equal(padding.width, closed.width);
+  trigger.dispatchEvent(event('click'));
+  motion.sample(now = 40);
+  const middle = paintedRect(screen, id);
+  assert.ok(middle.width > closed.width && middle.height > closed.height);
+  assert.equal(middle.x, closed.x);
+  const header = paintedRect(screen, id + '-header');
+  const hit = trigger.getBoundingClientRect();
+  assert.deepEqual([hit.left, hit.top, hit.width, hit.height], [header.x, header.y, header.width, header.height]);
+  const body = () => screen.overlay.layers.find((layer) => layer.labels.some(({ text }) => text.startsWith('Base font size')));
+  const partial = body();
+  assert.equal(partial.clip.x, middle.x + 2);
+  assert.equal(partial.clip.width, middle.width - 4);
+  motion.sample(now = 140);
+  const open = paintedRect(screen, id);
+  assert.ok(open.width > middle.width);
+  assert.equal(open.x, closed.x);
+  assert.deepEqual(body().labels, partial.labels);
+});
+
 test('expanded and collapsed Accordions use the same rounded panel surface', (t) => {
   const { screen } = setup(t);
   screen.setPage('accordion');
@@ -594,13 +627,15 @@ test('expanded and collapsed Accordions use the same rounded panel surface', (t)
 });
 
 test('Accordion preview headers and text share the panel inset as padding, font size and width change', (t) => {
-  const { screen, surface } = setup(t);
+  const { screen, surface, find } = setup(t);
   screen.setPage('accordion');
   function checkContent() {
     const { layers } = screen.overlay;
     const header = layers.find((layer) => layer.rectangles[0]?.id === 'accordion-sample-typography');
     const [triggerLabel] = header.labels, [panel] = header.rectangles;
     const bounds = header.rectangles.find(({ id }) => id === 'accordion-sample-typography-header');
+    const leading = header.icons.find((icon) => icon.source === iconCatalog['case-sensitive']);
+    const chevron = header.icons.find((icon) => icon.source === iconCatalog['chevron-down']);
     assert.equal(bounds.x, panel.x + 2);
     assert.equal(bounds.y, panel.y + 2);
     assert.equal(bounds.width, panel.width - 4);
@@ -610,7 +645,9 @@ test('Accordion preview headers and text share the panel inset as padding, font 
       assert.equal(line.x, bounds.x);
       assert.ok(line.x + measureText(line.text, line.font) <= bounds.x + bounds.width);
     }
-    return triggerLabel.x - bounds.x;
+    assert.ok(leading.x + leading.width <= triggerLabel.x);
+    assert.ok(triggerLabel.x + measureText(triggerLabel.text, triggerLabel.font) <= (chevron?.x ?? bounds.x + bounds.width));
+    return leading.x - bounds.x;
   }
   assert.equal(checkContent(), 10);
   updateMetric('controlPaddingXEm', 1.4);
@@ -618,6 +655,7 @@ test('Accordion preview headers and text share the panel inset as padding, font 
   updateTypography({ baseSize: 28 });
   assert.equal(checkContent(), 35);
   surface.clientWidth = 72;
+  find('accordion-sample-typography').dispatchEvent(event('click'));
   assert.ok(checkContent() < 35);
 });
 

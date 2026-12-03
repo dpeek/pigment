@@ -31,6 +31,7 @@ import { fitLabel } from './text.ts';
 type Snapshot = { colors: ThemeSnapshot; metrics: MetricsSnapshot; typography: TypographySettings };
 type FieldId = MetricId | 'baseSize';
 const sectionIds = Object.keys(themeSections) as ThemeSection[];
+const sectionIcons = { colors: 'colors', spacing: 'distribute-x', typography: 'case-sensitive' } as const;
 const colorHeights = colorTokenIds.map(() => 36);
 const spacingHeights = metricDefinitions.map(() => 32);
 const intervals = { standard: 'Standard', subtle: 'Subtle' } as const;
@@ -93,8 +94,8 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     element.style.width = `${bounds.width}px`; element.style.height = `${bounds.height}px`;
   }
   const section = (key: ThemeSection) => createAccordion(rowContent, {
-    id: `theme-${key}`, label: themeSections[key], labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
-    shadow: 'panel',
+    id: `theme-${key}`, label: themeSections[key], icon: sectionIcons[key], labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
+    shadow: 'panel', viewportWidth: () => surface.clientWidth,
     onChange() { finishEditing(); refresh(); },
   });
   const sections = { colors: section('colors'), spacing: section('spacing'), typography: section('typography') };
@@ -432,8 +433,8 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     get occluders(): readonly Rect[] {
       if (!opened) return [];
       const current = currentLayout();
-      const popup = editing?.kind === 'color' ? layoutColorPicker(surface.clientWidth, surface.clientHeight,
-        current.sections.colors.rows[colorTokenIds.indexOf(editing.id)].bounds, 'solid', { solidOnly: true }).panel
+      const anchor = editing?.kind === 'color' ? current.sections.colors.rows[colorTokenIds.indexOf(editing.id)]?.bounds : undefined;
+      const popup = anchor ? layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, 'solid', { solidOnly: true }).panel
         : familyControls.find(({ select }) => select.isOpen)?.select.popupBounds;
       const panels = sectionIds.flatMap((key) => {
         const visible = intersectRects(current.sections[key].panel, current.scroll.viewport);

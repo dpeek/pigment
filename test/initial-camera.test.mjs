@@ -5,6 +5,7 @@ import { initialSceneCamera } from '../src/editor/initial-camera.ts';
 import { layoutScreenNavigation } from '../src/app-layout.ts';
 import { layoutEditorTopChrome } from '../src/editor/top-chrome-layout.ts';
 import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
+import { layoutLayers } from '../src/editor/layers-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { resetTypography, updateTypography } from '../src/ui/typography.ts';
 
@@ -12,16 +13,18 @@ const bounds = { x: 100, y: -50, width: 760, height: 660 };
 const epsilon = 1e-9;
 
 test('the opening camera centers unchanged document geometry beside panels and between toolbars', () => {
-  for (const [width, height] of [[1440, 900], [1280, 720], [768, 800], [552, 720], [472, 805], [390, 720], [1280, 320]]) {
+  for (const [width, height] of [[1440, 900], [1280, 720], [768, 800], [560, 720], [559, 720], [472, 805], [390, 720], [1280, 320]]) {
     const camera = initialSceneCamera(bounds, width, height);
-    const { toolbarFrame, zoomBounds, panelViewport } = layoutEditorTopChrome(width, height);
+    const { toolbarFrame, zoomBounds } = layoutEditorTopChrome(width, height);
     const navigation = layoutScreenNavigation(width, height, toolbarFrame).bounds;
     const bottom = Math.min(...layoutToolbar(width, height).panels.map((panel) => panel.y));
-    const right = Math.min(toolbarFrame.x + toolbarFrame.width, panelViewport.x - 8);
+    const inspector = layoutLayers(width, height, 5, 0, width >= 560).panel;
+    const right = inspector.x - 8;
     const top = Math.max(navigation.y + navigation.height, zoomBounds.y + zoomBounds.height);
     const upperLeft = worldToScreen(camera, bounds);
     const lowerRight = worldToScreen(camera, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
     assert.ok(camera.zoom >= MIN_ZOOM && camera.zoom <= 1);
+    if (width === 390) assert.ok(camera.zoom > 0.35, 'the opening view uses space released by compact panels');
     assert.ok(upperLeft.x >= toolbarFrame.x - epsilon, `${width}: left edge`);
     assert.ok(lowerRight.x <= right + epsilon, `${width}: inspector clearance`);
     assert.ok(upperLeft.y >= top - epsilon, `${width}: top toolbar clearance`);

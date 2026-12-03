@@ -58,6 +58,9 @@ class ElementStub extends EventTarget {
     if (this.captures.delete(id)) this.dispatchEvent(Object.assign(new Event('lostpointercapture'), { pointerId: id }));
   }
 }
+class InputStub extends ElementStub {
+  classList = { contains: (name) => (this.className ?? '').split(/\s+/).includes(name) };
+}
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const orderingShapes = (ids) => [...ids].map((id) => ({ type: 'rect', id, x: 100, y: 100, width: 200, height: 120 }));
 function emit(target, type, extra = {}) {
@@ -72,7 +75,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   const frames = new Map();
   let nextFrame = 1;
   const globals = {
-    Element: ElementStub, HTMLElement: ElementStub, HTMLButtonElement: ElementStub,
+    Element: ElementStub, HTMLElement: ElementStub, HTMLButtonElement: ElementStub, HTMLInputElement: InputStub,
     window: new EventTarget(), navigator: { platform: 'MacIntel' },
     requestAnimationFrame(callback) { const id = nextFrame++; frames.set(id, callback); return id; },
     cancelAnimationFrame(id) { frames.delete(id); },
@@ -87,7 +90,8 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
     } },
     WheelEvent: { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 },
     document: {
-      body, createElement: (tag) => new ElementStub(tag), createElementNS: (_, tag) => new ElementStub(tag),
+      body, createElement: (tag) => tag === 'input' ? new InputStub(tag) : new ElementStub(tag),
+      createElementNS: (_, tag) => new ElementStub(tag),
       getElementById: element, querySelector: (selector) => element(selector.slice(1)),
     },
   };
@@ -105,15 +109,14 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
     node.id = id; body.append(node);
   }
   const surface = element('editor-surface');
-  const scene = {
-    background: { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } },
-    children,
-  };
+  const { background = { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, viewportWidth, ...editorOptions } = options;
+  if (viewportWidth !== undefined) surface.clientWidth = viewportWidth;
+  const scene = { background, children };
   const clock = clocked ? createFrameClock(() => { void editor.overlay; }, {
     requestFrame: requestAnimationFrame, cancelFrame: cancelAnimationFrame,
     now: performance.now.bind(performance), setTimer: setTimeout, clearTimer: clearTimeout,
   }) : undefined;
-  const editor = createEditor(surface, scene, { ...options, clock, motion });
+  const editor = createEditor(surface, scene, { ...editorOptions, clock, motion });
   const pointer = (type, x, y, extra = {}) => emit(surface, type, {
     clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1,
     pointerId: 1, isPrimary: true, shiftKey: false, ctrlKey: false, metaKey: false, ...extra,
@@ -249,6 +252,133 @@ test('collapsing Layers makes space for Arrange while multiple layers are select
   emit(layers, 'click');
   assert.equal(overlayRect('ui-arrangement-panel').y, expandedY);
   assert.equal(element('editor-undo').disabled, true);
+});
+
+test('phone inspectors start as square triggers, release canvas hits and expand independently', (t) => {
+  const { editor, element, surface, wheel } = setup(t, orderingShapes('ab'), false, undefined, { viewportWidth: 390 });
+  const panel = (name) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === `ui-${name}-panel`);
+  const trigger = (name) => element(`editor-${name}-trigger`);
+  for (const name of ['layers', 'properties']) {
+    const bounds = panel(name);
+    assert.equal(trigger(name).attributes.get('aria-expanded'), 'false');
+    assert.equal(bounds.width, bounds.height);
+    assert.equal(bounds.x + bounds.width, 382);
+    assert.equal(parseFloat(trigger(name).style.left), bounds.x + 2);
+    assert.equal(parseFloat(trigger(name).style.width), bounds.width - 4);
+  }
+  const closed = panel('properties');
+  wheel(closed.x - 40, closed.y + closed.height / 2);
+  const moved = { ...editor.camera };
+  assert.notEqual(moved.y, 0);
+  wheel(closed.x + 8, closed.y + closed.height / 2);
+  assert.deepEqual(editor.camera, moved);
+  emit(trigger('properties'), 'click');
+  assert.equal(panel('properties').width, 276);
+  assert.equal(element('editor-background-paint').hidden, false);
+  assert.equal(trigger('layers').attributes.get('aria-expanded'), 'false');
+  emit(trigger('layers'), 'click');
+  for (const row of element('editor-layers').children) emit(row, 'click', { metaKey: true });
+  assert.equal(surface.dataset.selectedCount, '2');
+  assert.equal(panel('arrangement').width, panel('arrangement').height);
+  assert.equal(trigger('arrangement').attributes.get('aria-expanded'), 'false');
+  emit(trigger('arrangement'), 'click');
+  assert.equal(panel('arrangement').width, 276);
+  emit(trigger('layers'), 'click');
+  surface.clientWidth = 560;
+  assert.equal(panel('layers').width, 276);
+  assert.equal(trigger('layers').attributes.get('aria-expanded'), 'true');
+  surface.clientWidth = 559;
+  assert.equal(panel('layers').width, panel('layers').height);
+  assert.equal(panel('arrangement').width, 276);
+});
+
+test('a widening Layers panel clips full-size rows and only accepts hits inside the reveal', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const shapes = orderingShapes('abc').map((node) => ({ ...node, y: 350 }));
+  const { editor, surface, element, pointer } = setup(t, shapes, false, motion, { viewportWidth: 390 });
+  const trigger = element('editor-layers-trigger');
+  emit(trigger, 'click');
+  motion.sample(now = 60);
+  const overlay = editor.overlay;
+  const rows = overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'ui-layer-c'));
+  const row = rows.rectangles.find((rect) => rect.id === 'ui-layer-c');
+  const panel = overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'ui-layers-panel');
+  assert.equal(row.width, layoutLayers(390, 720, 3, 0).rowsWidth);
+  assert.equal(rows.clip.x, panel.x + 2);
+  assert.equal(rows.clip.x + rows.clip.width, panel.x + panel.width - 2);
+  assert.ok(rows.clip.x > row.x);
+  const y = row.y + 8;
+  pointer('pointerdown', row.x + 4, y); pointer('pointerup', row.x + 4, y);
+  assert.equal(surface.dataset.selectedCount, '0');
+  pointer('pointerdown', rows.clip.x + 4, y); pointer('pointerup', rows.clip.x + 4, y);
+  assert.equal(surface.dataset.selectedId, 'c');
+});
+
+test('clearing the selection exposes canvas properties and a clickable background swatch', (t) => {
+  const { editor, element, select, key, pointer, overlayRect, surface } = dragFixture(t, 'ab');
+  const panel = element('editor-properties'), width = element('editor-property-width');
+  const background = element('editor-background-paint');
+  assert.equal(panel.hidden, false);
+  assert.equal(width.hidden, true);
+  assert.equal(element('editor-fill-paint').hidden, true);
+  assert.ok(background && !background.hidden && !background.disabled);
+  const swatch = overlayRect(background.id);
+  const x = swatch.x + swatch.width / 2, y = swatch.y + swatch.height / 2;
+  pointer('pointerdown', x, y); pointer('pointerup', x, y);
+  const picker = element('editor-color-picker');
+  assert.equal(picker.hidden, false);
+  emit(element('editor-color-picker-swatch-accent'), 'click');
+  assert.deepEqual(editor.scene.background, { type: 'solid', color: themeColor('accent') });
+  key('keydown', 'Escape');
+  assert.equal(picker.hidden, true);
+  assert.deepEqual(editor.scene.background, { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } });
+  assert.equal(element('editor-undo').disabled, true);
+
+  select('a');
+  assert.equal(background.hidden, true);
+  assert.equal(width.hidden, false);
+  select('b', true);
+  assert.equal(panel.hidden, true);
+  assert.ok(overlayRect('ui-arrangement-panel'));
+  key('keydown', 'Escape');
+  assert.equal(panel.hidden, false);
+  assert.equal(background.hidden, false);
+  assert.equal(width.hidden, true);
+
+  emit(element('editor-rectangle-tool'), 'click');
+  pointer('pointerdown', x, y); pointer('pointerup', x, y);
+  assert.equal(picker.hidden, false);
+  emit(element('editor-color-picker-swatch-accent'), 'click');
+  emit(element('editor-color-picker-done'), 'click');
+  assert.deepEqual(editor.scene.background, { type: 'solid', color: themeColor('accent') });
+  assert.equal(surface.dataset.tool, 'rectangle');
+  assert.equal(editor.scene.children.length, 2);
+});
+
+test('an empty document previews gradient-stop and solid background edits as one undo step', (t) => {
+  const gradient = {
+    type: 'linear-gradient', start: { x: 40, y: -15 }, end: { x: 650, y: 380 },
+    colors: [{ r: 0.2, g: 0.4, b: 0.6, a: 1 }, { r: 0.8, g: 0.1, b: 0.3, a: 0.7 }],
+  };
+  const { editor, element, key } = setup(t, [], false, undefined, { background: gradient });
+  const click = (id) => emit(element(id), 'click');
+  click('editor-background-paint');
+  assert.deepEqual(editor.scene.background, gradient);
+  click('editor-paint-picker-end');
+  click('editor-color-picker-swatch-accent');
+  assert.deepEqual(editor.scene.background, { ...gradient, colors: [gradient.colors[0], themeColor('accent')] });
+  click('editor-paint-picker-solid');
+  click('editor-color-picker-swatch-text');
+  click('editor-color-picker-done');
+  const solid = { type: 'solid', color: themeColor('text') };
+  assert.deepEqual(editor.scene.background, solid);
+  assert.deepEqual(editor.scene.children, []);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene.background, gradient);
+  assert.equal(element('editor-undo').disabled, true);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.deepEqual(editor.scene.background, solid);
 });
 
 test('Layers moves the detail header, its native hit area, and Arrange with the visible tree', (t) => {
@@ -909,7 +1039,7 @@ test('selection toolbar ordering keeps the list, multi-selection, focus and hist
 });
 
 test('Arrange keeps fixed inspector icons centered with room inside narrow controls', (t) => {
-  const { editor, select, surface } = dragFixture(t, 'abc');
+  const { editor, select, surface, element } = dragFixture(t, 'abc');
   select('a'); select('b', true);
   const initial = snapshotTypography();
   t.after(() => restoreTypography(initial));
@@ -917,6 +1047,9 @@ test('Arrange keeps fixed inspector icons centered with room inside narrow contr
   const dockWidth = appContentBounds(1280, surface.clientHeight).x;
   for (const width of [1280, dockWidth + 79, 144]) {
     surface.clientWidth = width;
+    void editor.overlay;
+    const trigger = element('editor-arrangement-trigger');
+    if (trigger.attributes.get('aria-expanded') === 'false') emit(trigger, 'click');
     const layers = editor.overlay.layers;
     for (const action of ['align-left']) {
       const layer = layers.find(({ rectangles }) => rectangles.some((rect) => rect.id === `ui-${action}`));
@@ -1560,7 +1693,7 @@ test('a layer drag blocks semantic zoom actions until its pointer capture is rel
 });
 
 test('drop shadow controls preview a field, undo a scrub in one step and cancel color edits', (t) => {
-  const { editor, surface, element, pointer, key } = setup(t);
+  const { editor, element, pointer, key } = setup(t);
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
   const toggle = element('editor-shadow-toggle'), blur = element('editor-shadow-blur');
   assert.equal(blur.disabled, true);
@@ -1573,9 +1706,8 @@ test('drop shadow controls preview a field, undo a scrub in one step and cancel 
   assert.equal(shadow().blur, 20.5);
   emit(blur, 'keydown', { key: 'Escape' });
   assert.equal(shadow().blur, 12);
-  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 1);
-  const { label } = layout.appearance.sections.shadow.offsetX;
-  const x = label.x + label.width / 2, y = label.y + label.height / 2;
+  const offsetField = editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'editor-shadow-offset-x'));
+  const { x, y } = offsetField.labels.find((label) => label.text === 'X');
   pointer('pointerdown', x, y); pointer('pointermove', x - 8, y); pointer('pointermove', x - 16, y); pointer('pointerup', x - 16, y);
   assert.equal(shadow().offsetX, -16);
   key('keydown', 'z', { ctrlKey: true });

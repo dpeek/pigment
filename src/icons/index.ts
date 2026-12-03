@@ -43,6 +43,9 @@ import { skipBackGraphic } from './skip-back';
 import { skipForwardGraphic } from './skip-forward';
 import { volume2Graphic } from './volume-2';
 import { gripVerticalGraphic } from './grip-vertical';
+import { layersGraphic } from './layers';
+import { slidersHorizontalGraphic } from './sliders-horizontal';
+import { eyeGraphic } from './eye';
 import { isValidVectorGraphic } from '../core/path';
 import type { VectorGraphic } from '../core/path';
 import type { IconSource } from './types';
@@ -72,6 +75,7 @@ const sources = {
   'chevrons-up-down': path(chevronsUpDownGraphic), 'list-collapse': path(listCollapseGraphic), hash: path(hashGraphic),
   pause: path(pauseGraphic), 'skip-back': path(skipBackGraphic), 'skip-forward': path(skipForwardGraphic),
   'volume-2': path(volume2Graphic), 'grip-vertical': path(gripVerticalGraphic),
+  layers: path(layersGraphic), 'sliders-horizontal': path(slidersHorizontalGraphic), eye: path(eyeGraphic),
 };
 
 export const iconCatalog: Readonly<typeof sources> = sources;

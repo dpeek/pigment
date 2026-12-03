@@ -7,7 +7,7 @@ import type { Point, Rect } from '../core/geometry';
 import type { Paint } from '../core/paint';
 import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons/index.ts';
-import type { SceneNode } from '../scene';
+import type { Scene, SceneNode } from '../scene';
 import { DEFAULT_DROP_SHADOW } from '../scene';
 import { uiLayers } from '../ui';
 import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
@@ -24,14 +24,19 @@ import { MAX_PROPERTY_VALUE, parseNumericValue } from './properties';
 import type { EditorActions } from './view';
 import { themeColor } from '../theme.ts';
 
-type Actions = Pick<EditorActions, 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'endPropertyEdit'>;
-type Button = { id: string; target: AppearanceTarget; kind: 'toggle' | 'paint'; bounds: Rect; visible: boolean; disabled: boolean; label: string };
-type Popup = { target: AppearanceTarget; nodeId: string; sessionId: number; buttonId: string };
+type Actions = Pick<EditorActions, 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'endPropertyEdit'>;
+const PAINT_TARGETS = [...APPEARANCE_TARGETS, 'background'] as const;
+type PaintTarget = typeof PAINT_TARGETS[number];
+type Button = { id: string; bounds: Rect; visible: boolean; disabled: boolean; label: string } & (
+  | { kind: 'toggle'; target: AppearanceTarget; enabled: boolean }
+  | { kind: 'paint'; target: PaintTarget; paint: Paint }
+);
+type Popup = { target: PaintTarget; nodeId?: string; sessionId: number; buttonId: string };
 const WHITE = themeColor('text');
 const BLUE = themeColor('accent');
 const FIELD = themeColor('field-background');
 const EMPTY: Rect = { x: 0, y: 0, width: 0, height: 0 };
-const TITLES: Record<AppearanceTarget, string> = { fill: 'Fill', stroke: 'Stroke', shadow: 'Drop shadow' };
+const TITLES: Record<PaintTarget, string> = { fill: 'Fill', stroke: 'Stroke', shadow: 'Drop shadow', background: 'Fill' };
 
 type NumericSpec = {
   id: string; target: AppearanceTarget; label: string; icon?: IconId; accessible: string; minimum: number; maximum: number;
@@ -67,10 +72,11 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
   const fills = createInteractionFills(motion);
   const semantics = document.createElement('div');
   semantics.setAttribute('role', 'group');
-  semantics.setAttribute('aria-label', 'Fill, stroke and drop shadow');
+  semantics.setAttribute('aria-label', 'Appearance');
   semanticParent.append(semantics);
   const semanticButtons = new Map<string, HTMLButtonElement>();
   let node: SceneNode | undefined;
+  let background: Paint | undefined;
   let bounds = EMPTY;
   let layout: PaintControlsLayout | undefined;
   let clip = EMPTY;
@@ -96,11 +102,15 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
     semanticParent, motion,
     change(change) {
       const target = popup?.target;
-      if (!target || !node) return pickerPaint;
-      if (change.kind === 'color') actions.previewAppearanceEdit({ ...change, target });
-      else if (target !== 'shadow') actions.previewAppearanceEdit({ ...change, target });
-      // Publishing an edit synchronously refreshes node and the inspector swatch.
-      pickerPaint = getPaint(node, target) ?? pickerPaint;
+      // Publishing an edit synchronously refreshes the paint shown in the inspector.
+      if (target === 'background') {
+        actions.previewBackgroundEdit(change);
+        pickerPaint = background ?? pickerPaint;
+      } else if (target && node) {
+        if (change.kind === 'color') actions.previewAppearanceEdit({ ...change, target });
+        else if (target !== 'shadow') actions.previewAppearanceEdit({ ...change, target });
+        pickerPaint = getPaint(node, target) ?? pickerPaint;
+      }
       return pickerPaint;
     },
     close: (commit) => closePicker(commit, true),
@@ -117,26 +127,35 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
     return { x: panel.x, y: button.bounds.y, width: panel.width, height: button.bounds.height };
   }
 
+  function addPaintButton(target: PaintTarget, input: Rect, paint: Paint, enabled: boolean): void {
+    const paintName = paint.type === 'linear-gradient' ? 'linear gradient' : paint.type === 'liquid-glass' ? 'liquid glass' : 'solid';
+    buttons.push({ id: `editor-${target}-paint`, target, kind: 'paint', bounds: input, paint,
+      visible: input.width >= 40 && fieldFitsClip(input, clip), disabled: disabled || !enabled,
+      label: target === 'shadow' ? 'Drop shadow color' : `${TITLES[target]} paint, ${paintName}` });
+  }
+
   function activate(button: Button): void {
-    if (!node || button.disabled || !button.visible) return;
+    if (button.disabled || !button.visible) return;
     if (button.kind === 'toggle') {
-      edit({ kind: 'enabled', target: button.target, enabled: !isPaintEnabled(node, button.target) });
+      edit({ kind: 'enabled', target: button.target, enabled: !button.enabled });
       return;
     }
     if (popup?.buttonId === button.id) { closePicker(true); return; }
     closePicker(true);
-    const sessionId = actions.beginAppearanceEdit();
+    const sessionId = button.target === 'background' ? actions.beginBackgroundEdit() : actions.beginAppearanceEdit();
     if (sessionId === null) return;
-    popup = { target: button.target, nodeId: node.id, sessionId, buttonId: button.id };
-    pickerPaint = getPaint(node, button.target)!;
-    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], button.target === 'shadow' || node.type !== 'rect' ? 'color' : 'paint');
+    popup = { target: button.target, nodeId: node?.id, sessionId, buttonId: button.id };
+    pickerPaint = button.paint;
+    const colorOnly = button.target === 'shadow' || (button.target !== 'background' && node?.type !== 'rect');
+    semanticButtons.get(button.id)?.setAttribute('aria-expanded', 'true');
+    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], colorOnly ? 'color' : 'paint');
   }
 
-  const groups = new Map(APPEARANCE_TARGETS.map((target) => {
+  const groups = new Map(PAINT_TARGETS.map((target) => {
     // Group each section's buttons and fields in visual order for native Tab navigation.
     const group = document.createElement('div');
     semantics.append(group);
-    for (const name of ['toggle', 'paint']) {
+    for (const name of target === 'background' ? ['paint'] : ['toggle', 'paint']) {
       const id = `editor-${target}-${name}`;
       const element = document.createElement('button');
       element.id = id;
@@ -206,8 +225,10 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
       for (const field of fields) field.finish(true);
       closePicker(true);
     },
-    update(nextNode: SceneNode | undefined, nextLayout: PaintControlsLayout, nextClip: Rect, nextPanel: Rect, nextDisabled: boolean, editId?: number): void {
-      if (popup && (!nextNode || nextNode.id !== popup.nodeId || nextDisabled || editId !== popup.sessionId)) {
+    update(target: Scene | SceneNode | undefined, nextLayout: PaintControlsLayout, nextClip: Rect, nextPanel: Rect,
+      nextDisabled: boolean, editId?: number): void {
+      const nextNode = target && 'type' in target ? target : undefined;
+      if (popup && (!target || nextNode?.id !== popup.nodeId || nextDisabled || editId !== popup.sessionId)) {
         popup = undefined;
         picker.close();
       }
@@ -217,27 +238,26 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
         hovered = undefined;
       }
       node = nextNode;
+      background = target && 'background' in target ? target.background : undefined;
       layout = nextLayout;
       bounds = layout.bounds;
       clip = nextClip;
       panel = nextPanel;
       disabled = nextDisabled;
-      semantics.hidden = !node;
+      semantics.hidden = !target;
       buttons = [];
+      if (background && layout.sections.background) addPaintButton('background', layout.sections.background.input, background, true);
       for (const target of APPEARANCE_TARGETS) {
         const section = layout.sections[target];
-        if (!section) continue;
-        const enabled = !!node && isPaintEnabled(node, target);
+        if (!node || !section) continue;
+        const enabled = isPaintEnabled(node, target);
         const title = TITLES[target];
         const toggleBounds = section.toggle;
-        buttons.push({ id: `editor-${target}-toggle`, target, kind: 'toggle', bounds: toggleBounds,
-          visible: !!node && fieldFitsClip(toggleBounds, clip), disabled,
+        buttons.push({ id: `editor-${target}-toggle`, target, kind: 'toggle', enabled, bounds: toggleBounds,
+          visible: fieldFitsClip(toggleBounds, clip), disabled,
           label: `${enabled ? 'Disable' : 'Enable'} ${title.toLowerCase()}` });
-        const paintType = node && getPaint(node, target)?.type;
-        const paintName = paintType === 'linear-gradient' ? 'linear gradient' : paintType === 'liquid-glass' ? 'liquid glass' : 'solid';
-        buttons.push({ id: `editor-${target}-paint`, target, kind: 'paint', bounds: section.input,
-          visible: !!node && section.input.width >= 40 && fieldFitsClip(section.input, clip),
-          disabled: disabled || !enabled, label: target === 'shadow' ? 'Drop shadow color' : `${title} paint, ${paintName}` });
+        const paint = getPaint(node, target) ?? { type: 'solid', color: getPaintColor(node, target) };
+        addPaintButton(target, section.input, paint, enabled);
       }
       for (const [id, element] of semanticButtons) {
         const button = buttons.find((candidate) => candidate.id === id);
@@ -248,11 +268,11 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
         }
         if (!button) { element.hidden = true; element.disabled = true; continue; }
         // Vertical clipping affects pointer hits and painting. A keyboard focus can scroll to this row.
-        element.hidden = !button.visible && (!reveal || !node || button.bounds.height > clip.height || button.bounds.width > clip.width
+        element.hidden = !button.visible && (!reveal || button.bounds.height > clip.height || button.bounds.width > clip.width
           || button.bounds.width < (button.kind === 'paint' ? 40 : 1));
         element.disabled = button.disabled;
         element.textContent = button.label;
-        if (button.kind === 'toggle') element.setAttribute('aria-pressed', String(!!node && isPaintEnabled(node, button.target)));
+        if (button.kind === 'toggle') element.setAttribute('aria-pressed', String(button.enabled));
         else {
           element.setAttribute('aria-haspopup', 'dialog');
           element.setAttribute('aria-expanded', String(popup?.buttonId === button.id));
@@ -270,7 +290,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
         else closePicker(true);
       }
     },
-    hit(point: Point): boolean { return picker.hit(point) || (!!node && containsFieldPoint(bounds, point) && containsFieldPoint(clip, point)); },
+    hit(point: Point): boolean { return picker.hit(point) || (!semantics.hidden && containsFieldPoint(bounds, point) && containsFieldPoint(clip, point)); },
     clearHover(): void { hovered = undefined; picker.clearHover(); fields.forEach((field) => field.clearHover()); },
     handlePointer(event: PointerEvent): boolean {
       if (picker.pointerId !== undefined) return picker.handlePointer(event);
@@ -321,12 +341,12 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
       return false;
     },
     get overlay(): UiOverlay {
-      if (!node || !layout) return { rectangles: [], labels: [], icons: [] };
+      if (semantics.hidden || !layout) return { rectangles: [], labels: [], icons: [] };
       const rectangles: UiRect[] = [];
       const labels: TextLabel[] = [];
       const icons: UiIcon[] = [];
       const rect = (id: string, box: Rect, color: Color, radius = 0) => rectangles.push({ type: 'rect', id, ...box, cornerRadius: radius, fill: { type: 'solid', color } });
-      for (const target of APPEARANCE_TARGETS) {
+      for (const target of PAINT_TARGETS) {
         const section = layout.sections[target];
         if (!section) continue;
         labels.push({ text: TITLES[target], x: section.title.x, y: section.title.y + section.title.height / 2, font: fontForRole('title', 12, 500), color: themeColor('text-muted') });
@@ -334,7 +354,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
       for (const button of buttons) {
         if (!button.visible) continue;
         const { x, y, width, height } = button.bounds;
-        const active = button.kind === 'toggle' ? isPaintEnabled(node, button.target) : popup?.buttonId === button.id;
+        const active = button.kind === 'toggle' ? button.enabled : popup?.buttonId === button.id;
         const held = hovered === button.id && pressed?.id === button.id
           || focused === button.id && semanticButtons.get(button.id)!.matches(':active');
         const tone = button.kind === 'toggle' && active ? 'accent' : button.disabled ? 'disabled'
@@ -348,12 +368,12 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
         } else {
           const showLabel = width >= (button.target === 'shadow' ? 96 : 76);
           const box = { x: x + (showLabel ? 4 : (width - 24) / 2), y: y + 4, width: 24, height: height - 8 };
-          const paint = getPaint(node, button.target) ?? { type: 'solid', color: getPaintColor(node, button.target) };
+          const { paint } = button;
           const tint = button.disabled ? { ...FIELD, a: FIELD.a * 0.6 } : undefined;
           rectangles.push(paintSwatch(`${button.id}-color`, box, paint, Math.max(0, radius - 4), tint));
           if (showLabel) {
-            const text = button.target === 'shadow' ? colorToHex(getPaintColor(node, 'shadow'))
-              : paint.type === 'linear-gradient' ? 'Linear' : paint.type === 'liquid-glass' ? 'Glass' : 'Solid';
+            const text = paint.type === 'linear-gradient' ? 'Linear' : paint.type === 'liquid-glass' ? 'Glass'
+              : button.target === 'shadow' || button.target === 'background' ? colorToHex(paint.color) : 'Solid';
             labels.push({ text, x: x + 36, y: y + height / 2, font: fontForRole('body', 13), color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
           }
         }

@@ -13,11 +13,11 @@ import { resetTypography, updateTypography } from '../src/ui/typography.ts';
 const overlaps = (a, b) => a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0
   && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
-test('zoom sits directly left of the floating stack and moves above it when horizontal room runs out', () => {
+test('zoom anchors above the inspector in the top-right corner and clears navigation on narrow screens', () => {
   const wide = layoutEditorTopChrome(1280, 720);
-  assert.deepEqual(wide.panelViewport, floatingPanelViewport(1280, 720));
-  assert.equal(wide.zoomBounds.y, wide.panelViewport.y);
-  assert.equal(wide.zoomBounds.x + wide.zoomBounds.width + 8, wide.panelViewport.x);
+  assert.deepEqual(wide.toolbarFrame, appToolbarFrame(1280, 720));
+  assert.equal(wide.zoomBounds.x + wide.zoomBounds.width, wide.panelViewport.x + wide.panelViewport.width);
+  assert.equal(wide.panelViewport.y, wide.zoomBounds.y + wide.zoomBounds.height + 8);
   assert.equal(wide.zoomBounds.width, resolveZoomToolbarSize().width);
   const navigation = layoutScreenNavigation(1280, 720, wide.toolbarFrame).bounds;
   const [modes, actions] = layoutToolbar(1280, 720).panels;
@@ -29,6 +29,7 @@ test('zoom sits directly left of the floating stack and moves above it when hori
   assert.equal(actions.x + actions.width, wide.zoomBounds.x + wide.zoomBounds.width);
   assert.equal(modes.y + modes.height, wide.toolbarFrame.y + wide.toolbarFrame.height);
   assert.equal(actions.y + actions.height, modes.y + modes.height);
+  assert.equal(wide.panelViewport.y + wide.panelViewport.height + 8, actions.y);
 
   const narrow = layoutEditorTopChrome(260, 568);
   const narrowNavigation = layoutScreenNavigation(260, 568, narrow.toolbarFrame).bounds;

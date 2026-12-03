@@ -24,8 +24,9 @@ import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
 import { getNodeProperty, isValidPropertyValue, setNodeProperty } from './properties';
 import type { NodeProperty, PropertyValue } from './properties';
-import { isValidAppearanceChange, setAppearance } from './appearance';
+import { isValidAppearanceChange, setAppearance, setBackgroundPaint } from './appearance';
 import type { AppearanceChange } from './appearance';
+import type { PaintPickerChange } from '../ui/color-picker';
 import { getSelectionBounds, selectNodesInMarquee } from './selection';
 import { arrangeNodes } from './arrangement';
 import type { ArrangementAction } from './arrangement';
@@ -45,8 +46,10 @@ type MarqueeGesture = {
   pointerId: number; start: Point; current: Point;
   selectedIds: string[]; additive: boolean; dragged: boolean;
 };
-type PropertyEdit = { id: number; original: SceneNode; before: Snapshot } & (
-  { kind: 'geometry'; property: NodeProperty } | { kind: 'appearance' }
+type PropertyEdit = { id: number; before: Snapshot } & (
+  { kind: 'geometry'; property: NodeProperty; original: SceneNode }
+  | { kind: 'appearance'; original: SceneNode }
+  | { kind: 'background' }
 );
 type Gesture = {
   kind: 'move' | 'resize' | 'rotate' | 'draw';
@@ -115,6 +118,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     select, selectLayers, renameLayer, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
+    beginBackgroundEdit, previewBackgroundEdit,
     previewText, endTextEdit, setTextSizing, setFontFamily, setIcon,
   }, options);
   const { surface } = view;
@@ -449,15 +453,39 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     publish();
   }
 
+  function beginBackgroundEdit(): number | null {
+    if (!active || gesture || pan || marquee || selectedIds.length) return null;
+    stopZoom();
+    endPropertyEdit(true);
+    const id = nextPropertyEditId++;
+    propertyEdit = { id, kind: 'background', before: snapshot() };
+    publish();
+    return id;
+  }
+
+  function previewBackgroundEdit(change: PaintPickerChange): void {
+    if (!active || propertyEdit?.kind !== 'background') return;
+    const next = setBackgroundPaint(scene, change, { width: canvas.clientWidth, height: canvas.clientHeight });
+    if (next === scene) return;
+    scene = next;
+    publish();
+  }
+
   function endPropertyEdit(commit: boolean): void {
     const finished = propertyEdit;
     if (!finished) return;
     propertyEdit = null;
-    const current = worldNode(finished.original.id);
-    if (commit && current && nodeChanged(finished.original, current)) record(finished.before);
-    else {
-      restoreDocument(finished.before);
+    let changed: boolean;
+    if (finished.kind === 'background') {
+      const before = finished.before.scene;
+      changed = JSON.stringify(scene.background) !== JSON.stringify(before.background)
+        || JSON.stringify(scene.backgroundAlternate) !== JSON.stringify(before.backgroundAlternate);
+    } else {
+      const current = worldNode(finished.original.id);
+      changed = !!current && nodeChanged(finished.original, current);
     }
+    if (commit && changed) record(finished.before);
+    else restoreDocument(finished.before);
     publish();
   }
 
@@ -1257,7 +1285,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     const children = mapNodes(scene.children, refreshNodeBounds);
     const resized = children !== scene.children;
     if (resized) scene = { ...scene, children };
-    if (propertyEdit) propertyEdit.original = refreshNodeBounds(propertyEdit.original);
+    if (propertyEdit && propertyEdit.kind !== 'background') propertyEdit.original = refreshNodeBounds(propertyEdit.original);
     if (gesture) {
       gesture.original = refreshNodeBounds(gesture.original);
       gesture.originals = gesture.originals.map(refreshNodeBounds);

@@ -4,11 +4,13 @@ import test from 'node:test';
 import { createMotion } from '../src/core/motion.ts';
 import { themeColor } from '../src/theme.ts';
 import { transformPoint } from '../src/core/geometry.ts';
+import { layoutAccordionWidth } from '../src/ui/accordion-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { inspectorLabelStyle, resetTypography, updateTypography } from '../src/ui/typography.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createAccordion, accordionHeaderHeight } = await import('../src/ui/accordion.ts');
+const { iconCatalog } = await import('../src/icons/index.ts');
 
 class ElementStub extends EventTarget {
   constructor(tagName) {
@@ -36,7 +38,7 @@ function stubDocument(t) {
 test('a disclosure controls its own section, restores focus on collapse and retains its state while hidden', (t) => {
   stubDocument(t);
   const parent = document.createElement('div'), changes = [];
-  const section = createAccordion(parent, { id: 'spacing', label: 'Spacing', initiallyExpanded: true, onChange: (open) => changes.push(open) });
+  const section = createAccordion(parent, { id: 'spacing', label: 'Spacing', icon: 'hash', initiallyExpanded: true, onChange: (open) => changes.push(open) });
   const input = document.createElement('input');
   section.content.append(input);
   const bounds = { x: 20, y: 40, width: 180, height: 32 };
@@ -46,11 +48,15 @@ test('a disclosure controls its own section, restores focus on collapse and reta
   assert.equal(section.content.attributes.get('aria-labelledby'), section.trigger.id);
   assert.equal(section.trigger.style.top, '100px');
   assert.equal(section.content.hidden, false);
+  assert.equal(section.layer.labels[0].text, 'Spacing');
   input.focus();
   section.setExpanded(false);
   assert.equal(document.activeElement, section.trigger);
   assert.equal(section.content.hidden, true);
   assert.equal(section.trigger.attributes.get('aria-expanded'), 'false');
+  section.update({ ...bounds, width: 90 });
+  assert.ok(section.layer.labels[0].text.endsWith('…'));
+  assert.equal(section.trigger.textContent, 'Spacing');
   section.trigger.dispatchEvent(new Event('click'));
   section.update(undefined);
   assert.ok(section.expanded && section.content.hidden);
@@ -61,22 +67,29 @@ test('a disclosure controls its own section, restores focus on collapse and reta
   assert.deepEqual(parent.children, []);
 });
 
-test('the chevron turns around its center, reverses from its displayed angle and honors reduced motion', (t) => {
+test('the leading icon stays fixed while the trailing chevron rotates, reverses and honors reduced motion', (t) => {
   stubDocument(t);
   let now = 0;
   const motion = createMotion(() => {}, () => now);
-  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', motion });
-  section.update({ x: 20, y: 40, width: 16, height: 32 });
-  const icon = () => section.layer.icons[0];
-  const closed = icon().transform;
+  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', icon: 'frame', motion });
+  section.update({ x: 20, y: 40, width: 180, height: 32 });
+  const glyph = () => section.layer.icons.find((icon) => icon.source === iconCatalog.frame);
+  const chevron = () => section.layer.icons.find((icon) => icon.source === iconCatalog['chevron-down']);
+  const leading = glyph(), closed = chevron().transform;
+  const title = section.layer.labels[0];
+  assert.equal(section.layer.icons.length, 2);
+  assert.equal(leading.transform, undefined);
+  assert.ok(leading.x + leading.width < title.x && title.x < chevron().x);
+  assert.equal(leading.y, chevron().y);
   section.trigger.dispatchEvent(new Event('click'));
   assert.equal(section.trigger.attributes.get('aria-expanded'), 'true');
   assert.equal(section.content.hidden, false);
-  assert.deepEqual(icon().transform, closed);
+  assert.deepEqual(chevron().transform, closed);
   assert.equal(section.expansion, 0);
 
   motion.sample(now = 60);
-  const intermediate = icon();
+  const intermediate = chevron();
+  assert.deepEqual(glyph(), leading);
   const fraction = section.expansion;
   assert.ok(fraction > 0 && fraction < 1);
   assert.ok(Math.abs(intermediate.transform.b - Math.sin((fraction - 1) * Math.PI / 2)) < 1e-10);
@@ -87,16 +100,70 @@ test('the chevron turns around its center, reverses from its displayed angle and
   section.setExpanded(false);
   assert.equal(section.content.hidden, true);
   assert.equal(section.expansion, fraction);
-  assert.deepEqual(icon().transform, intermediate.transform);
+  assert.deepEqual(chevron().transform, intermediate.transform);
   motion.sample(now = 80);
-  assert.ok(icon().transform.b < intermediate.transform.b);
+  assert.ok(chevron().transform.b < intermediate.transform.b);
 
   motion.setReducedMotion(true);
   assert.equal(section.expansion, 0);
-  assert.deepEqual(icon().transform, closed);
+  assert.deepEqual(chevron().transform, closed);
   section.setExpanded(true);
-  assert.equal(icon().transform, undefined);
+  assert.equal(chevron().transform, undefined);
+  assert.deepEqual(glyph(), leading);
   section.destroy();
+});
+
+test('compact headers show one centered icon and animate back from the current width on a second tap', (t) => {
+  stubDocument(t);
+  let now = 0, width = 390;
+  const motion = createMotion(() => {}, () => now);
+  const section = createAccordion(document.createElement('div'), {
+    id: 'compact', label: 'Properties', icon: 'sliders-horizontal', initiallyExpanded: true, viewportWidth: () => width, motion,
+  });
+  const open = { x: 100, y: 60, width: 260, height: 160 };
+  const draw = () => {
+    const progress = section.expansion;
+    const panel = layoutAccordionWidth({ ...open, height: 32 + 128 * progress }, width, progress, 32);
+    section.update({ ...panel, height: 32 }, undefined, undefined, panel);
+    return section.layer;
+  };
+  const closed = draw();
+  assert.equal(section.trigger.attributes.get('aria-expanded'), 'false');
+  assert.equal(section.trigger.textContent, 'Properties');
+  assert.deepEqual(closed.labels, []);
+  assert.deepEqual(closed.icons.map((icon) => icon.source), [iconCatalog['sliders-horizontal']]);
+  assert.equal(closed.icons[0].x + closed.icons[0].width / 2, open.x + open.width - 16);
+
+  const tap = () => section.trigger.dispatchEvent(new Event('click'));
+  tap();
+  motion.sample(now = 35);
+  const midway = draw();
+  const panel = midway.rectangles[0];
+  assert.ok(panel.width > 32 && panel.width < open.width && panel.height > 32 && panel.height < open.height);
+  assert.equal(panel.x + panel.width, open.x + open.width);
+  assert.equal(midway.icons.length, 1);
+  assert.ok(midway.labels[0].color.a > 0 && midway.labels[0].color.a < themeColor('text').a);
+  tap();
+  assert.deepEqual(draw().rectangles[0], panel);
+  motion.sample(now += 140);
+  assert.deepEqual(draw().rectangles[0], closed.rectangles[0]);
+  width = 560;
+  assert.equal(draw().icons.length, 2);
+  assert.equal(section.expanded, true);
+  tap();
+  width = 559;
+  assert.equal(draw().icons.length, 1);
+  assert.equal(section.expanded, false);
+  motion.setReducedMotion(true);
+  tap();
+  assert.equal(draw().rectangles[0].width, open.width);
+  assert.equal(section.layer.labels[0].text, 'Properties');
+  width = 800;
+  assert.equal(section.expanded, false);
+  width = 390;
+  assert.equal(section.expanded, true);
+  section.destroy();
+  motion.destroy();
 });
 
 test('hidden, clipped and destroyed disclosures release active motion', (t) => {
@@ -104,7 +171,7 @@ test('hidden, clipped and destroyed disclosures release active motion', (t) => {
   let requests = 0;
   const motion = createMotion(() => requests++, () => 0);
   const bounds = { x: 20, y: 40, width: 16, height: 32 };
-  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', motion });
+  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', icon: 'frame', motion });
   function expectIdle() {
     requests = 0;
     motion.sample(50);
@@ -115,7 +182,7 @@ test('hidden, clipped and destroyed disclosures release active motion', (t) => {
   section.update(undefined);
   expectIdle();
   section.update(bounds);
-  assert.equal(section.layer.icons[0].transform, undefined);
+  assert.equal(section.layer.icons.find((icon) => icon.source === iconCatalog['chevron-down']).transform, undefined);
 
   section.setExpanded(false);
   section.update(bounds, bounds, { ...bounds, y: 0 });
@@ -132,7 +199,7 @@ test('a header above the viewport can move visible content, and focusing the bod
   stubDocument(t);
   let requests = 0;
   const motion = createMotion(() => requests++, () => 0);
-  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', motion });
+  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', icon: 'frame', motion });
   const bounds = { x: 0, y: 0, width: 100, height: 32 };
   section.update(bounds);
   section.setExpanded(true);
@@ -151,7 +218,7 @@ test('header hover and presses animate independently of the expanded panel while
   stubDocument(t);
   let now = 0, requests = 0;
   const motion = createMotion(() => requests++, () => now);
-  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', motion });
+  const section = createAccordion(document.createElement('div'), { id: 'sample', label: 'Sample', icon: 'frame', motion });
   const bounds = { x: 0, y: 0, width: 180, height: 32 };
   const panel = { ...bounds, height: 160 };
   section.update(bounds, bounds, undefined, panel);
@@ -196,7 +263,7 @@ test('one rounded surface follows the displayed body while trigger hit areas and
   let now = 0;
   const motion = createMotion(() => {}, () => now);
   const section = createAccordion(document.createElement('div'), {
-    id: 'section-trigger', surfaceId: 'section-panel', label: 'Section', shadow: 'panel', motion,
+    id: 'section-trigger', surfaceId: 'section-panel', label: 'Section', icon: 'frame', shadow: 'panel', motion,
   });
   const header = { x: 20, y: 40, width: 180, height: 32 };
   const native = { ...header, x: 0, y: 100 };

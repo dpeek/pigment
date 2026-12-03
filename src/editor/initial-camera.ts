@@ -1,6 +1,8 @@
 import { DEFAULT_CAMERA, MIN_ZOOM, type Camera } from '../core/camera.ts';
 import type { Rect } from '../core/geometry.ts';
 import { layoutScreenNavigation } from '../app-layout.ts';
+import { layoutAccordionWidth } from '../ui/accordion-layout.ts';
+import { measureEditorPanelHeight } from './panel-layout.ts';
 import { layoutEditorTopChrome } from './top-chrome-layout.ts';
 import { layoutToolbar } from './toolbar-layout.ts';
 
@@ -13,7 +15,8 @@ export function initialSceneCamera(bounds: Rect, width: number, height: number):
   const navigation = layoutScreenNavigation(width, height, toolbarFrame).bounds;
   const bottomPanels = layoutToolbar(width, height).panels;
   const left = toolbarFrame.x;
-  const right = Math.max(left, Math.min(toolbarFrame.x + toolbarFrame.width, panelViewport.x - 8));
+  const inspector = layoutAccordionWidth(panelViewport, width, 0, measureEditorPanelHeight(0, false));
+  const right = Math.max(left, Math.min(toolbarFrame.x + toolbarFrame.width, inspector.x - 8));
   const top = Math.max(navigation.y + navigation.height, zoomBounds.y + zoomBounds.height);
   const bottom = Math.max(top, Math.min(...bottomPanels.map((panel) => panel.y)));
   const availableWidth = right - left;

@@ -28,7 +28,8 @@ export function createArrangementPanel(
   const events = new AbortController();
   const host = document.querySelector<HTMLElement>('#editor-inspector')!;
   const accordion = createAccordion(host, {
-    id: 'editor-arrangement-trigger', label: 'Arrange', labelStyle: inspectorLabelStyle, initiallyExpanded: true,
+    id: 'editor-arrangement-trigger', label: 'Arrange', icon: 'align-left', labelStyle: inspectorLabelStyle, initiallyExpanded: true,
+    viewportWidth: () => surface.clientWidth,
     surfaceId: 'ui-arrangement-panel', shadow: 'panel', motion,
     onChange(expanded) {
       if (!expanded) {
@@ -157,7 +158,7 @@ export function createArrangementPanel(
           event.preventDefault();
           surface.focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, action: hover && enabled(hover) ? hover : undefined };
-          if (current.scroll.track && current.scroll.thumb && containsPoint(current.scroll.track, point)) {
+          if (current.scroll.track && current.scroll.thumb && containsPoint(current.body, point) && containsPoint(current.scroll.track, point)) {
             const onThumb = point.y >= current.scroll.thumb.y && point.y <= current.scroll.thumb.y + current.scroll.thumb.height;
             pressed.thumbGrab = onThumb ? point.y - current.scroll.thumb.y : current.scroll.thumb.height / 2;
             offset = scrollOffsetFromThumb(current.scroll, point.y - pressed.thumbGrab);
@@ -226,7 +227,7 @@ export function createArrangementPanel(
       const layers: UiLayer[] = [{ rectangles, icons, labels, clip: current.clip }];
       if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: 'ui-arrangement-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
         fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [],
-        clip: { ...current.clip, width: current.scroll.viewport.width } });
+        clip: current.body });
       return { ...panel, layers, tooltipTargets };
     },
     destroy(): void { fills.clear(); events.abort(); release(); accordion.destroy(); },

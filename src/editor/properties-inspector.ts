@@ -2,7 +2,7 @@ import type { Point, Rect } from '../core/geometry';
 import type { Motion } from '../core/motion';
 import { fontFamilyOptions, resolveFontFamily } from '../font';
 import { TEXT_SIZING_MODES } from '../scene';
-import type { SceneNode, TextSizing } from '../scene';
+import type { Scene, SceneNode, TextSizing } from '../scene';
 import type { IconId } from '../icons';
 import { clipUiLayers, uiLayers } from '../ui';
 import type { UiLayer, UiOverlay } from '../ui';
@@ -30,15 +30,16 @@ const SIZING_LABELS: Record<TextSizing, string> = { 'auto-width': 'Auto width', 
 
 export function createPropertiesInspector(
   surface: SVGSVGElement,
-  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'setTextSizing' | 'setIcon' | 'setFontFamily'>,
+  actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit'
+    | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'setTextSizing' | 'setIcon' | 'setFontFamily'>,
   layerCount: () => number = () => 3,
   layersExpansion: () => number | boolean = () => 1,
   motion?: Motion,
 ) {
+  let target: Scene | SceneNode | undefined;
   let node: SceneNode | undefined;
   let bounds: Rect = { x: 0, y: 0, width: 0, height: 0 };
   let disabled = true;
-  let visible = true;
   let editId: number | undefined;
   let offset = 0;
   let panelPress: { pointerId: number; grab?: number; mode?: TextSizing } | undefined;
@@ -49,7 +50,8 @@ export function createPropertiesInspector(
   const events = new AbortController();
   const semanticPanel = document.querySelector<HTMLElement>('#editor-properties')!;
   const accordion = createAccordion(semanticPanel, {
-    id: 'editor-properties-trigger', label: 'Properties', labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
+    id: 'editor-properties-trigger', label: 'Properties', icon: 'sliders-horizontal', labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
+    viewportWidth: () => surface.clientWidth,
     surfaceId: 'ui-properties-panel', shadow: 'panel',
     onChange(expanded) {
       if (!expanded) {
@@ -121,8 +123,8 @@ export function createPropertiesInspector(
 
   let currentLayout: ReturnType<typeof layoutPropertiesPanel>;
   function getLayout() {
-    return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), node?.type,
-      visible && !!node && accordion.expanded, layersExpansion(), visible && node ? accordion.expansion : 0);
+    return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), node?.type ?? 'canvas',
+      !!target && accordion.expanded, layersExpansion(), target ? accordion.expansion : 0);
   }
 
   function reveal(row: Rect): void {
@@ -142,9 +144,10 @@ export function createPropertiesInspector(
     const current = currentLayout = getLayout();
     const fieldClip = { ...current.clip, width: current.scroll.viewport.width };
     bounds = current.panel;
-    accordion.update(visible && node ? current.header : undefined, undefined, undefined, current.panel);
-    const displayedNode = visible && (accordion.expanded || accordion.expansion > 0) ? node : undefined;
-    if (displayedNode) offset = current.scroll.offset;
+    accordion.update(target ? current.header : undefined, undefined, undefined, current.panel);
+    const showContent = !!target && (accordion.expanded || accordion.expansion > 0);
+    const displayedNode = showContent ? node : undefined;
+    if (showContent) offset = current.scroll.offset;
     const icon = displayedNode?.type === 'icon' ? displayedNode.iconId : undefined;
     const family = displayedNode?.type === 'text' ? selectedFamily() : undefined;
     selector = family ? fontSelector : iconSelector;
@@ -168,7 +171,7 @@ export function createPropertiesInspector(
       field.update(displayedNode && layout ? getNodeProperty(displayedNode, property) : 0,
         layout, fieldClip, disabled || !displayedNode, displayedNode?.id, automatic ? 'Auto' : undefined);
     }
-    paints.update(displayedNode?.type === 'frame' ? undefined : displayedNode, current.appearance, current.clip, current.panel, disabled, editId);
+    paints.update(showContent && node?.type !== 'frame' ? target : undefined, current.appearance, current.clip, current.panel, disabled, editId);
     return current;
   }
 
@@ -194,23 +197,24 @@ export function createPropertiesInspector(
   return {
     trigger: accordion.trigger,
     get popupBounds() { return selector.popupBounds ?? paints.popupBounds; },
-    update(nextNode: SceneNode | undefined, nextDisabled: boolean, nextEditId?: number, nextVisible = true): void {
+    update(nextTarget: Scene | SceneNode | undefined, nextDisabled: boolean, nextEditId?: number): void {
+      const nextNode = nextTarget && 'type' in nextTarget ? nextTarget : undefined;
       if (node?.id !== nextNode?.id) { offset = 0; hoveredMode = undefined; releasePress(); }
-      if (!nextVisible || nextDisabled) releasePress();
+      if (!nextTarget || nextDisabled) releasePress();
+      target = nextTarget;
       node = nextNode;
-      visible = nextVisible;
       disabled = nextDisabled;
       editId = nextEditId;
-      semanticPanel.hidden = !visible || !node;
+      semanticPanel.hidden = !target;
       refresh();
     },
-    hit(point: Point): boolean { return visible && node !== undefined && (containsFieldPoint(bounds, point) || paints.hitPopup(point) || selector.hitPopup(point)); },
+    hit(point: Point): boolean { return !!target && (containsFieldPoint(bounds, point) || paints.hitPopup(point) || selector.hitPopup(point)); },
     hitPopup: (point: Point) => selector.hitPopup(point) || paints.hitPopup(point),
     get popupLayers(): readonly UiLayer[] { return selector.isOpen ? selector.popupLayers : paints.popupLayers; },
     clearHover(): void { hoveredMode = undefined; clearFieldHover(); paints.clearHover(); selector.clearHover(); },
     handlePointer(event: PointerEvent): boolean {
       const point = pointFromEvent(event);
-      if (!visible || !node) return false;
+      if (!target) return false;
       if (!accordion.expanded) return containsFieldPoint(bounds, point);
       if (selector.pointerId !== undefined || selector.hitPopup(point)) {
         hoveredMode = undefined;
@@ -258,7 +262,7 @@ export function createPropertiesInspector(
         return true;
       }
       if (paints.handlePointer(event)) { if (paints.popupOpen) selector.close(); return true; }
-      const inside = node !== undefined && containsFieldPoint(bounds, point);
+      const inside = containsFieldPoint(bounds, point);
       if (inside) {
         surface.style.cursor = hoveredMode && !disabled ? 'pointer' : 'default';
         if (event.type === 'pointerdown' && event.isPrimary && event.button === 0) {
@@ -280,7 +284,7 @@ export function createPropertiesInspector(
     handleWheel(event: WheelEvent): boolean {
       if (selector.handleWheel(event)) return true;
       const point = pointFromEvent(event);
-      if (!visible || !node || !containsFieldPoint(bounds, point) && !paints.hitPopup(point)) return false;
+      if (!target || !containsFieldPoint(bounds, point) && !paints.hitPopup(point)) return false;
       event.preventDefault();
       if (!accordion.expanded || paints.hitPopup(point) || disabled || event.ctrlKey || event.metaKey) return true;
       paints.closePicker(true);
@@ -300,7 +304,7 @@ export function createPropertiesInspector(
       return true;
     },
     get overlay(): UiOverlay {
-      if (!visible || !node) return { rectangles: [], labels: [], icons: [] };
+      if (!target) return { rectangles: [], labels: [], icons: [] };
       const current = currentLayout;
       const panel = accordion.layer;
       if (accordion.expansion === 0) return panel;

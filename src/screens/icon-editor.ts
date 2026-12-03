@@ -105,7 +105,8 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     return group;
   });
   const previewAccordion = createAccordion(surface, {
-    id: 'icon-preview-trigger', label: 'Preview', initiallyExpanded: true, labelStyle: inspectorLabelStyle,
+    id: 'icon-preview-trigger', label: 'Preview', icon: 'eye', initiallyExpanded: true, labelStyle: inspectorLabelStyle,
+    viewportWidth: () => surface.clientWidth,
     surfaceId: 'icon-preview-panel', shadow: 'panel', motion,
     onChange() { appearance.finish(true); refreshPanels(); },
   });

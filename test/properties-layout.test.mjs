@@ -125,23 +125,23 @@ test('scrolling a short properties panel reaches the stroke and shadow fields wi
   assert.equal(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip), true);
   assert.equal(fieldFitsClip(bottom.fields[0].row, bottom.clip), false);
   assert.ok(bottom.clip.x + bottom.clip.width <= bottom.scroll.track.x);
-  const expanded = layoutPropertiesPanel(1280, 800, bottom.scroll.offset);
+  const expanded = layoutPropertiesPanel(1280, 900, bottom.scroll.offset);
   assert.equal(expanded.scroll.offset, 0);
   assert.equal(expanded.scroll.track, undefined);
 });
 
 test('geometry, paints and drop shadow fit the content-sized inspector', () => {
-  const result = layoutPropertiesPanel(1280, 800);
-  assert.deepEqual(result.panel, { x: 988, y: 164, width: 276, height: 516 });
+  const result = layoutPropertiesPanel(1280, 900);
+  assert.deepEqual(result.panel, { x: 988, y: 218, width: 276, height: 516 });
   assert.equal(result.scroll.contentHeight, 476);
-  assert.deepEqual(result.fields.map((field) => field.row.y), [202, 202, 242, 242, 282, 322]);
+  assert.deepEqual(result.fields.map((field) => field.row.y - result.panel.y), [38, 38, 78, 78, 118, 158]);
   assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [132, 132, 132, 132]);
   const { fill, stroke, shadow } = result.appearance.sections;
-  assert.deepEqual(fill.toggle, { x: 1238, y: 366, width: 20, height: 20 });
-  assert.deepEqual(fill.input, { x: 990, y: 390, width: 132, height: 32 });
+  assert.deepEqual(fill.toggle, { x: 1238, y: result.panel.y + 202, width: 20, height: 20 });
+  assert.deepEqual(fill.input, { x: 990, y: result.panel.y + 226, width: 132, height: 32 });
   assert.equal(fill.opacity.row.y, fill.input.y);
   assert.equal(stroke.opacity.row.y, stroke.input.y);
-  assert.equal(stroke.strokeWidth.row.y, 498);
+  assert.equal(stroke.strokeWidth.row.y, result.panel.y + 334);
   assert.equal(shadow.offsetX.row.y, shadow.offsetY.row.y);
   assert.equal(shadow.offsetX.row.x + shadow.offsetX.row.width + 8, shadow.offsetY.row.x);
   assert.equal(shadow.blur.row.y, shadow.offsetX.row.y + shadow.offsetX.row.height + 8);
@@ -152,13 +152,14 @@ test('geometry, paints and drop shadow fit the content-sized inspector', () => {
   }
 });
 
-test('the floating inspector uses the height beside the toolbars and scrolls when constrained', () => {
-  const top = layoutPropertiesPanel(1280, 720);
-  assert.deepEqual(top.panel, { x: 988, y: 164, width: 276, height: 516 });
+test('the floating inspector uses the height between the toolbars and scrolls when constrained', () => {
+  const top = layoutPropertiesPanel(1280, 900);
   assert.equal(top.scroll.maximum, 0);
   assert.equal(fieldFitsClip(top.appearance.sections.shadow.blur.row, top.clip), true);
-  const constrained = layoutPropertiesPanel(1280, 600);
-  const bottom = layoutPropertiesPanel(1280, 600, 1e6);
+  const constrained = layoutPropertiesPanel(1280, 720);
+  const bottom = layoutPropertiesPanel(1280, 720, 1e6);
+  assert.deepEqual(constrained.panel, { x: 988, y: 218, width: 276, height: 432 });
+  assert.equal(fieldFitsClip(constrained.appearance.sections.shadow.blur.row, constrained.clip), false);
   assert.ok(constrained.scroll.maximum > 0);
   assert.equal(bottom.scroll.offset, constrained.scroll.maximum);
   assert.ok(constrained.scroll.track);

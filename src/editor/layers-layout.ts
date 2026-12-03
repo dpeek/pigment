@@ -1,6 +1,7 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { containsPoint } from './toolbar-layout.ts';
-import { layoutEditorPanels, layoutEditorPanelHeader, layoutEditorPanelBody, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
+import { layoutAccordionWidth } from '../ui/accordion-layout.ts';
+import { layoutEditorPanels, layoutEditorPanelHeader, layoutEditorPanelBody, measureEditorPanelHeight, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
 
@@ -18,12 +19,19 @@ export type LayersLayout = {
 /** First sidebar panel with a fixed heading above its clipped row viewport. */
 export function layoutLayers(viewportWidth: number, viewportHeight: number, rowCount: number, offset: number, expansion: number | boolean = 1): LayersLayout {
   const contentHeight = Math.max(0, rowCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
-  const { layers: panel, openLayersHeight } = layoutEditorPanels(viewportWidth, viewportHeight, rowCount, Infinity, expansion);
+  const { layers, openLayersHeight } = layoutEditorPanels(viewportWidth, viewportHeight, rowCount, Infinity, expansion);
+  const closedSize = Math.min(measureEditorPanelHeight(0, false), openLayersHeight);
+  const panel = layoutAccordionWidth(layers, viewportWidth, Number(expansion), closedSize);
   const header = layoutEditorPanelHeader(panel);
-  const viewport = layoutEditorPanelBody(expansion ? { ...panel, height: openLayersHeight } : panel);
+  const viewport = layoutEditorPanelBody(expansion ? { ...layers, height: openLayersHeight } : layers);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
-  const rowClip = { ...viewport, height: Math.min(viewport.height, layoutEditorPanelBody(panel).height) };
+  const rowClip = layoutEditorPanelBody(panel);
   return { panel, header, scroll, rowClip, rowsWidth: Math.max(0, viewport.width - (scroll.track ? 12 : 0)), rowCount };
+}
+
+/** Keep the scrollbar gutter out of the revealed part of the rows. */
+export function layerRowsClip(layout: LayersLayout): Rect {
+  return { ...layout.rowClip, width: Math.max(0, layout.scroll.viewport.x + layout.rowsWidth - layout.rowClip.x) };
 }
 
 export function layerRowBounds(layout: LayersLayout, index: number): Rect {
@@ -32,14 +40,14 @@ export function layerRowBounds(layout: LayersLayout, index: number): Rect {
 }
 
 export function pickLayerRow(layout: LayersLayout, point: Point): number | undefined {
-  if (!containsPoint(layout.rowClip, point) || point.x >= layout.scroll.viewport.x + layout.rowsWidth) return undefined;
+  if (!containsPoint(layerRowsClip(layout), point)) return undefined;
   const index = Math.floor((point.y - layout.scroll.viewport.y + layout.scroll.offset) / LAYER_ROW_STRIDE);
   return index >= 0 && index < layout.rowCount && containsPoint(layerRowBounds(layout, index), point) ? index : undefined;
 }
 
 /** Front-first gap in the original list; the midpoint of each row splits before/after. */
 export function pickLayerInsertion(layout: LayersLayout, point: Point): number | undefined {
-  const viewport = { ...layout.rowClip, width: layout.rowsWidth };
+  const viewport = layerRowsClip(layout);
   if (!containsPoint(viewport, point)) return undefined;
   const localY = point.y - viewport.y + layout.scroll.offset;
   return Math.max(0, Math.min(layout.rowCount,
@@ -58,8 +66,8 @@ export function layerInsertionY(layout: LayersLayout, index: number): number {
 /** Edge scrolling is in CSS pixels per second, independent of frame rate and camera zoom. */
 export function layerDragScrollVelocity(layout: LayersLayout, point: Point): number {
   const { offset, maximum } = layout.scroll;
-  const viewport = layout.rowClip;
-  if (!containsPoint({ ...viewport, width: layout.rowsWidth }, point) || maximum <= 0) return 0;
+  const viewport = layerRowsClip(layout);
+  if (!containsPoint(viewport, point) || maximum <= 0) return 0;
   const edge = Math.min(24, viewport.height / 2);
   if (edge <= 0) return 0;
   const fromTop = point.y - viewport.y;

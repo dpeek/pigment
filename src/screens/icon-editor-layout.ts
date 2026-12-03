@@ -2,7 +2,7 @@ import type { Point, Rect } from '../core/geometry.ts';
 import { DEFAULT_CAMERA, worldToScreen, type Camera } from '../core/camera.ts';
 import { appContentBounds, appToolbarFrame, layoutScreenNavigation, toolbarFrameScale } from '../app-layout.ts';
 import { layoutSplitActionToolbarInFrame, type ActionToolbarGroup } from '../ui/action-toolbar-layout.ts';
-import { insetAccordionPanel } from '../ui/accordion-layout.ts';
+import { isCompactAccordionViewport, layoutAccordionWidth } from '../ui/accordion-layout.ts';
 import { resolveIconButtonSize } from '../ui/button-size.ts';
 import { uiMetrics } from '../ui/metrics.ts';
 import { EDITOR_PANEL_GAP, layoutEditorPanelBody,
@@ -20,14 +20,12 @@ export type IconEditorLayoutOptions = {
 };
 export type IconEditorPanelLayout = { panel: Rect; header: Rect; body: Rect; clip: Rect };
 
-function floatingPanel(open: Rect, expansion: number, visible = true): IconEditorPanelLayout {
+function floatingPanel(open: Rect, viewportWidth: number, expansion: number, visible = true): IconEditorPanelLayout {
   const progress = Number.isFinite(expansion) ? Math.max(0, Math.min(1, expansion)) : 1;
   const closedHeight = Math.min(open.height, measureEditorPanelHeight(0, false));
-  const panel = { ...open, height: visible ? closedHeight + (open.height - closedHeight) * progress : 0 };
-  const body = layoutEditorPanelBody(open);
-  const inner = insetAccordionPanel(panel);
-  return { panel, header: visible ? layoutEditorPanelHeader(open) : { ...layoutEditorPanelHeader(open), height: 0 }, body,
-    clip: { ...body, height: Math.min(body.height, Math.max(0, inner.y + inner.height - body.y)) } };
+  const height = visible ? closedHeight + (open.height - closedHeight) * progress : 0;
+  const panel = layoutAccordionWidth({ ...open, height }, viewportWidth, progress, closedHeight);
+  return { panel, header: layoutEditorPanelHeader(panel), body: layoutEditorPanelBody(open), clip: layoutEditorPanelBody(panel) };
 }
 
 /** Panels and toolbar actions change without moving the fitted artboard under the pointer. */
@@ -45,7 +43,7 @@ export function layoutIconEditor(
   for (const actions of [handles, selection, history]) {
     if (actions.length) groups.push({ actions, gapBefore: groups.length ? 8 : 0 });
   }
-  // Reserve the full natural toolbar and expanded stack, independently of selection and animation.
+  // The toolbar frame stays fixed as panel sizes and available actions change.
   const sidebar = viewport.width >= 552;
   const innerWidth = Math.max(0, viewport.width - 2 * margin);
   const region = floatingPanelViewport(width, height);
@@ -71,16 +69,22 @@ export function layoutIconEditor(
   const bodyScale = Math.min(1, Math.max(0, availableHeight - gap - 2 * headerHeight) / (previewExtra + appearanceExtra));
   const previewHeight = headerHeight + previewExtra * bodyScale;
   const appearanceHeight = headerHeight + appearanceExtra * bodyScale;
-  const previewPanel = floatingPanel({ x: panelX, y: panelY, width: panelWidth, height: previewHeight }, options.previewExpansion ?? 1);
+  const compact = isCompactAccordionViewport(viewport.width);
+  const defaultExpansion = Number(!compact);
+  const previewPanel = floatingPanel({ x: panelX, y: panelY, width: panelWidth, height: previewHeight },
+    viewport.width, options.previewExpansion ?? defaultExpansion);
   const appearancePanel = floatingPanel({ x: panelX, y: previewPanel.panel.y + previewPanel.panel.height + gap,
-    width: panelWidth, height: appearanceHeight }, options.appearanceExpansion ?? 1, options.showAppearance !== false);
+    width: panelWidth, height: appearanceHeight }, viewport.width, options.appearanceExpansion ?? defaultExpansion, options.showAppearance !== false);
 
-  const stackBottom = panelY + previewHeight + gap + appearanceHeight;
+  // Fit against the resting panels once. Opening a compact panel overlays the artboard.
+  const stackBottom = panelY + gap + (compact ? 2 * headerHeight : previewHeight + appearanceHeight);
+  const restingPanelWidth = compact ? Math.min(headerHeight, panelWidth) : panelWidth;
+  const fitBesidePanels = sidebar || (compact && viewport.width > viewport.height);
   const topChromeBottom = Math.max(contentTop, zoomBounds.y + zoomBounds.height + (zoomBounds.height > 0 ? 12 : 0));
   const header = { x: 0, y: 0, width: viewport.width,
-    height: Math.min(toolbarTop, sidebar ? topChromeBottom : Math.max(topChromeBottom, stackBottom + 12)) };
+    height: Math.min(toolbarTop, fitBesidePanels ? topChromeBottom : Math.max(topChromeBottom, stackBottom + 12)) };
   const fitBounds = { x: 0, y: header.height,
-    width: sidebar ? Math.max(0, panelX - 12) : viewport.width,
+    width: fitBesidePanels ? Math.max(0, viewport.width - margin - restingPanelWidth - 12) : viewport.width,
     height: Math.max(0, toolbarTop - 12 - header.height) };
   const body = viewport;
   const padding = Math.min(32, fitBounds.width / 2, fitBounds.height / 2);

@@ -2,6 +2,7 @@ import type { Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import type { LayoutNode, LayoutResult } from '../core/layout.ts';
 import { layoutNumericField } from '../ui/numeric-field-layout.ts';
+import { layoutAccordionWidth } from '../ui/accordion-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
 import { TEXT_SIZING_MODES } from '../scene.ts';
 import type { SceneNode } from '../scene.ts';
@@ -44,6 +45,7 @@ export type PaintSectionLayout = {
 export type PaintControlsLayout = {
   bounds: Rect;
   sections: {
+    background?: Pick<PaintSectionLayout, 'bounds' | 'title' | 'input'>;
     fill?: PaintSectionLayout;
     stroke?: PaintSectionLayout & { strokeWidth: NumericFieldLayout };
     shadow?: PaintSectionLayout & Record<ShadowDimension, NumericFieldLayout>;
@@ -67,7 +69,13 @@ function paintSection(target: AppearanceTarget, extraRows: LayoutNode[] = []): L
   ], { id: target, width: 'fill' });
 }
 
-function propertiesContent(type: SceneNode['type']): LayoutNode {
+type PropertiesType = SceneNode['type'] | 'canvas';
+
+function propertiesContent(type: PropertiesType): LayoutNode {
+  if (type === 'canvas') return column([
+    row([box('background-title', { width: 'fill', height: 20 })], { width: 'fill', padding: 4 }),
+    fieldBox('background-paint'),
+  ], { id: 'appearance', width: 'fill' });
   const sections = type === 'frame' ? [] : [paintSection('fill')];
   if (type === 'rect') sections.push(
     paintSection('stroke', [fieldBox('stroke-width')]),
@@ -101,16 +109,17 @@ function paintBounds(result: LayoutResult, target: AppearanceTarget): PaintSecti
 
 /** Panel anchoring and scrolling wrap the pure content layout. */
 export function layoutPropertiesPanel(
-  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, type: SceneNode['type'] = 'rect',
+  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, type: PropertiesType = 'rect',
   expanded = true, layersExpansion: number | boolean = 1, expansion = Number(expanded),
 ) {
   const tree = expanded || expansion > 0 ? propertiesContent(type) : undefined;
   const contentHeight = tree ? measureLayout(tree).height : 0;
   const desiredHeight = measureEditorPanelHeight(contentHeight, !!tree);
   const openPanel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, desiredHeight, layersExpansion).detail;
-  const header = layoutEditorPanelHeader(openPanel);
   const closedHeight = Math.min(openPanel.height, measureEditorPanelHeight(0, false));
-  const panel = { ...openPanel, height: closedHeight + (openPanel.height - closedHeight) * expansion };
+  const panel = layoutAccordionWidth({ ...openPanel, height: closedHeight + (openPanel.height - closedHeight) * expansion },
+    viewportWidth, expansion, closedHeight);
+  const header = layoutEditorPanelHeader(panel);
   // Preserve control widths, scroll position and scrollbar geometry as the body is revealed.
   const viewport = layoutEditorPanelBody(openPanel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
@@ -121,7 +130,13 @@ export function layoutPropertiesPanel(
   const content = layout(tree, { x: viewport.x, y: viewport.y - scroll.offset, width, height: contentHeight });
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
   appearance.bounds = findLayout(content, 'appearance').bounds;
-  if (type !== 'frame') appearance.sections.fill = paintBounds(content, 'fill');
+  if (type === 'canvas') {
+    appearance.sections.background = {
+      bounds: appearance.bounds,
+      title: findLayout(content, 'background-title').bounds,
+      input: findLayout(content, 'background-paint').bounds,
+    };
+  } else if (type !== 'frame') appearance.sections.fill = paintBounds(content, 'fill');
   if (type === 'rect') {
     appearance.sections.stroke = { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') };
     appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };
@@ -129,7 +144,8 @@ export function layoutPropertiesPanel(
   const sizing = type === 'text' ? TEXT_SIZING_MODES.map((mode) => ({ mode, bounds: findLayout(content, `sizing-${mode}`).bounds })) : [];
   const iconSelector = type === 'icon' ? findLayout(content, 'icon-selector').bounds : undefined;
   const fontSelector = type === 'text' ? findLayout(content, 'font-selector').bounds : undefined;
-  return { panel, header, fields: propertyFields(content, type), sizing, iconSelector, fontSelector, appearance, clip, scroll };
+  const fields = type === 'canvas' ? [] : propertyFields(content, type);
+  return { panel, header, fields, sizing, iconSelector, fontSelector, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */

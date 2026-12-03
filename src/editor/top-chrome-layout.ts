@@ -5,6 +5,7 @@ import { uiMetrics } from '../ui/metrics.ts';
 import { resolveTextStyle } from '../ui/typography.ts';
 
 const gap = 8;
+const panelMaxWidth = 276;
 
 /** The percentage has one stable width across the supported camera range. */
 export function resolveZoomToolbarSize() {
@@ -18,7 +19,7 @@ export function resolveZoomToolbarSize() {
 export function floatingPanelViewport(width: number, height: number): Rect {
   const canvas = appContentBounds(width, height);
   const margin = Math.min(canvas.width <= 420 ? 8 : 16, canvas.width / 2, canvas.height / 2);
-  const panelWidth = Math.min(276, Math.max(0, canvas.width - 2 * margin));
+  const panelWidth = Math.min(panelMaxWidth, Math.max(0, canvas.width - 2 * margin));
   const x = canvas.width - margin - panelWidth;
   const navigation = layoutScreenNavigation(width, height).bounds;
   const y = x < navigation.x + navigation.width + gap ? appNavigationContentBounds(width, height).y : margin;
@@ -54,14 +55,17 @@ export function layoutZoomToolbarBounds(
   return bounds();
 }
 
-/** Zoom sits left of the stack, or above it when the app switcher needs that space. */
+/** Panels share the right edge with zoom above and selection actions below. */
 export function layoutEditorTopChrome(width: number, height: number): { panelViewport: Rect; zoomBounds: Rect; toolbarFrame: Rect } {
-  const canvas = appContentBounds(width, height);
-  const panels = floatingPanelViewport(width, height);
-  const sidebar = canvas.width >= 552;
-  const toolbarFrame = appToolbarFrame(width, height, sidebar ? panels : undefined);
+  const toolbarFrame = appToolbarFrame(width, height);
   const zoomBounds = layoutZoomToolbarBounds(width, height, toolbarFrame);
-  const panelTop = sidebar ? panels.y : Math.min(canvas.height,
-    Math.max(panels.y, zoomBounds.y + zoomBounds.height + (zoomBounds.height > 0 ? gap : 0)));
-  return { zoomBounds, toolbarFrame, panelViewport: { ...panels, y: panelTop, height: Math.max(0, panels.y + panels.height - panelTop) } };
+  const panelWidth = Math.min(panelMaxWidth, toolbarFrame.width);
+  const bottom = toolbarFrame.y + toolbarFrame.height;
+  const panelTop = Math.min(bottom, zoomBounds.y + zoomBounds.height + gap);
+  // Reserve a full toolbar row so changing the available actions never moves the panels.
+  const actionHeight = resolveZoomToolbarSize().height * toolbarFrameScale(toolbarFrame);
+  const panelBottom = bottom - actionHeight - gap;
+  const panelViewport = { x: toolbarFrame.x + toolbarFrame.width - panelWidth, y: panelTop,
+    width: panelWidth, height: Math.max(0, panelBottom - panelTop) };
+  return { zoomBounds, toolbarFrame, panelViewport };
 }

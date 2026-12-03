@@ -2,6 +2,7 @@ import { createRenderer } from '../src/renderer';
 import type { Renderer } from '../src/renderer';
 import type { Affine2D } from '../src/core/geometry';
 import { createMotion } from '../src/core/motion';
+import { iconCatalog } from '../src/icons';
 import { accordionHeaderHeight, createAccordion } from '../src/ui/accordion';
 import type { UiIcon, UiOverlay } from '../src/ui';
 import { editedGraphic, slugFixtures, strokeBenchmarkGraphic } from './slug-fixtures';
@@ -204,7 +205,7 @@ async function benchmarkMotion(): Promise<void> {
   let time = 0;
   // Replay identical display timestamps and submit the same frame count for both phases.
   const motion = createMotion(() => {}, () => time);
-  const accordion = createAccordion(host, { id: 'motion-specimen', label: 'Layers', motion });
+  const accordion = createAccordion(host, { id: 'motion-specimen', label: 'Layers', icon: 'layers', motion });
   const errors: string[] = [];
   let renderer: Renderer | undefined;
   try {
@@ -232,7 +233,9 @@ async function benchmarkMotion(): Promise<void> {
         if (frame === 19) before = stats;
         if (frame < 20) continue;
         cpu.push(elapsed);
-        poses.add(layers[0].icons[0].transform?.b ?? 0);
+        const chevron = layers[0].icons.find((icon) => icon.source === iconCatalog['chevron-down']);
+        if (!chevron) throw new Error('Accordion chevron is missing.');
+        poses.add(chevron.transform?.b ?? 0);
         maskMisses += stats.raster.cacheMisses;
         const measured = gpuTime(stats);
         if (measured !== null) gpu.push(measured);

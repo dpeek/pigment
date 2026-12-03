@@ -94,9 +94,9 @@ unfinished path. New paths need at least two distinct anchors, start with a roun
 or screens cancels unfinished paths. Completed paths return to Select with their
 anchors selected. Grid snapping and Alt/Option bypass also apply while drawing.
 
-The floating **Preview** and **Path properties** accordions can be collapsed independently.
+The floating **Preview** and **Properties** accordions can be collapsed independently.
 Their headers and controls share the editor's 2px inset and nested corner radii. Opening or
-closing them, or changing the available actions, keeps the artboard fixed. **Path properties**
+closing them, or changing the available actions, keeps the artboard fixed. **Properties**
 controls the paths owning the selected anchors or handles. Fill and Stroke can be toggled independently. Stroke width
 supports decimals from 0.1 to 1,000 units: type a value or scrub its icon. Switching
 a paint off remembers its fill rule or stroke settings. Mixed selections show
@@ -134,8 +134,13 @@ unfinished pen paths are discarded.
 The `#icons` URL opens the catalog, and `#icons/rectangle` opens that icon's editor.
 Browser Back/Forward switches screens. Reloading also resets the example document.
 
-The editor stacks floating **Layers** above **Properties** or **Arrange** at the top
-right, depending on the selection, with an 8px gap between panels. All three start expanded.
+Along the editor’s right edge, **Layers** sits below the zoom controls.
+**Properties** or **Arrange** follows 8px below Layers, depending on the selection.
+Each panel’s content scrolls when it exceeds the space above the selection and history toolbar.
+On screens at least 560px wide, all three panels start expanded. Below 560px,
+accordions across the app start as icon buttons. Tap an icon to expand its panel
+in width and height, and tap the header to collapse it again. Compact headers hide
+the chevron. Each accordion remembers its open or closed state separately for the two layouts.
 Click a heading, or focus it and press Enter or Space, to collapse or reopen it.
 Each accordion has one rounded background that grows from the trigger to enclose
 the expanded content. The header and content sit 2px inside the panel edges.
@@ -146,7 +151,7 @@ In **Components**, choose **Typography**,
 The preview sits alongside the list, and returning to Components restores the last selected page.
 In narrow or short windows, a current-component picker opens the same list above the preview;
 in phone-width windows the **Theme** inspector moves below it.
-The inspector opens with **Colors**, **Spacing**, and **Typography** expanded as separate
+The inspector groups **Colors**, **Spacing**, and **Typography** into separate
 floating panels, with 8px gaps and 2px header/content insets. Each section can be collapsed
 independently. Their controls use the same nested corner radii as the editor. **Colors** edits nine named tokens.
 `canvas-background`, `surface`, `field-background`, `hover`, `pressed`, `accent`,
@@ -230,8 +235,8 @@ the menu.
 **Accordion** (`#components/accordion`) previews the disclosure control used in the
 theme inspector. Click a header or focus it and press Enter or Space to toggle
 its content. The shared background expands with the body; header and content share a 2px panel inset.
-The body opens or closes over 140 ms in sync with the chevron, moving the
-sections below it. Toggling again reverses from the current height. Collapsing
+The body opens or closes over 140 ms, moving the sections below it.
+Toggling again reverses the transition from its current position. Collapsing
 a section returns focus to its header if a control inside had focus. With
 reduced motion enabled, the layout settles immediately.
 
@@ -263,20 +268,17 @@ to verify the generated files. See the [font assets and licenses](public/fonts/R
 
 Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
 either direction. **Shift+wheel** scrolls horizontally. Pinch or **Ctrl/⌘+wheel**
-zooms around the pointer, from 10% to 800%. The glass zoom toolbar at the top right,
-just left of the accordions, shows the current percentage. **−** and **+** step through
+zooms around the pointer, from 10% to 800%. The glass zoom toolbar in the top-right
+corner shows the current percentage. **−** and **+** step through
 zoom levels around the canvas center; click the percentage to return to **100%**.
 Toolbar zooms ease over 180 ms using the shared motion system, with immediate changes
 when reduced motion is enabled. Repeated clicks advance from the pending zoom level;
 direct canvas input interrupts the animation at the displayed view.
-Unavailable zoom actions hide at the limits. On narrow windows the zoom toolbar sits
-above the accordions. Layers sits above Properties in floating panels at the top right.
-Mode selection sits at the bottom left of the canvas;
-selection actions and undo, redo, and reset sit at the bottom right.
-Across the editor, icon editor, and Components screens, corner toolbars align to a
-shared inset frame ending 8 px before the accordion column. The two right-hand
-toolbars share that edge, while the accordions can use the full column height.
-Compact layouts keep the toolbars clear of stacked panels.
+Unavailable zoom actions hide at the limits. When the zoom controls and screen
+switcher cannot fit side by side, the zoom controls move below the switcher.
+The mode toolbar sits in the bottom-left corner of the canvas. Selection actions,
+Undo, Redo, and Reset sit in the bottom-right corner, aligned with the zoom controls.
+In the icon editor and Components, wide layouts keep the toolbars 8px clear of the inspector column.
 All toolbar backgrounds use liquid glass to blur and refract the canvas beneath them.
 Hovered tools catch a translucent light highlight and a soft halo behind the icon;
 pressing strengthens the highlight, while the selected tool retains its accent fill.
@@ -338,7 +340,9 @@ rotated logical bounds, including unfilled interiors. It is independent of camer
 A shared outline surrounds multiple selected shapes. Drag any selected shape to
 move the whole selection, keeping its spacing and each shape's appearance intact.
 Selection changes do not create undo steps; **Escape** during a marquee restores
-the previous selection. Properties and transform handles appear for one selected layer.
+the previous selection. With nothing selected, open **Fill** in **Properties**
+to choose a solid canvas colour or edit either gradient stop. Selecting a layer shows its
+properties and transform handles.
 
 While moving a selection, edges and centers snap to nearby visible shapes within
 **6 screen pixels**, at every zoom level. Multiple selections snap using their shared

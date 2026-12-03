@@ -10,6 +10,7 @@ test('the full icon canvas keeps its initial artboard fit clear of floating chro
   const viewBox = { x: -3, y: 4, width: 24, height: 24 };
   for (const [width, height] of [[320, 568], [552, 720], [704, 805], [1280, 720], [1920, 1080]]) {
     const current = layoutIconEditor(width, height, viewBox);
+    const expanded = layoutIconEditor(width, height, viewBox, false, { previewExpansion: 1, appearanceExpansion: 1 });
     const margin = width <= 420 ? 8 : 16;
     assert.equal(current.viewport.x, 0);
     assert.deepEqual(current.body, current.viewport);
@@ -27,7 +28,7 @@ test('the full icon canvas keeps its initial artboard fit clear of floating chro
     assert.equal(modes.y + modes.height, current.toolbarFrame.y + current.toolbarFrame.height);
     assert.equal(actions.y + actions.height, current.toolbarFrame.y + current.toolbarFrame.height);
     assert.equal(current.toolbarFrame.x, margin);
-    if (width >= 552) assert.equal(current.toolbarFrame.x + current.toolbarFrame.width, current.previewPanel.panel.x - 8);
+    if (width >= 552) assert.equal(current.toolbarFrame.x + current.toolbarFrame.width, expanded.previewPanel.panel.x - 8);
     else assert.equal(current.toolbarFrame.x + current.toolbarFrame.width, width - margin);
     assert.ok(modes.x + modes.width < actions.x);
     for (const button of current.toolbar.buttons) {
@@ -39,8 +40,8 @@ test('the full icon canvas keeps its initial artboard fit clear of floating chro
     }
     const navigation = layoutScreenNavigation(width, height, current.toolbarFrame, true).bounds;
     assert.deepEqual(current.navigation, navigation);
-    for (const [inspector, contentHeight] of [[current.previewPanel, 80], [current.appearancePanel, 112]]) {
-      const { panel, header, body, clip } = inspector;
+    for (const [key, contentHeight] of [['previewPanel', 80], ['appearancePanel', 112]]) {
+      const { panel, header, body, clip } = expanded[key];
       assert.equal(panel.x + panel.width, width - margin);
       assert.equal(panel.width, width < 552 ? 160 : 276);
       assert.equal(header.x, panel.x + 2);
@@ -54,8 +55,10 @@ test('the full icon canvas keeps its initial artboard fit clear of floating chro
       assert.equal(body.y + body.height + 2, panel.y + panel.height);
       assert.deepEqual(clip, body);
       assert.ok(panel.y >= navigation.y + navigation.height || panel.x >= navigation.x + navigation.width + 8);
-      assert.ok(current.fitBounds.x + current.fitBounds.width <= panel.x - 12 || current.fitBounds.y >= panel.y + panel.height + 12,
-        'floating panels cannot cover the artboard or its point hit areas');
+      const resting = current[key].panel;
+      assert.equal(resting.width, width < 560 ? resting.height : panel.width);
+      assert.ok(current.fitBounds.x + current.fitBounds.width <= resting.x - 12 || current.fitBounds.y >= resting.y + resting.height + 12,
+        'the fitted artboard clears the resting panels');
     }
     assert.equal(current.appearancePanel.panel.y, current.previewPanel.panel.y + current.previewPanel.panel.height + 8);
     assert.deepEqual(current.appearance, current.appearancePanel.body);
@@ -185,7 +188,8 @@ test('contextual handle modes share a fitted toolbar without moving the artboard
 test('selection availability and accordion animation never move the fitted artboard', () => {
   const viewBox = { x: 0, y: 0, width: 24, height: 24 };
   for (const [width, height] of [[320, 568], [704, 805], [1280, 720], [320, 240]]) {
-    const open = layoutIconEditor(width, height, viewBox, true);
+    const open = layoutIconEditor(width, height, viewBox, true, { previewExpansion: 1, appearanceExpansion: 1 });
+    assert.ok(open.artboard.width > 0 && open.artboard.height > 0);
     for (const previewExpansion of [0, 0.4, 1]) {
       for (const appearanceExpansion of [0, 0.6, 1]) {
         for (const showAppearance of [false, true]) {

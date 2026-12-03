@@ -58,7 +58,7 @@ class ElementStub extends EventTarget {
 
 function descendants(element) { return element.children.flatMap((child) => [child, ...descendants(child)]); }
 
-function setup(t, motion) {
+function setup(t, motion, viewportWidth = 1000) {
   const globals = { Element: ElementStub, HTMLElement: ElementStub, window: new EventTarget(),
     WheelEvent: { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 }, OffscreenCanvas: class { getContext() {
     return { measureText(text) {
@@ -74,6 +74,7 @@ function setup(t, motion) {
   const drawing = fixtureGraphic();
   updateIconGraphic('select', drawing);
   const surface = new ElementStub();
+  surface.clientWidth = viewportWidth;
   let backRequests = 0;
   const editor = createIconEditor(surface, () => backRequests++, motion);
   // The screen owns many semantic controls under one abort signal, as it does in the browser.
@@ -1289,6 +1290,47 @@ function inputKey(input, key) {
     key, isComposing: false, keyCode: 0,
   }));
 }
+
+test('compact icon panel headers expand from the right edge and release canvas input beside them', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { editor, surface, click, rect, wheel } = setup(t, motion, 390);
+  click();
+  const board = rect('icon-artboard');
+  const preview = appearanceControl(surface, 'icon-preview-trigger');
+  const properties = appearanceControl(surface, 'icon-path-properties-trigger');
+  for (const [trigger, id] of [[preview, 'icon-preview-panel'], [properties, 'icon-path-appearance']]) {
+    const panel = rect(id);
+    assert.equal(panel.width, panel.height);
+    assert.equal(panel.x + panel.width, 382);
+    assert.equal(trigger.attributes.get('aria-expanded'), 'false');
+    const header = rect(`${trigger.id}-header`);
+    assert.equal(parseFloat(trigger.style.left), header.x);
+    assert.equal(parseFloat(trigger.style.width), header.width);
+  }
+  preview.dispatchEvent(new Event('click'));
+  motion.sample(now = 70);
+  const mid = rect('icon-preview-panel');
+  const tile = uiLayers(editor.overlay).find((layer) => layer.labels.some((label) => label.text === 'select'));
+  assert.ok(mid.width > 36 && mid.width < 160);
+  assert.equal(mid.x + mid.width, 382);
+  assert.equal(tile.clip.x, mid.x + 2);
+  assert.equal(tile.clip.width, mid.width - 4);
+  motion.sample(now = 160);
+  const open = rect('icon-preview-panel');
+  assert.equal(open.width, 160);
+  assert.equal(properties.attributes.get('aria-expanded'), 'false');
+  assert.equal(appearanceControl(surface, 'icon-path-fill').disabled, true);
+  assert.deepEqual(rect('icon-artboard'), board);
+  const besideHeader = { x: open.x + 8, y: open.y + 8 };
+  wheel(besideHeader, { deltaX: 12 });
+  assert.equal(surface.dataset.cameraX, '0');
+  preview.dispatchEvent(new Event('click'));
+  motion.sample(now = 320);
+  assert.equal(rect('icon-preview-panel').width, 36);
+  wheel(besideHeader, { deltaX: 12 });
+  assert.equal(surface.dataset.cameraX, '-12');
+});
 
 test('Preview and Properties collapse independently with clipped content and a stable artboard', (t) => {
   let now = 0;

@@ -2,8 +2,7 @@ import type { Point } from '../core/geometry.ts';
 import type { IconId } from '../icons/index.ts';
 import { layoutSplitActionToolbarInFrame, pickActionToolbarButton } from '../ui/action-toolbar-layout.ts';
 import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } from '../ui/action-toolbar-layout.ts';
-import { toolbarFrameScale } from '../app-layout.ts';
-import { layoutEditorTopChrome } from './top-chrome-layout.ts';
+import { appToolbarFrame, toolbarFrameScale } from '../app-layout.ts';
 import { isOrderingAction, LAYER_ORDER_ACTIONS, LAYER_ORDER_LABELS, layerOrderShortcut } from './ordering.ts';
 import type { OrderingAction } from './ordering.ts';
 export { containsPoint } from '../ui/action-toolbar-layout.ts';
@@ -39,7 +38,7 @@ export function toolbarActionAvailable(action: ToolbarAction, state: ToolbarAvai
 
 /** Modes stay bottom left; available selection and history actions stay bottom right. */
 export function layoutToolbar(viewportWidth: number, viewportHeight: number, state: ToolbarAvailability = {}): ToolbarLayout {
-  const { toolbarFrame } = layoutEditorTopChrome(viewportWidth, viewportHeight);
+  const toolbarFrame = appToolbarFrame(viewportWidth, viewportHeight);
   const selection = (['frameSelection', 'unframeSelection', 'duplicate', 'delete'] as const)
     .filter((action) => toolbarActionAvailable(action, state));
   const history = (['undo', 'redo', 'reset'] as const).filter((action) => toolbarActionAvailable(action, state));

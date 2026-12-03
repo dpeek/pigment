@@ -19,6 +19,7 @@ import { createPropertiesInspector } from './properties-inspector';
 import type { NodeProperty, PropertyValue } from './properties';
 import { openTextInput } from './text-input';
 import type { AppearanceChange } from './appearance';
+import type { PaintPickerChange } from '../ui/color-picker';
 import { getSelectionBounds } from './selection';
 import { createArrangementPanel } from './arrangement-panel';
 import type { ArrangementAction } from './arrangement';
@@ -54,6 +55,8 @@ export type EditorActions = {
   endPropertyEdit(commit: boolean): void;
   beginAppearanceEdit(): number | null;
   previewAppearanceEdit(change: AppearanceChange): void;
+  beginBackgroundEdit(): number | null;
+  previewBackgroundEdit(change: PaintPickerChange): void;
 };
 
 export type EditorViewState = {
@@ -122,7 +125,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   const events = new AbortController();
   const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
-  let propertyNode: SceneNode | undefined;
+  let propertyTarget: Scene | SceneNode | undefined;
   let textInput: ReturnType<typeof openTextInput> | undefined;
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
@@ -135,7 +138,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     };
   }
   function updateProperties(): void {
-    properties.update(propertyNode, propertyDisabled, propertyEditId, active);
+    properties.update(active ? propertyTarget : undefined, propertyDisabled, propertyEditId);
   }
   // Native accordion buttons sit above the SVG surface. Cut the open GPU popup out of
   // their hit regions so covered options and any exposed part of a header both work.
@@ -354,8 +357,8 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       surface.dataset.zoom = String(camera.zoom);
       updateSnapGuides(state, camera);
 
-      propertyNode = node;
-      propertyDisabled = !active || state.gesture !== null || state.tool !== 'select';
+      propertyTarget = nodes.length === 0 ? scene : node;
+      propertyDisabled = !active || state.gesture !== null || (nodes.length > 0 && state.tool !== 'select');
       propertyEditId = state.propertyEditId;
       updateProperties();
       if (node?.type === 'text' && node.id === state.editingTextId) {

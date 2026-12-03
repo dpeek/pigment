@@ -41,7 +41,8 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
   const events = new AbortController();
   const fills = createInteractionFills(options.motion);
   const accordion = createAccordion(options.semanticParent ?? surface, {
-    id: 'icon-path-properties-trigger', label: 'Path properties', labelStyle: inspectorLabelStyle,
+    id: 'icon-path-properties-trigger', label: 'Properties', icon: 'sliders-horizontal', labelStyle: inspectorLabelStyle,
+    viewportWidth: () => surface.clientWidth,
     initiallyExpanded: true, surfaceId: 'icon-path-appearance', shadow: 'panel', motion: options.motion,
     onChange(expanded) {
       if (!expanded) {
@@ -56,7 +57,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
   const semantics = document.createElement('div');
   semantics.className = 'visually-hidden';
   semantics.setAttribute('role', 'group');
-  semantics.setAttribute('aria-label', 'Path properties');
+  semantics.setAttribute('aria-label', 'Properties');
   semantics.hidden = true;
   accordion.content.append(semantics);
   const buttons = new Map<Target, HTMLButtonElement>();

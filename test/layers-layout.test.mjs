@@ -42,7 +42,8 @@ test('scrolled hit testing follows visible rows and excludes clipped areas, gaps
   assert.equal(pickLayerRow(layout, { x: viewport.x + viewport.width - 4, y: viewport.y + 10 }), undefined);
   const { first, end } = visibleLayerRange(layout);
   assert.equal(first, 0);
-  assert.equal(end, 8);
+  assert.equal(end, 7);
+  assert.equal(pickLayerRow(layout, { x: viewport.x + 10, y: viewport.y + viewport.height - 1 }), end - 1);
   assert.ok(layerRowBounds(layout, first).y < viewport.y);
   assert.ok(layerRowBounds(layout, end - 1).y + 32 > viewport.y + viewport.height);
 });
@@ -152,8 +153,9 @@ test('drag edge scrolling accelerates toward the edge and stops outside rows or 
   assert.equal(layerDragScrollVelocity(top, { x, y: viewport.y + 1 }), 0);
   const bottom = layoutLayers(1280, 720, 100, 1e6);
   assert.equal(layerDragScrollVelocity(bottom, { x, y: viewport.y + viewport.height - 1 }), 0);
-  const short = layoutLayers(1280, 260, 100, 100);
+  const short = layoutLayers(1280, 300, 100, 100);
   const shortViewport = short.scroll.viewport;
+  assert.equal(shortViewport.height, 32);
   assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 4 }) < 0);
   assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height * 3 / 4 }) > 0);
   assert.equal(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 2 }), 0);
