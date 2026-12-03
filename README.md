@@ -1,7 +1,11 @@
 # Renderer playground
 
-Vite, TypeScript, and WebGPU. A full-window canvas renders a small scene:
-a blue background gradient, two bordered rounded rectangles, and a gradient outline.
+Vite, TypeScript, and WebGPU. The editor opens with **Prism**, an editable music-player
+design: gradient album artwork, typography, a track list, and a refractive glass playback bar.
+Drag **Glass playback bar** across the artwork and lettering to see the real backdrop bend;
+its own text and icons stay sharp above the glass. Playback controls are editable artwork.
+The scene starts unselected, fitted beside the inspector, with five named frames collapsed
+in Layers. Double-click a frame to edit its contents, or expand it in Layers.
 The editor supports rectangles, text, and icons from the shared catalogue.
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
@@ -35,7 +39,8 @@ the shape's full transform. Lighting is fixed, so identical frames stay identica
 Each glass shape snapshots the full canvas behind it and starts another render pass;
 this demo favors correct overlapping layers over performance with hundreds of lenses.
 Reloading restores the demo, and **Reset** restores its initial scene through the usual
-undo history. Leave off `?demo=glass` to open the original example.
+undo history. Leave off `?demo=glass` to open Prism. Reset restores Prism's original
+document and opening camera; the zoom percentage button still returns to 100%.
 
 Use the **Editor / Icons / Components** icon buttons in the floating top-left glass toolbar to switch screens; hover
 to see their labels or use Left/Right while focused to switch. Its hit areas meet without gaps,
@@ -57,6 +62,10 @@ The component list and its compact picker also use shared, editable Lucide icons
 | Select | [chevrons-up-down](https://lucide.dev/icons/chevrons-up-down) |
 | Accordion | [list-collapse](https://lucide.dev/icons/list-collapse) |
 | Numeric Field | [hash](https://lucide.dev/icons/hash) |
+
+Prism's playback artwork also uses editable Lucide [pause](https://lucide.dev/icons/pause),
+[skip-back](https://lucide.dev/icons/skip-back), [skip-forward](https://lucide.dev/icons/skip-forward),
+[volume-2](https://lucide.dev/icons/volume-2), and [grip-vertical](https://lucide.dev/icons/grip-vertical) icons.
 
 Scroll with the wheel, arrow keys, Page Up/Down, or Home/End in shorter windows.
 Click a catalog card to edit its path anchors and Bézier handles on a fixed fitted

@@ -131,6 +131,40 @@ function animatedFixture(t) {
   };
 }
 
+test('an opening camera is copied once, restored by reset, and not reapplied on later viewport changes', (t) => {
+  const initialCamera = { x: 120, y: 80, zoom: 0.5 };
+  const { editor, view, surface, wheel } = fixture(t, initialScene, { initialCamera });
+  assert.deepEqual(editor.camera, initialCamera);
+  assert.notEqual(editor.camera, initialCamera);
+  assert.deepEqual(view.selectedIds, []);
+  assert.equal(view.state.canUndo, false);
+  assert.deepEqual(editor.scene, initialScene);
+  initialCamera.x = 999;
+  assert.equal(editor.camera.x, 120, 'the caller cannot mutate the live camera through its initial value');
+
+  view.actions.select('shape');
+  view.actions.duplicate();
+  wheel(200, 200, { deltaX: 10, deltaY: 20 });
+  const panned = { x: 110, y: 60, zoom: 0.5 };
+  assert.deepEqual(editor.camera, panned);
+  view.actions.reset();
+  assert.deepEqual(editor.scene, initialScene);
+  assert.deepEqual(editor.camera, { x: 120, y: 80, zoom: 0.5 });
+  view.actions.undo();
+  assert.equal(editor.scene.children.length, 2);
+  assert.deepEqual(editor.camera, { x: 120, y: 80, zoom: 0.5 }, 'document undo does not restore camera history');
+  wheel(200, 200, { deltaX: 10, deltaY: 20 });
+  assert.deepEqual(editor.camera, panned);
+  surface.clientWidth = 1400;
+  surface.clientHeight = 1000;
+  editor.updateMotion();
+  editor.setActive(false);
+  editor.setActive(true);
+  assert.deepEqual(editor.camera, panned, 'resizing and screen changes do not refit the document');
+  view.actions.resetZoom();
+  assert.equal(editor.camera.zoom, 1, 'reset zoom retains its 100 percent semantics');
+});
+
 test('layer font edits retain fixed bounds, cancel drafts and undo a family change with its weight clamp', (t) => {
   const text = { type: 'text', id: 'text', x: 310, y: 100, width: 100, height: 30, sizing: 'fixed',
     text: 'Sample', fontSize: 16, fill: initialScene.background };

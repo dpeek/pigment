@@ -1,11 +1,12 @@
 import './style.css';
-import { scene } from './example-scene';
+import { EXAMPLE_SCENE_BOUNDS, scene } from './example-scene';
 import { createLiquidGlassScene } from './liquid-glass-scene';
 import { createRenderer } from './renderer';
 import { createFrameClock } from './core/frame-clock';
 import { createMotion } from './core/motion';
 import { observeFrameInputs } from './app-invalidation';
 import { createEditor } from './editor/editor';
+import { initialSceneCamera } from './editor/initial-camera';
 import { createIconCatalog } from './screens/icon-catalog';
 import { createIconEditor } from './screens/icon-editor';
 import { createComponentsScreen } from './screens/components';
@@ -83,8 +84,13 @@ async function start(): Promise<void> {
   motion.setReducedMotion(preference.matches);
   preference.addEventListener('change', () => motion.setReducedMotion(preference.matches), { signal: events.signal });
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
-  const editor = createEditor(canvas, params.get('demo') === 'glass'
-    ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene, { motion, clock });
+  const glassDemo = params.get('demo') === 'glass';
+  const editor = createEditor(canvas, glassDemo
+    ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene, {
+      motion, clock,
+      initialCamera: glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
+      initialCollapsedFrameIds: glassDemo ? undefined : scene.children.filter((node) => node.type === 'frame').map((node) => node.id),
+    });
   const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }), undefined, motion);
   const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }), motion);
   const components = createComponentsScreen(componentsScreen, (page) => navigate({ screen: 'components', page }), motion);

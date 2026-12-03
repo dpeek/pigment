@@ -85,13 +85,13 @@ test('catalog native hit areas and paint clip move together when navigation padd
 });
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 45);
+  assert.equal(iconIds.length, 50);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
   for (const id of iconIds) {
     const source = iconCatalog[id];
-    assert.match(id, /^[a-z]+(?:-[a-z]+)*$/);
+    assert.match(id, /^[a-z]+(?:-[a-z0-9]+)*$/);
     assert.equal(source.kind, 'path', `${id} still uses an SVG source`);
     assert.equal(isValidVectorGraphic(source.graphic), true, `${id} has invalid geometry`);
     keys.add(vectorGraphicKey(source.graphic));
@@ -133,6 +133,7 @@ test('catalog icons preserve their viewBox and independently painted round strok
     'handles-free': 5, 'handles-aligned': 5, 'handles-mirrored': 5,
     pen: 4, colors: 4, components: 4,
     'case-sensitive': 4, 'square-mouse-pointer': 2, 'chevrons-up-down': 2, 'list-collapse': 5, hash: 4,
+    pause: 2, 'skip-back': 2, 'skip-forward': 2, 'volume-2': 3, 'grip-vertical': 6,
   };
   for (const id of iconIds) {
     const graphic = iconCatalog[id].graphic;

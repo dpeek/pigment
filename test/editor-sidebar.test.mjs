@@ -65,7 +65,7 @@ function emit(target, type, extra = {}) {
   target.dispatchEvent(event); return event;
 }
 
-function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width: 200, height: 120, cornerRadius: 10 }], clocked = false, motion) {
+function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width: 200, height: 120, cornerRadius: 10 }], clocked = false, motion, options = {}) {
   setMaxListeners(1000);
   const body = new ElementStub('body');
   const element = (id) => descendants(body).find((candidate) => candidate.id === id);
@@ -113,7 +113,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
     requestFrame: requestAnimationFrame, cancelFrame: cancelAnimationFrame,
     now: performance.now.bind(performance), setTimer: setTimeout, clearTimer: clearTimeout,
   }) : undefined;
-  const editor = createEditor(surface, scene, { clock, motion });
+  const editor = createEditor(surface, scene, { ...options, clock, motion });
   const pointer = (type, x, y, extra = {}) => emit(surface, type, {
     clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1,
     pointerId: 1, isPrimary: true, shiftKey: false, ctrlKey: false, metaKey: false, ...extra,
@@ -544,8 +544,8 @@ function treeFixture(t, children = [orderingShapes('x')[0], {
     type: 'frame', id: 'frame', x: 0, y: 0, width: 240, height: 180,
     transform: { a: 1, b: 0, c: 0, d: 1, tx: 200, ty: 100 },
     children: orderingShapes('abc'),
-  }, orderingShapes('z')[0]]) {
-  const fixture = setup(t, children);
+  }, orderingShapes('z')[0]], options = {}) {
+  const fixture = setup(t, children, false, undefined, options);
   const { editor, element, surface } = fixture;
   const row = (id) => element('editor-layers').children.find((row) => row.dataset.layerId === id);
   const ids = () => element('editor-layers').children.map((row) => row.dataset.layerId);
@@ -570,6 +570,34 @@ function assertWorldGeometry(scene, expected) {
 
 const reparentFrame = (id, children, transform = { a: 1, b: 0, c: 0, d: 1, tx: 200, ty: 100 }) => ({
   type: 'frame', id, x: 0, y: 0, width: 240, height: 180, transform, children,
+});
+
+test('opening frame collapse is seeded once and selecting a hidden child still reveals its ancestors', (t) => {
+  const initialCollapsedFrameIds = ['frame'];
+  const { editor, element, row, ids, surface } = treeFixture(t, undefined, { initialCollapsedFrameIds });
+  assert.deepEqual(ids(), ['z', 'frame', 'x']);
+  assert.equal(row('frame').attributes.get('aria-expanded'), 'false');
+  initialCollapsedFrameIds.length = 0;
+  void editor.overlay;
+  assert.deepEqual(ids(), ['z', 'frame', 'x'], 'later option mutations do not replace UI state');
+
+  row('frame').focus();
+  emit(row('frame'), 'keydown', { key: 'ArrowRight' });
+  assert.deepEqual(ids(), ['z', 'frame', 'c', 'b', 'a', 'x']);
+  emit(element('editor-reset'), 'click');
+  editor.setActive(false);
+  editor.setActive(true);
+  void editor.overlay;
+  assert.equal(row('frame').attributes.get('aria-expanded'), 'true', 'reset and screen changes do not reapply opening collapse');
+
+  row('frame').focus();
+  emit(row('frame'), 'keydown', { key: 'ArrowLeft' });
+  assert.equal(row('c'), undefined);
+  emit(surface, 'dblclick', { clientX: 350, clientY: 250, button: 0 });
+  assert.equal(surface.dataset.selectedId, 'c');
+  assert.equal(row('frame').attributes.get('aria-expanded'), 'true');
+  assert.equal(row('c').attributes.get('aria-selected'), 'true');
+  assert.equal(element('editor-undo').disabled, true, 'opening and revealing groups do not alter the document');
 });
 
 test('frames expose an expandable indented layer tree with keyboard disclosure and visible-row ranges', (t) => {

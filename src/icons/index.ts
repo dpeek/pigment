@@ -38,6 +38,11 @@ import { squareMousePointerGraphic } from './square-mouse-pointer';
 import { chevronsUpDownGraphic } from './chevrons-up-down';
 import { listCollapseGraphic } from './list-collapse';
 import { hashGraphic } from './hash';
+import { pauseGraphic } from './pause';
+import { skipBackGraphic } from './skip-back';
+import { skipForwardGraphic } from './skip-forward';
+import { volume2Graphic } from './volume-2';
+import { gripVerticalGraphic } from './grip-vertical';
 import { isValidVectorGraphic } from '../core/path';
 import type { VectorGraphic } from '../core/path';
 import type { IconSource } from './types';
@@ -65,6 +70,8 @@ const sources = {
   pen: path(penGraphic), colors: path(colorsGraphic), components: path(componentsGraphic),
   'case-sensitive': path(caseSensitiveGraphic), 'square-mouse-pointer': path(squareMousePointerGraphic),
   'chevrons-up-down': path(chevronsUpDownGraphic), 'list-collapse': path(listCollapseGraphic), hash: path(hashGraphic),
+  pause: path(pauseGraphic), 'skip-back': path(skipBackGraphic), 'skip-forward': path(skipForwardGraphic),
+  'volume-2': path(volume2Graphic), 'grip-vertical': path(gripVerticalGraphic),
 };
 
 export const iconCatalog: Readonly<typeof sources> = sources;

@@ -1,0 +1,99 @@
+<div id="pigment-chromatic-concept" aria-label="Pigment chromatic study concept">
+  <div class="pc-poster" aria-label="Editable poster concept with overlapping color forms and a movable glass lens">
+    <header class="pc-masthead"><span>Pigment.</span><span>Material studies<br>Volume 001</span></header>
+    <div class="pc-type"><span>Light,</span><span>in layers.</span></div>
+    <div class="pc-art" aria-hidden="true">
+      <div class="pc-sun"></div>
+      <div class="pc-ribbon"></div>
+      <div class="pc-outline"></div>
+    </div>
+    <button class="pc-lens" type="button" aria-label="Glass lens. Drag to move, or use the arrow keys." data-tooltip="Drag the lens · arrow keys also move it"><span class="pc-glint"></span></button>
+    <div class="pc-index" aria-hidden="true">01</div>
+    <footer class="pc-footer"><span class="pc-signature"><i data-lucide="palette" aria-hidden="true"></i> A study in color &amp; light.</span><span class="pc-swatches" aria-label="Apricot, coral and cobalt palette"><b></b><b></b><b></b></span><span>Make something<br>worth looking at.</span></footer>
+  </div>
+</div>
+<style>
+  #pigment-chromatic-concept { width: 100%; color-scheme: light dark; }
+  #pigment-chromatic-concept .pc-poster { --paper: #f1eee6; --ink: #202c40; --coral: #f16d55; --cobalt: #284bc4; position: relative; container-type: inline-size; width: 100%; aspect-ratio: 1.23; min-height: 390px; overflow: hidden; background: var(--paper); color: var(--ink); font-family: Arial, Helvetica, sans-serif; isolation: isolate; }
+  #pigment-chromatic-concept .pc-masthead { position: absolute; inset: 6% 6% auto; display: flex; align-items: start; justify-content: space-between; z-index: 2; }
+  #pigment-chromatic-concept .pc-masthead > :first-child { font-size: clamp(18px, 3.2cqw, 25px); font-weight: 600; letter-spacing: -.8px; }
+  #pigment-chromatic-concept .pc-masthead > :last-child { font-size: clamp(11px, 1.65cqw, 13px); line-height: 1.45; text-align: right; }
+  #pigment-chromatic-concept .pc-type { position: absolute; top: 20%; left: 6%; z-index: 2; font-size: clamp(52px, 12.5cqw, 100px); font-weight: 500; line-height: .94; letter-spacing: -.065em; }
+  #pigment-chromatic-concept .pc-type span { display: block; }
+  #pigment-chromatic-concept .pc-art { position: absolute; inset: 0; }
+  #pigment-chromatic-concept .pc-sun { position: absolute; width: 37%; aspect-ratio: 1; border-radius: 50%; left: 12%; top: 46%; background: linear-gradient(145deg, #ffd28f, var(--coral)); transform: rotate(-14deg); box-shadow: 0 12px 35px #a0492820; }
+  #pigment-chromatic-concept .pc-ribbon { position: absolute; width: 25%; height: 53%; border-radius: 999px; left: 55%; top: 28%; transform: rotate(29deg); background: linear-gradient(170deg, #a8b5fb, var(--cobalt)); box-shadow: 0 18px 30px #24367518; }
+  #pigment-chromatic-concept .pc-outline { position: absolute; width: 33%; height: 14%; border: 2px solid transparent; border-radius: 999px; background: linear-gradient(var(--paper),var(--paper)) padding-box, linear-gradient(100deg, #efaf79, #5665bd) border-box; left: 32%; top: 70%; transform: rotate(-18deg); }
+  #pigment-chromatic-concept .pc-lens { position: absolute; z-index: 4; left: 49%; top: 47%; width: 28%; aspect-ratio: 1; padding: 0; border: 1px solid #ffffffa0; border-radius: 50%; background: linear-gradient(140deg, #ffffff30 1%, #ffffff06 42%, #5062880c 75%, #ffffff3b); backdrop-filter: blur(1px) saturate(1.18) contrast(1.035); -webkit-backdrop-filter: blur(1px) saturate(1.18) contrast(1.035); box-shadow: inset 0 2px 2px #ffffffc9, inset 0 -5px 9px #ffffff73, inset 4px 0 9px #ffffff50, inset -5px -2px 9px #36456d20, 0 15px 24px #343b5518, 0 1px 2px #343b5521; cursor: grab; touch-action: none; transform: translate(-50%, -50%); }
+  #pigment-chromatic-concept .pc-lens:active { cursor: grabbing; }
+  #pigment-chromatic-concept .pc-lens:focus-visible { outline: 2px solid #315fff; outline-offset: 5px; }
+  #pigment-chromatic-concept .pc-glint { position: absolute; inset: 5%; border-radius: 50%; border: 1px solid #ffffff25; border-top-color: #ffffff85; border-bottom-color: #ffffff80; transform: rotate(-38deg); pointer-events: none; }
+  #pigment-chromatic-concept .pc-index { position: absolute; right: 6%; bottom: 18%; font-size: clamp(24px, 5cqw, 40px); letter-spacing: -.05em; }
+  #pigment-chromatic-concept .pc-footer { position: absolute; bottom: 5%; left: 6%; right: 6%; display: flex; align-items: center; justify-content: space-between; gap: 14px; font-size: clamp(11px, 1.65cqw, 13px); line-height: 1.45; }
+  #pigment-chromatic-concept .pc-signature { display: flex; align-items: center; gap: 10px; }
+  #pigment-chromatic-concept .pc-signature svg { width: 19px; height: 19px; flex-shrink: 0; }
+  #pigment-chromatic-concept .pc-swatches { display: flex; gap: 5px; }
+  #pigment-chromatic-concept .pc-swatches b { width: 12px; height: 12px; border-radius: 50%; background: #ffd28f; }
+  #pigment-chromatic-concept .pc-swatches b:nth-child(2) { background: var(--coral); }
+  #pigment-chromatic-concept .pc-swatches b:nth-child(3) { background: var(--cobalt); }
+  #pigment-chromatic-concept .pc-footer > :last-child { text-align: right; }
+  @media (max-width: 420px) { #pigment-chromatic-concept .pc-swatches { display: none; } #pigment-chromatic-concept .pc-signature { max-width: 145px; gap: 6px; } #pigment-chromatic-concept .pc-type { top: 23%; } #pigment-chromatic-concept .pc-ribbon { width: 29%; top: 32%; height: 46%; } }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('pigment-chromatic-concept');
+  const poster = root.querySelector('.pc-poster');
+  const lens = root.querySelector('.pc-lens');
+  const saved = window.openai?.widgetState?.privateContent;
+  const state = { x: 49, y: 47, lensSize: 28 };
+  function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+  function apply(value) {
+    if (value && typeof value === 'object') {
+      for (const key of ['x', 'y', 'lensSize']) {
+        if (typeof value[key] === 'number' && Number.isFinite(value[key])) state[key] = value[key];
+      }
+    }
+    state.lensSize = clamp(state.lensSize, 22, 38);
+    state.x = clamp(state.x, 20, 80);
+    state.y = clamp(state.y, 25, 76);
+    lens.style.left = `${state.x}%`;
+    lens.style.top = `${state.y}%`;
+    lens.style.width = `${state.lensSize}%`;
+  }
+  function save() {
+    if (window.openai?.setWidgetState) window.openai.setWidgetState({modelContent: { concept: 'Chromatic study', lensSize: state.lensSize }, privateContent: {...state}}).catch(() => {});
+  }
+  apply(saved);
+  let drag = null;
+  lens.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, startX: state.x, startY: state.y };
+    lens.setPointerCapture(event.pointerId);
+  });
+  lens.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    const bounds = poster.getBoundingClientRect();
+    apply({ x: drag.startX + (event.clientX - drag.x) / bounds.width * 100, y: drag.startY + (event.clientY - drag.y) / bounds.height * 100 });
+  });
+  function endDrag() { if (!drag) return; drag = null; save(); }
+  lens.addEventListener('pointerup', endDrag);
+  lens.addEventListener('pointercancel', endDrag);
+  lens.addEventListener('lostpointercapture', endDrag);
+  lens.addEventListener('keydown', event => {
+    const moves = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2], ArrowDown: [0, 2] };
+    const move = moves[event.key];
+    if (!move) return;
+    event.preventDefault();
+    apply({ x: state.x + move[0], y: state.y + move[1] });
+    save();
+  });
+  window.addEventListener('openai:set_globals', event => {
+    const restored = event.detail?.globals?.widgetState?.privateContent;
+    if (restored) apply(restored);
+  });
+  if (globalThis.Tweak) {
+    const tweak = new Tweak({ container: root, onChange: () => { apply(); save(); } });
+    tweak.addSlider(state, 'lensSize', { label: 'Lens size', min: 22, max: 38, unit: '%' });
+  }
+})();
+</script>

@@ -1,0 +1,142 @@
+<div id="pigment-listening-concept" class="viz-dotted-background" aria-label="Prism listening room concept">
+  <div class="pl-window" aria-label="Music player UI design">
+    <header class="pl-header"><span class="pl-brand"><span class="pl-mark"></span>prism</span><span class="pl-section">Listening room</span><i data-lucide="more-horizontal" aria-hidden="true"></i></header>
+    <div class="pl-heading"><span class="pl-eyebrow">A LITTLE SPACE TO SLOW DOWN</span><h2>Easier afternoons.</h2></div>
+    <div class="pl-content">
+      <div class="pl-cover" aria-label="Afterglow album artwork, coral sun and lilac capsule on blue">
+        <div class="pl-orb"></div><div class="pl-band"></div><div class="pl-ring"></div>
+        <span class="pl-cover-top">COLOUR THEORY</span><span class="pl-cover-title">After<br>glow.</span><span class="pl-cover-bottom">CT—001 &nbsp; / &nbsp; STEREO</span>
+      </div>
+      <div class="pl-queue" aria-label="Album track list">
+        <div class="pl-album"><span class="pl-eyebrow">ALBUM · 2026</span><h3>Colour Theory</h3><p>Warm sounds. Clear head.</p></div>
+        <div class="pl-track pl-current"><span class="pl-track-no">01</span><span><b>Soft focus</b><small>Colour Theory</small></span><span class="pl-duration">3:42</span></div>
+        <div class="pl-track"><span class="pl-track-no">02</span><span><b>Glasshouse</b><small>Colour Theory</small></span><span class="pl-duration">4:18</span></div>
+        <div class="pl-track"><span class="pl-track-no">03</span><span><b>Slow motion</b><small>Colour Theory</small></span><span class="pl-duration">3:56</span></div>
+        <div class="pl-track"><span class="pl-track-no">04</span><span><b>Afterimage</b><small>Colour Theory</small></span><span class="pl-duration">5:09</span></div>
+      </div>
+    </div>
+    <div class="pl-bottom"><span>STUDIO SELECTION / 01</span><span>4 tracks · 17 min</span></div>
+    <div class="pl-player" aria-label="Movable glass playback bar">
+      <button type="button" class="pl-drag" aria-label="Move glass bar. Drag, or use arrow keys." data-tooltip="Drag the glass over the UI"><i data-lucide="grip-vertical" aria-hidden="true"></i></button>
+      <div class="pl-playing"><span class="pl-mini-art"></span><span><b>Soft focus</b><small>Colour Theory</small></span></div>
+      <div class="pl-transport"><span class="pl-skip" aria-hidden="true"><i data-lucide="skip-back"></i></span><button class="pl-play cursor-interaction" type="button" aria-label="Pause preview" aria-pressed="true"><span class="pl-pause-symbol"><i data-lucide="pause" aria-hidden="true"></i></span><span class="pl-play-symbol" hidden><i data-lucide="play" aria-hidden="true"></i></span></button><span class="pl-skip" aria-hidden="true"><i data-lucide="skip-forward"></i></span></div>
+      <div class="pl-volume"><i data-lucide="volume-2" aria-hidden="true"></i><input type="range" min="0" max="100" value="66" aria-label="Preview volume"></div>
+    </div>
+  </div>
+</div>
+<style>
+  #pigment-listening-concept { padding: 26px 20px; color-scheme: light dark; }
+  #pigment-listening-concept * { box-sizing: border-box; }
+  #pigment-listening-concept .pl-window { --pl-paper: light-dark(#f5f4f0, #24272d); --pl-ink: light-dark(#242b36, #eeedf0); --pl-muted: light-dark(#68717c, #a9adb7); --pl-line: light-dark(#252c3812, #ffffff0d); --pl-selection: light-dark(#eae9e5, #ffffff06); --pl-glass: light-dark(#ffffff29, #ffffff0f); --pl-glass-blur: 1px; position: relative; width: 100%; max-width: 696px; margin: 0 auto; padding: 28px 30px 30px; background: var(--pl-paper); color: var(--pl-ink); border-radius: 26px; box-shadow: 0 12px 32px #161d3020, 0 1px 2px #161d3010; font-family: Arial, Helvetica, sans-serif; }
+  #pigment-listening-concept .pl-header { display: flex; align-items: center; gap: 22px; font-size: 12px; }
+  #pigment-listening-concept .pl-header > svg { margin-left: auto; width: 19px; height: 19px; }
+  #pigment-listening-concept .pl-brand { display: inline-flex; gap: 9px; align-items: center; font-weight: 600; letter-spacing: -.7px; font-size: 21px; }
+  #pigment-listening-concept .pl-mark { width: 17px; height: 17px; border-radius: 50%; background: linear-gradient(135deg, #f6c89d, #b1a0e4); }
+  #pigment-listening-concept .pl-section { color: var(--pl-muted); }
+  #pigment-listening-concept .pl-heading { margin: 35px 0 23px; }
+  #pigment-listening-concept .pl-eyebrow { color: var(--pl-muted); font-size: 10px; letter-spacing: 1.35px; line-height: 1.5; }
+  #pigment-listening-concept .pl-heading h2 { margin: 8px 0 0; font-size: clamp(27px, 5vw, 36px); line-height: 1.12; font-weight: 500; letter-spacing: -1.2px; }
+  #pigment-listening-concept .pl-content { display: grid; grid-template-columns: 1.04fr 1fr; gap: 26px; }
+  #pigment-listening-concept .pl-cover { position: relative; overflow: hidden; align-self: start; width: 100%; aspect-ratio: .86; border-radius: 12px; background: linear-gradient(150deg, #143e86, #192e69); color: #fff8ed; }
+  #pigment-listening-concept .pl-orb { position: absolute; width: 73%; aspect-ratio: 1; border-radius: 50%; left: 7%; top: 18%; background: linear-gradient(145deg, #ffdc9b, #ec735a); }
+  #pigment-listening-concept .pl-band { position: absolute; width: 32%; height: 56%; border-radius: 999px; left: 53%; top: 34%; background: linear-gradient(150deg, #e9d6ff, #8b7de1); transform: rotate(26deg); }
+  #pigment-listening-concept .pl-ring { position: absolute; width: 53%; height: 15%; border-radius: 999px; border: 1px solid #ffe9d99c; left: 19%; top: 72%; transform: rotate(-23deg); }
+  #pigment-listening-concept .pl-cover-top { position: absolute; top: 8%; left: 9%; font-size: 10px; letter-spacing: 1.8px; }
+  #pigment-listening-concept .pl-cover-title { position: absolute; top: 32%; left: 9%; font-size: clamp(34px, 6vw, 56px); font-weight: 500; letter-spacing: -2.6px; line-height: .94; }
+  #pigment-listening-concept .pl-cover-bottom { position: absolute; bottom: 8%; left: 9%; font-size: 10px; letter-spacing: 1.2px; }
+  #pigment-listening-concept .pl-album { padding: 0 4px 14px; }
+  #pigment-listening-concept .pl-album h3 { margin: 7px 0 6px; font-size: 21px; letter-spacing: -.6px; font-weight: 500; line-height: 1.2; }
+  #pigment-listening-concept .pl-album p { margin: 0; font-size: 12px; color: var(--pl-muted); line-height: 1.5; }
+  #pigment-listening-concept .pl-track { display: flex; align-items: center; gap: 11px; min-height: 57px; padding: 10px 9px; border-radius: 8px; border-bottom: 1px solid var(--pl-line); }
+  #pigment-listening-concept .pl-current { background: var(--pl-selection); }
+  #pigment-listening-concept .pl-track-no { font-size: 11px; color: var(--pl-muted); font-variant-numeric: tabular-nums; }
+  #pigment-listening-concept .pl-track b, #pigment-listening-concept .pl-playing b { display: block; font-size: 12px; line-height: 1.4; font-weight: 500; }
+  #pigment-listening-concept .pl-track small, #pigment-listening-concept .pl-playing small { display: block; margin-top: 3px; font-size: 10px; color: var(--pl-muted); line-height: 1.3; }
+  #pigment-listening-concept .pl-duration { margin-left: auto; font-size: 11px; color: var(--pl-muted); font-variant-numeric: tabular-nums; }
+  #pigment-listening-concept .pl-bottom { display: flex; justify-content: space-between; gap: 16px; margin-top: 27px; font-size: 10px; color: var(--pl-muted); letter-spacing: .6px; }
+  #pigment-listening-concept .pl-player { position: absolute; z-index: 3; left: 6%; right: 6%; bottom: 90px; min-height: 76px; border-radius: 999px; display: flex; align-items: center; gap: 16px; padding: 13px 19px 13px 12px; color: var(--pl-ink); border: 1px solid light-dark(#ffffffb5, #ffffff38); background: linear-gradient(125deg, #ffffff28, #ffffff04 48%, #ffffff13), var(--pl-glass); backdrop-filter: blur(var(--pl-glass-blur)) saturate(1.2); -webkit-backdrop-filter: blur(var(--pl-glass-blur)) saturate(1.2); box-shadow: inset 0 1px 1px #ffffffa0, inset 0 -3px 5px #ffffff35, inset 2px 0 8px #ffffff27, 0 10px 24px #1224441d, 0 1px 3px #12244415; transform: translate(var(--pl-shift-x, 0px), var(--pl-shift-y, 0px)); }
+  #pigment-listening-concept .pl-drag { flex-shrink: 0; align-self: stretch; display: grid; place-items: center; width: 25px; min-height: 44px; padding: 0; border: 0; background: transparent; color: light-dark(#37455e, #e8edff); cursor: grab; touch-action: none; border-radius: 12px; }
+  #pigment-listening-concept .pl-drag:active { cursor: grabbing; }
+  #pigment-listening-concept .pl-drag svg { width: 15px; height: 15px; }
+  #pigment-listening-concept .pl-playing { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; color: light-dark(#1e2c44, #fff); }
+  #pigment-listening-concept .pl-playing small { color: light-dark(#394c69, #e2e5ef); }
+  #pigment-listening-concept .pl-mini-art { flex: 0 0 36px; height: 36px; border-radius: 8px; background: linear-gradient(125deg, #f8ba8c, #b4a8e5 54%, #456cb1); box-shadow: 0 2px 4px #101d3020; }
+  #pigment-listening-concept .pl-transport { display: flex; align-items: center; gap: 13px; }
+  #pigment-listening-concept .pl-skip { display: grid; place-items: center; }
+  #pigment-listening-concept .pl-skip svg { width: 17px; height: 17px; }
+  #pigment-listening-concept .pl-play { width: 44px; height: 44px; border-radius: 50%; border: 0; background: light-dark(#fcfcf5f0, #ececf4f0); color: #293245; padding: 0; display: grid; place-items: center; box-shadow: 0 2px 6px #14223b16; }
+  #pigment-listening-concept .pl-play span { display: grid; place-items: center; }
+  #pigment-listening-concept [hidden] { display: none !important; }
+  #pigment-listening-concept .pl-play svg { width: 19px; height: 19px; }
+  #pigment-listening-concept .pl-volume { display: flex; align-items: center; gap: 8px; margin-left: 2px; }
+  #pigment-listening-concept .pl-volume svg { width: 17px; height: 17px; flex: 0 0 17px; }
+  #pigment-listening-concept .pl-volume input { width: 65px; accent-color: light-dark(#314561, #f0f2f9); height: 22px; margin: 0; }
+  @media (max-width: 600px) { #pigment-listening-concept { padding: 20px 10px; } #pigment-listening-concept .pl-window { padding: 22px; } #pigment-listening-concept .pl-content { gap: 18px; } #pigment-listening-concept .pl-player { gap: 8px; padding: 10px; } #pigment-listening-concept .pl-mini-art, #pigment-listening-concept .pl-volume { display: none; } #pigment-listening-concept .pl-transport { gap: 9px; } }
+  @media (max-width: 440px) { #pigment-listening-concept .pl-content { grid-template-columns: 1fr; } #pigment-listening-concept .pl-cover { aspect-ratio: 1.05; } #pigment-listening-concept .pl-cover-title { font-size: 56px; } #pigment-listening-concept .pl-queue { margin-top: 2px; } #pigment-listening-concept .pl-header { gap: 16px; } #pigment-listening-concept .pl-heading { margin-top: 28px; } #pigment-listening-concept .pl-player { bottom: 113px; left: 4%; right: 4%; } #pigment-listening-concept .pl-bottom { font-size: 9px; letter-spacing: .2px; } }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('pigment-listening-concept');
+  const panel = root.querySelector('.pl-window');
+  const bar = root.querySelector('.pl-player');
+  const handle = root.querySelector('.pl-drag');
+  const play = root.querySelector('.pl-play');
+  const pauseSymbol = root.querySelector('.pl-pause-symbol');
+  const playSymbol = root.querySelector('.pl-play-symbol');
+  const volume = root.querySelector('.pl-volume input');
+  const state = { x: 0, y: 0, blur: 1, playing: true, volume: 66 };
+  function apply(value) {
+    if (value && typeof value === 'object') {
+      for (const key of ['x', 'y', 'blur', 'volume']) if (Number.isFinite(value[key])) state[key] = value[key];
+      if (typeof value.playing === 'boolean') state.playing = value.playing;
+    }
+    const maxX = Math.max(0, panel.clientWidth * .035);
+    state.x = Math.max(-maxX, Math.min(maxX, state.x));
+    state.y = Math.max(-Math.min(190, panel.clientHeight * .28), Math.min(35, state.y));
+    state.blur = Math.max(0, Math.min(5, state.blur));
+    state.volume = Math.max(0, Math.min(100, state.volume));
+    bar.style.setProperty('--pl-shift-x', `${state.x}px`);
+    bar.style.setProperty('--pl-shift-y', `${state.y}px`);
+    panel.style.setProperty('--pl-glass-blur', `${state.blur}px`);
+    play.setAttribute('aria-pressed', String(state.playing));
+    play.setAttribute('aria-label', state.playing ? 'Pause preview' : 'Play preview');
+    pauseSymbol.hidden = !state.playing;
+    playSymbol.hidden = state.playing;
+    volume.value = String(state.volume);
+  }
+  function save() {
+    if (window.openai?.setWidgetState) window.openai.setWidgetState({ modelContent: { concept: 'Prism listening room', glassBlur: state.blur }, privateContent: {...state} }).catch(() => {});
+  }
+  apply(window.openai?.widgetState?.privateContent);
+  let drag = null;
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: state.x, y: state.y };
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    apply({ x: drag.x + event.clientX - drag.startX, y: drag.y + event.clientY - drag.startY });
+  });
+  function end() { if (!drag) return; drag = null; save(); }
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('lostpointercapture', end);
+  handle.addEventListener('keydown', event => {
+    const move = { ArrowLeft: [-8,0], ArrowRight: [8,0], ArrowUp: [0,-8], ArrowDown: [0,8] }[event.key];
+    if (!move) return;
+    event.preventDefault(); apply({x: state.x + move[0], y: state.y + move[1]}); save();
+  });
+  play.addEventListener('click', () => { apply({playing: !state.playing}); save(); });
+  volume.addEventListener('input', () => apply({volume: Number(volume.value)}));
+  volume.addEventListener('change', save);
+  window.addEventListener('openai:set_globals', event => {
+    const saved = event.detail?.globals?.widgetState?.privateContent;
+    if (saved) apply(saved);
+  });
+  if (globalThis.Tweak) {
+    const tweak = new Tweak({container: root, onChange: () => { apply(); save(); }});
+    tweak.addSlider(state, 'blur', { label: 'Glass blur', min: 0, max: 5, step: .25, unit: 'px' });
+  }
+})();
+</script>

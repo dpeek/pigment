@@ -72,7 +72,12 @@ export type Editor = {
   destroy(): void;
 };
 
-export type EditorOptions = { motion?: Motion; clock?: FrameClock };
+export type EditorOptions = {
+  motion?: Motion;
+  clock?: FrameClock;
+  initialCamera?: Camera;
+  initialCollapsedFrameIds?: readonly string[];
+};
 
 function refreshNodeBounds(node: SceneNode): SceneNode {
   return node.type === 'text' ? refreshTextBounds(node) : node;
@@ -90,7 +95,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   let gesture: Gesture | null = null;
   let propertyEdit: PropertyEdit | null = null;
   let textEdit: { id: string; before: Snapshot; originalText?: string } | null = null;
-  let camera: Camera = { ...DEFAULT_CAMERA };
+  const initialCamera: Camera = { ...(options.initialCamera ?? DEFAULT_CAMERA) };
+  let camera: Camera = { ...initialCamera };
   const zoomMotion = createZoomMotion(options.motion);
   let zoomViewport: { width: number; height: number } | undefined;
   let pan: PanGesture | null = null;
@@ -696,7 +702,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     endPan(false);
     endGesture(false);
     endMarquee(false);
-    camera = { ...DEFAULT_CAMERA };
+    camera = { ...initialCamera };
     tool = 'select';
     initial.children = mapNodes(initial.children, refreshNodeBounds);
     if (JSON.stringify(scene) !== JSON.stringify(initial)) {
