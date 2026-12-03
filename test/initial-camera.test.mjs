@@ -1,54 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_CAMERA, MIN_ZOOM, worldToScreen } from '../src/core/camera.ts';
+import { DEFAULT_CAMERA, MAX_ZOOM, MIN_ZOOM, worldToScreen } from '../src/core/camera.ts';
 import { initialSceneCamera } from '../src/editor/initial-camera.ts';
-import { layoutScreenNavigation } from '../src/app-layout.ts';
-import { layoutEditorTopChrome } from '../src/editor/top-chrome-layout.ts';
-import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
-import { layoutLayers } from '../src/editor/layers-layout.ts';
+import { EXAMPLE_SCENE_BOUNDS } from '../src/example-scene.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { resetTypography, updateTypography } from '../src/ui/typography.ts';
 
-const bounds = { x: 100, y: -50, width: 760, height: 660 };
+const bounds = Object.freeze({ ...EXAMPLE_SCENE_BOUNDS, x: 100, y: -50 });
 const epsilon = 1e-9;
 
-test('the opening camera centers unchanged document geometry beside panels and between toolbars', () => {
-  for (const [width, height] of [[1440, 900], [1280, 720], [768, 800], [560, 720], [559, 720], [472, 805], [390, 720], [1280, 320]]) {
+function assertCentered(camera, width, height) {
+  const center = worldToScreen(camera, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
+  assert.ok(Math.abs(center.x - width / 2) < epsilon);
+  assert.ok(Math.abs(center.y - height / 2) < epsilon);
+}
+
+test('the opening camera centers the scene and fits it within a 24px canvas inset', () => {
+  const inset = 24;
+  for (const [width, height] of [[1440, 900], [560, 720], [559, 720], [390, 844], [280, 740], [1280, 320],
+    [bounds.width + 2 * inset, bounds.height + 2 * inset], [bounds.width * 2 + 2 * inset, bounds.height * 2 + 2 * inset]]) {
     const camera = initialSceneCamera(bounds, width, height);
-    const { toolbarFrame, zoomBounds } = layoutEditorTopChrome(width, height);
-    const navigation = layoutScreenNavigation(width, height, toolbarFrame).bounds;
-    const bottom = Math.min(...layoutToolbar(width, height).panels.map((panel) => panel.y));
-    const inspector = layoutLayers(width, height, 5, 0, width >= 560).panel;
-    const right = inspector.x - 8;
-    const top = Math.max(navigation.y + navigation.height, zoomBounds.y + zoomBounds.height);
+    assertCentered(camera, width, height);
     const upperLeft = worldToScreen(camera, bounds);
     const lowerRight = worldToScreen(camera, { x: bounds.x + bounds.width, y: bounds.y + bounds.height });
-    assert.ok(camera.zoom >= MIN_ZOOM && camera.zoom <= 1);
-    if (width === 390) assert.ok(camera.zoom > 0.35, 'the opening view uses space released by compact panels');
-    assert.ok(upperLeft.x >= toolbarFrame.x - epsilon, `${width}: left edge`);
-    assert.ok(lowerRight.x <= right + epsilon, `${width}: inspector clearance`);
-    assert.ok(upperLeft.y >= top - epsilon, `${width}: top toolbar clearance`);
-    assert.ok(lowerRight.y <= bottom + epsilon, `${width}: bottom toolbar clearance`);
-    assert.ok(Math.abs((upperLeft.x + lowerRight.x) / 2 - (toolbarFrame.x + right) / 2) < epsilon);
-    assert.ok(Math.abs((upperLeft.y + lowerRight.y) / 2 - (top + bottom) / 2) < epsilon);
+    const margins = [upperLeft.x, upperLeft.y, width - lowerRight.x, height - lowerRight.y];
+    assert.ok(margins.every((margin) => margin >= inset - epsilon));
+    assert.ok(Math.abs(Math.min(...margins) - inset) < epsilon,
+      `the scene reaches the inset at ${width} × ${height}`);
   }
 });
 
-test('opening fit respects live chrome metrics, caps enlargement and handles insufficient space', (t) => {
+test('the opening camera is independent of toolbar and inspector metrics', (t) => {
   t.after(resetMetrics);
   t.after(resetTypography);
-  assert.equal(initialSceneCamera(bounds, 2400, 1600).zoom, 1);
   const before = initialSceneCamera(bounds, 1280, 720);
   updateTypography({ baseSize: 28 });
   updateMetric('toolbarPadding', 24);
-  const largerChrome = initialSceneCamera(bounds, 1280, 720);
-  assert.ok(largerChrome.zoom < before.zoom);
-  for (const [width, height] of [[320, 80], [12, 20], [0, 0], [NaN, Infinity]]) {
+  assert.deepEqual(initialSceneCamera(bounds, 1280, 720), before);
+});
+
+test('opening fit obeys the camera zoom limits and handles unusable sizes', () => {
+  for (const [width, height, zoom] of [[12, 20, MIN_ZOOM], [0, 0, MIN_ZOOM], [10000, 10000, MAX_ZOOM]]) {
     const camera = initialSceneCamera(bounds, width, height);
-    assert.ok(Object.values(camera).every(Number.isFinite));
-    assert.equal(camera.zoom, MIN_ZOOM);
+    assert.equal(camera.zoom, zoom);
+    assertCentered(camera, width, height);
   }
+  const invalidViewport = initialSceneCamera(bounds, NaN, Infinity);
+  assert.ok(Object.values(invalidViewport).every(Number.isFinite));
+  assert.equal(invalidViewport.zoom, MIN_ZOOM);
   assert.deepEqual(initialSceneCamera({ ...bounds, width: 0 }, 1280, 720), DEFAULT_CAMERA);
   assert.deepEqual(initialSceneCamera({ ...bounds, x: NaN }, 1280, 720), DEFAULT_CAMERA);
-  assert.deepEqual(bounds, { x: 100, y: -50, width: 760, height: 660 });
 });

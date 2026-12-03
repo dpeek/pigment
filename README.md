@@ -4,8 +4,8 @@ Vite, TypeScript, and WebGPU. The editor opens with **Prism**, an editable music
 design: gradient album artwork, typography, a track list, and a refractive glass playback bar.
 Drag **Glass playback bar** across the artwork and lettering to see the real backdrop bend;
 its own text and icons stay sharp above the glass. Playback controls are editable artwork.
-The scene starts unselected, fitted beside the inspector, with five named frames collapsed
-in Layers. Double-click a frame to edit its contents, or expand it in Layers.
+The player opens centered in the full canvas with a 24 px inset. Layers and Properties float over it.
+The scene starts unselected with five named frames collapsed in Layers. Double-click a frame to edit its contents, or expand it in Layers.
 The editor supports rectangles, text, and icons from the shared catalogue.
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
@@ -65,7 +65,7 @@ The component list and its compact picker also use shared, editable Lucide icons
 
 Prism's playback artwork also uses editable Lucide [pause](https://lucide.dev/icons/pause),
 [skip-back](https://lucide.dev/icons/skip-back), [skip-forward](https://lucide.dev/icons/skip-forward),
-[volume-2](https://lucide.dev/icons/volume-2), and [grip-vertical](https://lucide.dev/icons/grip-vertical) icons.
+and [volume-2](https://lucide.dev/icons/volume-2) icons.
 
 Scroll with the wheel, arrow keys, Page Up/Down, or Home/End in shorter windows.
 Click a catalog card to edit its path anchors and Bézier handles on a fixed fitted

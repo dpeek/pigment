@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { scene, EXAMPLE_SCENE_BOUNDS } from '../src/example-scene.ts';
-import { IDENTITY, compose, transformBounds, translation } from '../src/core/geometry.ts';
+import { IDENTITY, compose, intersectRects, transformBounds, translation } from '../src/core/geometry.ts';
 import { getRectCorners, pickNode, translateNode } from '../src/editor/geometry.ts';
 import { findNode, replaceWorldNodes, resolveScene } from '../src/editor/scene-tree.ts';
 
@@ -35,14 +35,52 @@ test('starter scene uses named editable layers and valid shared icons within its
   }
 });
 
-test('glass samples the finished artwork and track list while playback controls stay above it', () => {
+test('the portrait player stacks four editable tracks below the artwork and glass controls', () => {
+  assert.ok(EXAMPLE_SCENE_BOUNDS.height > EXAMPLE_SCENE_BOUNDS.width);
+  const entries = resolveScene(scene);
+  const worldBounds = (id) => {
+    const { world } = entries.find(({ node }) => node.id === id);
+    return transformBounds(world.transform ?? IDENTITY, world);
+  };
+  const artwork = worldBounds('album-artwork'), playlist = worldBounds('track-list');
+  const glass = worldBounds('playback-glass');
+  assert.ok(playlist.y >= artwork.y + artwork.height);
+  assert.ok(playlist.x < artwork.x + artwork.width && artwork.x < playlist.x + playlist.width);
+  assert.ok(intersectRects(artwork, glass), 'the lens has album artwork behind it');
+  assert.ok(glass.y + glass.height / 2 > artwork.y + artwork.height / 2);
+  assert.ok(glass.y + glass.height <= playlist.y);
+
+  const tracks = findNode(scene, 'track-list');
+  const items = resolveScene({ ...scene, children: tracks.children }).map(({ node }) => node);
+  assert.ok(!items.some((node) => node.type === 'rect' && node.width > playlist.width / 2 && node.height <= 2),
+    'track rows have no horizontal divider lines');
+  assert.equal(items.filter((node) => /^track-\d+-title$/.test(node.id)).length, 4);
+  let previousBottom = playlist.y;
+  for (let track = 1; track <= 4; track++) {
+    const row = items.filter((node) => node.id.startsWith(`track-${track}-`));
+    const title = row.find((node) => node.id.endsWith('-title'));
+    const duration = row.find((node) => node.id.endsWith('-duration'));
+    assert.ok(title?.type === 'text' && title.text.trim());
+    assert.ok(duration?.type === 'text' && /^\d+:\d{2}$/.test(duration.text));
+    const labels = row.filter((node) => node.type === 'text').map((node) => {
+      const bounds = worldBounds(node.id);
+      // Auto-width text has a one-pixel placeholder until fonts load. Reserve a line for its ink.
+      return { ...bounds, height: Math.max(bounds.height, node.fontSize) };
+    });
+    assert.ok(labels.every((label) => inside(playlist, label) && label.y >= previousBottom));
+    previousBottom = Math.max(...labels.map((label) => label.y + label.height));
+  }
+});
+
+test('glass samples the finished artwork while its editable playback controls stay above it', () => {
   const entries = resolveScene(scene);
   const ids = entries.map(({ node }) => node.id);
   const glass = entries.filter(({ node }) => node.type === 'rect' && node.fill?.type === 'liquid-glass');
   assert.equal(glass.length, 1, 'the composition needs one actual refractive surface');
   const glassIndex = ids.indexOf(glass[0].node.id);
-  for (const id of ['album-title', 'album-ribbon', 'track-4-title', 'track-4-divider']) {
-    assert.ok(ids.indexOf(id) < glassIndex, `${id} is available in the backdrop`);
+  for (const id of ['album-title', 'album-ribbon', 'track-4-title']) {
+    const index = ids.indexOf(id);
+    assert.ok(index >= 0 && index < glassIndex, `${id} is available in the backdrop`);
   }
   const playback = findNode(scene, 'glass-player');
   assert.equal(playback.type, 'frame');
