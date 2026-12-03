@@ -2,70 +2,105 @@ import type { Rect } from '../core/geometry.ts';
 import type { Color } from '../core/color.ts';
 import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons/index.ts';
+import { measureFontBox } from '../text-metrics.ts';
 import { themeColor } from '../theme.ts';
 import type { UiOverlay } from '../ui.ts';
-import { uiMetrics } from './metrics.ts';
+import { resolveButtonSize } from './button-size.ts';
+import type { ButtonSize } from './button-size.ts';
+import type { InteractionFills } from './interaction-fill.ts';
+import { minimumControlSize, paddedControlHeight, uiMetrics } from './metrics.ts';
+import { fitLabel, measureText } from './text.ts';
+import type { ControlLabelStyle } from './typography.ts';
 
-export const BUTTON_FONT = '500 12px system-ui, sans-serif';
+export { createInteractionFills as createButtonMotion } from './interaction-fill.ts';
 
 export type ButtonState = {
   hovered?: boolean;
   pressed?: boolean;
+  /** The host wants a visible focus indicator, including a pinned preview. */
   focused?: boolean;
   selected?: boolean;
   disabled?: boolean;
 };
 
-export type ButtonProps = {
-  id: string;
-  bounds: Rect;
+export type ButtonContent = {
   icon?: IconId;
   text?: string;
-  /** Width measured with BUTTON_FONT, before scaling; required for exact icon/text centering. */
-  textWidth?: number;
+  size?: ButtonSize;
   iconSize?: number;
+  /** A fixed label style for chrome with an independent type hierarchy. */
+  labelStyle?: ControlLabelStyle;
+};
+
+/** Natural size in CSS pixels. A single line spans its cap edge to alphabetic baseline. */
+export function measureButton({ icon, text, size = 'medium', iconSize: iconSizeOverride, labelStyle }: ButtonContent) {
+  const style = resolveButtonSize(size, labelStyle);
+  const font = style.font;
+  const iconSize = icon ? Math.max(0, iconSizeOverride ?? style.iconSize) : 0;
+  const gap = iconSize > 0 && text ? style.gap : 0;
+  const textWidth = text ? measureText(text, font) : 0;
+  const capHeight = text ? measureFontBox(font).capHeight : 0;
+  const height = paddedControlHeight(Math.max(iconSize, capHeight), style.paddingY);
+  const width = text ? Math.max(minimumControlSize, Math.ceil(iconSize + gap + textWidth + 2 * style.paddingX)) : height;
+  return { width, height, textWidth, font, capHeight, iconSize, gap };
+}
+
+export type ButtonProps = ButtonContent & {
+  id: string;
+  bounds: Rect;
+  /** Live hosts own presentation state for their stable button IDs. */
+  motion?: InteractionFills;
+  /** Reuse the measurement that determined these bounds. */
+  measurement?: ReturnType<typeof measureButton>;
   cornerRadius?: number;
-  /** Fixed-size hosts can preserve content size independently of the preferred control height. */
+  /** Override the default icon scale in a constrained host. */
   contentScale?: number;
 };
 
 export type ButtonColors = Record<'surface' | 'hover' | 'pressed' | 'accent' | 'text', Color>;
 
-/** Visuals only: callers own events and supply measurements, state and semantic content. */
-export function renderButton(props: ButtonProps, state: ButtonState = {}, colors: ButtonColors = {
+const buttonColors: ButtonColors = {
   surface: themeColor('surface'), hover: themeColor('hover'), pressed: themeColor('pressed'),
   accent: themeColor('accent'), text: themeColor('text'),
-}): UiOverlay {
+};
+
+/** Callers own events and lay out the button using its measured bounds. */
+export function renderButton(props: ButtonProps, state: ButtonState = {}, colors: ButtonColors = buttonColors): UiOverlay {
   const { id, bounds } = props;
   const width = Math.max(0, bounds.width), height = Math.max(0, bounds.height);
-  const scale = Math.max(0, Math.min(1, height / 12, props.contentScale ?? height / uiMetrics.controlHeight));
-  const hasText = !!props.text;
-  const defaultIconSize = hasText ? uiMetrics.inlineIconSize : uiMetrics.iconSize;
-  const iconSize = props.icon ? Math.min(width, height, Math.max(0, props.iconSize ?? defaultIconSize * scale)) : 0;
-  // Text-only buttons need no measurement for centering; the fallback also gives
-  // unmeasured labels a conservative footprint when their owner cannot measure.
-  const textWidth = hasText ? Math.max(0, props.textWidth ?? props.text!.length * 7) * scale : 0;
-  const gap = props.icon && hasText ? uiMetrics.contentGap * scale : 0;
-  const naturalWidth = iconSize + gap + textWidth;
-  const fit = naturalWidth > 0 ? Math.min(1, width / naturalWidth) : 1;
-  const left = bounds.x + (width - naturalWidth * fit) / 2;
-  const fontSize = 12 * scale * fit;
+  const measured = props.measurement ?? measureButton(props);
+  const availableHeight = props.text ? height : Math.min(width, height);
+  const iconScale = props.iconSize !== undefined ? 1
+    : Math.max(0, Math.min(1, props.contentScale ?? availableHeight / measured.height));
+  const iconSize = Math.min(width, height, measured.iconSize * iconScale);
+  // A constrained host can give up its padding before truncating a label.
+  const available = width - iconSize - measured.gap;
+  let label = props.text ?? '';
+  let textWidth = measured.textWidth;
+  if (height < measured.capHeight || height <= 0) label = '';
+  else if (label && textWidth > available) {
+    label = fitLabel(label, available, measured.font);
+    textWidth = label ? measureText(label, measured.font) : 0;
+  }
+  const labelWidth = label ? measured.gap + textWidth : 0;
+  const left = bounds.x + (width - iconSize - labelWidth) / 2;
   const foreground = state.disabled ? { ...colors.text, a: colors.text.a * 0.4 } : colors.text;
-  const background = state.selected ? colors.accent : !state.disabled && state.pressed ? colors.pressed
-    : !state.disabled && state.hovered ? colors.hover : colors.surface;
+  const tone = state.selected ? 'accent' : state.disabled ? 'disabled' : state.pressed ? 'pressed'
+    : state.hovered ? 'hover' : 'surface';
+  const target = colors[tone === 'disabled' ? 'surface' : tone];
+  const background = props.motion?.fill(id, tone, target) ?? target;
   return {
     rectangles: [{ type: 'rect', id, ...bounds,
       cornerRadius: props.cornerRadius ?? uiMetrics.controlRadius,
       fill: { type: 'solid', color: background },
-      stroke: state.focused && !state.disabled ? { width: 2, paint: { type: 'solid', color: colors.text } } : undefined,
+      shadow: state.focused && !state.disabled ? 'focus' : undefined,
     }],
     icons: props.icon && iconSize > 0 ? [{ source: iconCatalog[props.icon],
-      x: left, y: bounds.y + (height - iconSize * fit) / 2,
-      width: iconSize * fit, height: iconSize * fit, color: foreground,
+      x: left, y: bounds.y + (height - iconSize) / 2,
+      width: iconSize, height: iconSize, color: foreground,
     }] : [],
-    labels: hasText && fontSize > 0 ? [{ text: props.text!,
-      font: fontSize === 12 ? BUTTON_FONT : `500 ${fontSize}px system-ui, sans-serif`,
-      x: props.icon ? left + (iconSize + gap + textWidth / 2) * fit : bounds.x + width / 2,
+    labels: label ? [{ text: label, font: measured.font,
+      x: left + iconSize + measured.gap + textWidth / 2,
       y: bounds.y + height / 2, align: 'center', color: foreground,
     }] : [],
   };

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { rotation, scaling } from '../src/core/geometry.ts';
+import { chevronDownGraphic } from '../src/icons/chevron-down.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createRasterRenderer } = await import('../src/raster-renderer.ts');
@@ -18,7 +20,7 @@ async function mockRaster(t, pathBackend = 'canvas') {
     },
     Path2D: class { moveTo() {} lineTo() {} bezierCurveTo() {} closePath() {} },
     GPUBufferUsage: { VERTEX: 1, COPY_DST: 2, UNIFORM: 4, STORAGE: 8 },
-    GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 },
+    GPUTextureUsage: { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4, COPY_SRC: 8 },
   };
   const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
@@ -32,6 +34,10 @@ async function mockRaster(t, pathBackend = 'canvas') {
     createShaderModule: () => ({}),
     createRenderPipelineAsync: async () => ({ getBindGroupLayout: () => ({}) }),
     createBindGroup: () => ({}), createSampler: () => ({}),
+    createCommandEncoder: () => ({
+      beginRenderPass: () => ({ setPipeline() {}, setBindGroup() {}, draw() {}, end() {} }),
+      finish: () => ({}),
+    }),
     createTexture(options) {
       const texture = { size: options.size, bytes: options.size[0] * options.size[1] * 4, destroyed: 0, createView: () => ({}), destroy() { this.destroyed++; } };
       textures.push(texture);
@@ -43,6 +49,7 @@ async function mockRaster(t, pathBackend = 'canvas') {
       return buffer;
     },
     queue: {
+      submit() {},
       copyExternalImageToTexture: (...args) => uploads.push(args),
       writeBuffer: (_buffer, _offset, data, start, length) => writes.push([...data.slice(start, start + length)]),
     },
@@ -77,6 +84,30 @@ test('invalid backing scales clear prepared direct draws instead of replaying st
   renderer.render(pass, 0);
   assert.equal(draws, 1, 'an invalid frame cannot draw the previous direct instance list');
 });
+
+for (const backend of ['canvas', 'slug', 'slug-direct']) {
+  test(`${backend} reuses the 16px accordion chevron through a quarter turn at native and fractional DPR`, async (t) => {
+    const { renderer } = await mockRaster(t, backend);
+    const icon = { ...iconFixture(), width: 16, height: 16, source: { kind: 'path', graphic: chevronDownGraphic } };
+    const uploads = () => {
+      const { raster, slug } = renderer.getStats();
+      return slug ? slug.geometryUploads : raster.cacheEntries;
+    };
+    for (const dpr of [1, 1.25, 1.5, 2]) {
+      renderer.prepare([layer([icon])], dpr, dpr);
+      const warm = uploads();
+      for (let step = 1; step <= 150; step++) {
+        const transform = rotation(-Math.PI * step / 300);
+        renderer.prepare([layer([{ ...icon, transform }])], dpr, dpr);
+        assert.equal(uploads(), warm, `rotation step ${step} at DPR ${dpr}`);
+        assert.equal(renderer.getStats().raster.cacheMisses, 0);
+      }
+    }
+    const warm = uploads();
+    renderer.prepare([layer([{ ...icon, transform: scaling(4) }])], 1, 1);
+    assert.ok(uploads() > warm, 'magnifying the icon still requests finer coverage');
+  });
+}
 
 const CACHE_BUDGET = 32 * 1024 * 1024;
 // Four pixels of padding produce 1020px masks. Eight leave room for cache

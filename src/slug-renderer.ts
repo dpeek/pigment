@@ -239,7 +239,8 @@ export async function createSlugRenderer(device: GPUDevice, cacheBudgetBytes = C
 
   function requestAtScale(sourceKey: string, pixelsPerSourceUnit: number): GeometryRequest {
     // Powers of two let multiple sizes share a prepared path with a known error bound.
-    const tolerance = 2 ** Math.floor(Math.log2(PIXEL_TOLERANCE / pixelsPerSourceUnit));
+    // Rotating at a fixed scale can put the computed singular value a few ULPs above a bucket boundary.
+    const tolerance = 2 ** Math.floor(Math.log2(PIXEL_TOLERANCE / (pixelsPerSourceUnit * (1 - 4 * Number.EPSILON))));
     if (!Number.isFinite(tolerance) || tolerance <= 0) throw new RangeError('Invalid Slug geometry scale.');
     return { sourceKey, tolerance, key: `${sourceKey}|${tolerance}` };
   }

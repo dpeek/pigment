@@ -1,3 +1,4 @@
+import { fontForRole } from '../ui/typography.ts';
 import type { Point, Rect } from '../core/geometry';
 import type { PathHandleMode, VectorGraphic } from '../core/path';
 import { vectorGraphicEditKey } from '../core/path';
@@ -15,14 +16,16 @@ import type { IconId } from '../icons';
 import type { RectNode, Scene } from '../scene';
 import type { UiIcon, UiOverlay, TextLabel } from '../ui';
 import { uiLayers } from '../ui';
-import { PANEL_COLOR, UI_TEXT_COLOR } from '../ui/panel';
+import { UI_TEXT_COLOR } from '../ui/panel';
 import { createActionToolbar } from '../ui/action-toolbar';
+import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { renderIconTile } from '../ui/icon-tile';
 import { createIconPathAppearance } from './icon-path-appearance';
 import { renderIconPen } from './icon-pen-overlay';
 import { draggedIconPoint, iconPointToScreen, layoutIconEditor } from './icon-editor-layout';
 import type { IconEditorAction } from './icon-editor-layout';
 import { themeColor } from '../theme.ts';
+import type { Motion } from '../core/motion.ts';
 
 const BLUE = themeColor('accent');
 const HANDLE = themeColor('accent');
@@ -67,8 +70,9 @@ function line(id: string, from: Point, to: Point, color = HANDLE): RectNode {
 }
 
 /** A fixed-scale path editor whose changes immediately feed the shared icon catalog. */
-export function createIconEditor(surface: HTMLElement, onBack: () => void) {
+export function createIconEditor(surface: HTMLElement, onBack: () => void, motion?: Motion) {
   const events = new AbortController();
+  const backFill = createInteractionFills(motion);
   const scene: Scene = { background: { type: 'solid', color: BACKGROUND }, children: [] };
   const documents = new Map<IconId, DocumentState>();
   let id: IconId = 'select';
@@ -222,7 +226,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
   }
 
   const toolbar = createActionToolbar(surface, {
-    id: 'icon-editor-toolbar', buttons, layout: () => currentLayout().toolbar,
+    id: 'icon-editor-toolbar', buttons, layout: () => currentLayout().toolbar, motion,
     activate, defaultAction: 'snap',
   });
   const back = document.createElement('button');
@@ -239,6 +243,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
   surface.append(back);
 
   const appearance = createIconPathAppearance(surface, {
+    motion,
     begin() {
       if (!active || gesture || penPress || tool === 'pen' || appearanceEdit) return false;
       const shapeIndices = selectedShapes();
@@ -626,6 +631,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
       if (!next) {
         appearance.finish(true); cancelPen();
         finishGesture(true); hover = undefined; insertion = undefined;
+        backFill.clear();
         backHovered = false; backFocused = false; toolbar.clearHover();
       }
       active = next;
@@ -636,7 +642,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
       const current = currentLayout();
       const drawing = graphic();
       const viewBox = drawing.viewBox;
-      const key = `${surface.clientWidth},${surface.clientHeight}`;
+      const key = `${current.back.x},${current.back.y},${current.back.width},${current.back.height}`;
       if (key !== layoutKey) {
         layoutKey = key;
         Object.assign(back.style, { left: `${current.back.x}px`, top: `${current.back.y}px`,
@@ -698,12 +704,13 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
 
       const chrome: RectNode[] = [];
       const chromeIcons: UiIcon[] = [];
+      const backTone = back.matches(':active') ? 'pressed' : backHovered ? 'hover' : 'surface';
       chrome.push({ type: 'rect', id: 'icon-action-back', ...current.back, cornerRadius: 3,
-        fill: { type: 'solid', color: backHovered ? HOVER : PANEL_COLOR },
+        fill: { type: 'solid', color: backFill.fill('back', backTone, themeColor(backTone)) },
         stroke: backFocused && back.matches(':focus-visible')
-          ? { width: 1, paint: { type: 'solid', color: UI_TEXT_COLOR } } : undefined });
+          ? { width: 1, paint: { type: 'solid', color: BLUE } } : undefined });
       labels.push({ text: 'Back', x: current.back.x + current.back.width / 2, y: current.back.y + current.back.height / 2,
-        align: 'center', font: '500 12px system-ui, sans-serif', color: UI_TEXT_COLOR });
+        align: 'center', font: fontForRole('label', 12, 500), color: UI_TEXT_COLOR });
       const preview = renderIconTile(id, current.previewTile, { id: 'icon-preview-tile' });
       chrome.push(...preview.rectangles);
       chromeIcons.push(...preview.icons);
@@ -724,6 +731,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void) {
       appearance.finish(true); cancelPen();
       finishGesture(true);
       appearance.destroy();
+      backFill.clear();
       toolbar.destroy();
       events.abort();
       toolbarSemantics.remove();

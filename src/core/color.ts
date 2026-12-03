@@ -10,6 +10,10 @@ export type Color = {
   a: number;
 };
 
+export function sameColor(x: Color, y: Color): boolean {
+  return x.r === y.r && x.g === y.g && x.b === y.b && x.a === y.a;
+}
+
 /** Hue in degrees, with saturation and value normalized to 0–1. */
 export type Hsv = { h: number; s: number; v: number };
 

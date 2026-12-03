@@ -58,6 +58,11 @@
     </div>
     <pre id="bench-results">No benchmark run. CPU submission and GPU timestamp measurements are reported separately. Unsupported GPU timing is shown explicitly.</pre>
     <div class="controls">
+      <button id="motion-benchmark">Benchmark accordion motion</button>
+      <span>Compare the same fixed and rotating chevron over the selected number of static icons using Slug direct.</span>
+    </div>
+    <pre id="motion-bench-results">CPU timing includes the control update, motion sample, overlay preparation and renderer submission. GPU timing covers render passes.</pre>
+    <div class="controls">
       <button id="stroke-benchmark">Benchmark fixed-size strokes</button>
       <span>100 unique 72px stroked shapes, three cold trials per backend; independent of the instance selector.</span>
     </div>

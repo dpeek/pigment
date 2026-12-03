@@ -1,6 +1,7 @@
 import type { Color } from './core/color';
-import type { Affine2D, Rect } from './core/geometry';
+import { intersectRects, rectFitsClip, type Affine2D, type Rect } from './core/geometry.ts';
 import { DEFAULT_DROP_SHADOW } from './scene.ts';
+import { themeColor } from './theme.ts';
 import type { DropShadow, RectNode } from './scene';
 import type { IconSource } from './icons/types';
 import type { TooltipTarget } from './ui/tooltip';
@@ -28,8 +29,18 @@ export type UiIcon = {
   transform?: Affine2D;
 };
 
+const fieldGlow = { offsetX: 0, offsetY: 0, blur: 6 } as const;
+
 /** Drop shadow dimensions are in screen-space CSS pixels. */
 export const UI_SHADOWS = {
+  focus: {
+    ...fieldGlow,
+    get color(): Color {
+      const accent = themeColor('accent');
+      return { ...accent, a: accent.a * 0.55 };
+    },
+  },
+  invalid: { ...fieldGlow, color: { r: 1, g: 0.35, b: 0.35, a: 0.55 } },
   panel: DEFAULT_DROP_SHADOW,
   tooltip: { offsetX: 0, offsetY: 2, blur: 6, color: { r: 0, g: 0, b: 0, a: 0.26 } },
 } as const satisfies Record<string, DropShadow>;
@@ -59,4 +70,16 @@ export type UiOverlay = UiLayer & {
 
 export function uiLayers(overlay: UiOverlay): readonly UiLayer[] {
   return [overlay, ...(overlay.layers ?? [])];
+}
+
+/** Intersect each drawing layer with a parent's reveal bounds, including its tooltip hit areas. */
+export function clipUiLayers(layers: readonly UiLayer[], bounds: Rect, showTooltips = true): UiLayer[] {
+  const result: UiLayer[] = [];
+  if (bounds.width <= 0 || bounds.height <= 0) return result;
+  for (const layer of layers) {
+    const clip = layer.clip ? intersectRects(layer.clip, bounds) : bounds;
+    if (clip) result.push({ ...layer, clip, tooltipTargets: showTooltips
+      ? layer.tooltipTargets?.filter((target) => rectFitsClip(target.anchor, bounds)) : undefined });
+  }
+  return result;
 }

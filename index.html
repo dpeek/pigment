@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="A WebGPU rendering playground." />
+    <link rel="preload" href="%BASE_URL%fonts/pigment-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="%BASE_URL%fonts/pigment-fonts.css" />
     <title>Renderer playground</title>
   </head>
   <body>
@@ -26,13 +28,10 @@
       <button id="editor-redo" type="button" disabled>Redo</button>
       <button id="editor-reset" type="button">Reset</button>
     </div>
-    <aside id="editor-inspector" class="visually-hidden" aria-label="Scene layers">
-      <h2>Layers</h2>
-      <div id="editor-layers" aria-label="Layers"></div>
+    <aside id="editor-inspector" aria-label="Scene layers">
+      <div id="editor-layers" class="visually-hidden" aria-label="Layers"></div>
     </aside>
-    <aside id="editor-properties" class="visually-hidden" aria-label="Selection properties" hidden>
-      <h2>Properties</h2>
-    </aside>
+    <aside id="editor-properties" aria-label="Selection properties" hidden></aside>
     </section>
     <section id="icon-catalog-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <section id="icon-editor-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>

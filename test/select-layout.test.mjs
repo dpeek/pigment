@@ -1,19 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutSelectPopup, selectOptionAt, SELECT_ROW_HEIGHT } from '../src/ui/select-layout.ts';
+import { layoutSelectPopup, selectOptionAt, resolveSelectSize } from '../src/ui/select-layout.ts';
+import { scrollTrackWidth } from '../src/ui/scroll-container.ts';
 
 const viewport = { x: 0, y: 0, width: 1000, height: 800 };
 const anchor = { x: 764, y: 100, width: 220, height: 32 };
 
-test('menus open below their field, align right and show at most eight complete rows', () => {
-  const layout = layoutSelectPopup(anchor, viewport, 30);
-  assert.deepEqual(layout.panel, { x: 764, y: 136, width: 220, height: 264 });
-  assert.equal(layout.scroll.viewport.height, 8 * SELECT_ROW_HEIGHT);
+test('menus fit their measured options on either side of the anchor width and reserve room for scrolling', () => {
+  const rowHeight = resolveSelectSize().height, optionWidth = 80;
+  const layout = layoutSelectPopup(anchor, viewport, 30, 0, rowHeight, optionWidth);
+  const width = optionWidth + 8 + scrollTrackWidth;
+  assert.deepEqual(layout.panel, { x: anchor.x + anchor.width - width, y: 136, width, height: 264 });
+  assert.equal(layout.rows[0].bounds.width, optionWidth);
+  assert.equal(layout.scroll.viewport.height, 8 * resolveSelectSize().height);
   assert.deepEqual(layout.rows.map(({ index }) => index), [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.ok(layout.scroll.thumb);
-  const short = layoutSelectPopup({ ...anchor, width: 100 }, viewport, 2);
-  assert.equal(short.panel.x + short.panel.width, anchor.x + 100);
-  assert.equal(short.panel.width, 220);
+  const short = layoutSelectPopup({ ...anchor, width: 40 }, viewport, 2, 0, rowHeight, optionWidth);
+  assert.equal(short.panel.x + short.panel.width, anchor.x + 40);
+  assert.equal(short.panel.width, optionWidth + 8);
+  assert.equal(short.rows[0].bounds.width, optionWidth);
   assert.equal(short.panel.height, 72);
   assert.equal(short.scroll.track, undefined);
 });
@@ -24,8 +29,8 @@ test('menus flip above near the bottom and respect nonzero viewport origins', ()
   assert.equal(layout.panel.y + layout.panel.height, field.y - 4);
   assert.equal(layout.panel.height, 264);
   const inset = { x: 100, y: 50, width: 260, height: 300 };
-  const clipped = layoutSelectPopup({ x: 340, y: 210, width: 100, height: 32 }, inset, 30);
-  assert.ok(clipped.panel.x >= inset.x + 8);
+  const clipped = layoutSelectPopup({ x: 340, y: 210, width: 100, height: 32 }, inset, 30, 0, 32, 500);
+  assert.equal(clipped.panel.x, inset.x + 8);
   assert.equal(clipped.panel.x + clipped.panel.width, inset.x + inset.width - 8);
   assert.ok(clipped.panel.y >= inset.y + 8);
   assert.ok(clipped.panel.y + clipped.panel.height <= inset.y + inset.height - 8);

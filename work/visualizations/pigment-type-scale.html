@@ -1,0 +1,96 @@
+<div id="pigment-type-scale">
+  <div class="viz-controls">
+    <label class="form-label" for="pigment-base">Base size · <output id="pigment-base-value" for="pigment-base">14 px</output>
+      <input class="form-range" id="pigment-base" type="range" min="14" max="28" step="1" value="14">
+    </label>
+    <label class="form-label" for="pigment-interval">Scale interval
+      <select class="form-select" id="pigment-interval">
+        <option value="subtle">Subtle · 1.067</option>
+        <option value="standard" selected>Standard · 1.125</option>
+      </select>
+    </label>
+  </div>
+  <div class="sample-stage viz-dotted-background">
+    <section class="sample" aria-label="Pigment layer panel specimen">
+      <h3>Layers</h3>
+      <div class="sample-row">
+        <div class="layer">
+          <div class="layer-name">Cover artwork</div>
+          <div class="layer-detail">1 frame</div>
+        </div>
+        <button class="duplicate" type="button">Duplicate</button>
+      </div>
+    </section>
+  </div>
+  <output class="text-small tabular-nums" aria-live="polite" id="pigment-result">12 px label · 16 px line height · 32 px button</output>
+</div>
+<style>
+  #pigment-type-scale { display: grid; gap: var(--font-size-base); }
+  #pigment-type-scale .sample-stage { display: grid; place-items: center; padding: 16px 8px; }
+  #pigment-type-scale .sample {
+    --small-size: 12px; --small-line: 16px; --base-size: 14px; --body-line: 20px;
+    --title-size: 16px; --title-line: 20px;
+    box-sizing: border-box; width: min(100%, 420px); padding: 16px; border-radius: 8px;
+    font-family: system-ui, sans-serif; color: light-dark(#202020, #fff);
+    background: light-dark(#f4f4f4, #242424); border: 1px solid light-dark(#d0d0d0, #414141);
+  }
+  #pigment-type-scale .sample h3 { margin: 0 0 14px; color: inherit; font: 600 var(--title-size)/var(--title-line) system-ui, sans-serif; }
+  #pigment-type-scale .sample-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  #pigment-type-scale .layer { display: grid; gap: 2px; overflow-wrap: anywhere; }
+  #pigment-type-scale .layer-name { font: 400 var(--base-size)/var(--body-line) system-ui, sans-serif; }
+  #pigment-type-scale .layer-detail { color: light-dark(#555, #bbb); font: 400 var(--small-size)/var(--small-line) system-ui, sans-serif; }
+  #pigment-type-scale .duplicate {
+    box-sizing: border-box; border: 0; border-radius: 3px; padding: 8px 10px; margin: 0;
+    font: 500 var(--small-size)/var(--small-line) system-ui, sans-serif;
+    color: inherit; background: light-dark(#e1e1e1, #404040);
+  }
+  #pigment-type-scale .duplicate:hover { background: light-dark(#d5d5d5, #505050); }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('pigment-type-scale');
+  const base = root.querySelector('#pigment-base');
+  const interval = root.querySelector('#pigment-interval');
+  const baseValue = root.querySelector('#pigment-base-value');
+  const result = root.querySelector('#pigment-result');
+  const sample = root.querySelector('.sample');
+  const ratios = { subtle: 16 / 15, standard: 9 / 8 };
+  function render() {
+    const size = Number(base.value);
+    const ratio = ratios[interval.value];
+    const small = Math.round(size / ratio);
+    const title = Math.round(size * ratio);
+    const line = Math.round(small * 4 / 3);
+    const pixels = {
+      'small-size': small, 'small-line': line, 'base-size': size, 'body-line': Math.round(size * 10 / 7),
+      'title-size': title, 'title-line': Math.round(title * 1.25)
+    };
+    for (const [name, value] of Object.entries(pixels)) sample.style.setProperty('--' + name, value + 'px');
+    baseValue.textContent = size + ' px';
+    result.textContent = small + ' px label · ' + line + ' px line height · ' + (line + 16) + ' px button';
+  }
+  function restore(saved) {
+    const values = saved?.modelContent;
+    base.value = Number.isInteger(values?.baseSize) && values.baseSize >= 14 && values.baseSize <= 28 ? values.baseSize : 14;
+    interval.value = values?.interval === 'subtle' ? 'subtle' : 'standard';
+    render();
+  }
+  function save() {
+    window.openai?.setWidgetState?.({ modelContent: { baseSize: Number(base.value), interval: interval.value } }).catch(() => {});
+  }
+  base.addEventListener('input', render);
+  base.addEventListener('change', save);
+  interval.addEventListener('change', () => { render(); save(); });
+  let frames = 1;
+  const detail = root.querySelector('.layer-detail');
+  root.querySelector('.duplicate').addEventListener('click', () => {
+    frames++;
+    detail.textContent = frames + ' frames';
+  });
+  window.addEventListener('openai:set_globals', event => {
+    const globals = event.detail?.globals;
+    if (globals && 'widgetState' in globals) restore(globals.widgetState);
+  });
+  restore(window.openai?.widgetState);
+})();
+</script>

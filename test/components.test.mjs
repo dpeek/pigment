@@ -1,22 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createMotion } from '../src/core/motion.ts';
 import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createComponentsScreen } = await import('../src/screens/components.ts');
+const { UI_SHADOWS } = await import('../src/ui.ts');
 const { snapshotTheme, restoreTheme, themeColor, updateThemeColor } = await import('../src/theme.ts');
 const { snapshotMetrics, restoreMetrics, updateMetric } = await import('../src/ui/metrics.ts');
-const { appWorkspaceBounds, appSidebarBounds } = await import('../src/app-layout.ts');
+const { measureText } = await import('../src/ui/text.ts');
+const { snapshotTypography, restoreTypography, updateTypography } = await import('../src/ui/typography.ts');
 
 class ElementStub extends EventTarget {
   constructor(tagName = 'section') {
     super(); this.tagName = tagName; this.style = {}; this.dataset = {}; this.children = [];
-    this.attributes = new Map(); this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800;
+    this.scrollLeft = 0; this.scrollTop = 0; this.attributes = new Map(); this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800;
   }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
+  contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   closest(selector) { return this.tagName === selector ? this : this.parent?.closest(selector) ?? null; }
   matches() { return document.activeElement === this; }
   focus() { if (this.disabled) return; if (document.activeElement !== this) document.activeElement?.blur(); document.activeElement = this; this.dispatchEvent(new Event('focus')); }
@@ -34,164 +41,516 @@ class ElementStub extends EventTarget {
 }
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const event = (type, data = {}) => Object.assign(new Event(type, { cancelable: true }), data);
+const key = (key) => window.dispatchEvent(event('keydown', { key }));
 
-function setup(t) {
+function setup(t, onPageChange, motion) {
   setMaxListeners(1000);
   const globals = { Element: ElementStub, window: new EventTarget(), document: { createElement: (tag) => new ElementStub(tag) },
-    OffscreenCanvas: class { getContext() { return { measureText: (text) => ({ width: text.length * 6 }) }; } } };
+    OffscreenCanvas: class { getContext() { return { measureText(text) {
+      const size = Number(this.font.match(/([\d.]+)px/)[1]);
+      return { width: text.length * size / 2, actualBoundingBoxAscent: size * 0.7 };
+    } }; } } };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, globals);
   const theme = snapshotTheme();
   const metrics = snapshotMetrics();
+  const typography = snapshotTypography();
   const surface = new ElementStub();
-  const screen = createComponentsScreen(surface);
+  const screen = createComponentsScreen(surface, onPageChange, motion);
   screen.setActive(true);
-  const button = (variant = 'icon') => descendants(surface).find((item) => item.id === `component-button-${variant}`);
-  const selected = (variant = 'icon') => button(variant).attributes.get('aria-pressed') === 'true';
-  const pointer = (type, { variant = 'icon', outside = false, pointerId = 1, ...extra } = {}) => {
-    const bounds = button(variant).getBoundingClientRect();
-    button(variant).dispatchEvent(event(type, { pointerId, isPrimary: true, button: 0,
-      clientX: outside ? bounds.right + 20 : bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2, ...extra }));
-  };
-  const key = (target, type, key, extra = {}) => {
-    const value = event(type, { key, repeat: false, altKey: false, ctrlKey: false, metaKey: false, ...extra });
-    target.dispatchEvent(value); return value;
+  const find = (id) => descendants(surface).find((element) => element.id === id);
+  const axis = (name, value) => {
+    const select = find('button-axis-' + name);
+    select.focus();
+    key('Home');
+    for (let i = 0; i < ['variant', 'state', 'size'].indexOf(value); i++) key('ArrowDown');
+    key('Enter');
+    assert.equal(select.value, value);
   };
   t.after(() => {
-    screen.destroy(); restoreTheme(theme); restoreMetrics(metrics);
+    screen.destroy(); restoreTheme(theme); restoreMetrics(metrics); restoreTypography(typography);
     for (const [key, descriptor] of old) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; }
   });
-  return { screen, surface, button, selected, pointer, key };
+  return { screen, surface, find, axis };
 }
 
-test('live buttons activate once on release, cancel outside, and survive synchronous capture loss', (t) => {
-  const { screen, button, selected, pointer } = setup(t);
-  pointer('pointerdown');
-  assert.equal(selected(), false);
-  assert.deepEqual(screen.overlay.rectangles.find((rect) => rect.id === 'component-live-button-icon').fill.color, themeColor('pressed'));
-  pointer('pointerup');
-  button().dispatchEvent(event('click', { detail: 1 }));
-  assert.equal(selected(), true, 'the subsequent native click does not toggle twice');
-  assert.equal(button().captures.size, 0);
-  pointer('pointerdown'); pointer('pointermove', { outside: true }); pointer('pointerup', { outside: true });
-  assert.equal(selected(), true);
-  pointer('pointerdown'); pointer('pointercancel'); pointer('pointerup');
-  assert.equal(selected(), true);
-  pointer('pointerdown'); pointer('pointerup', { pointerId: 2 });
-  assert.equal(button().captures.size, 1, 'another pointer cannot finish the press');
-  pointer('pointerup');
-  assert.equal(selected(), false);
-});
+function specimens(screen) {
+  return screen.overlay.layers.flatMap((layer) => layer.rectangles).filter(({ id }) => id.startsWith('button-sample-'));
+}
+function named(surface, tag) {
+  if (surface.hidden || surface.inert) return [];
+  return surface.children.flatMap((child) => [
+    ...(child.tagName === tag && !child.hidden && !child.inert ? [child] : []), ...named(child, tag),
+  ]);
+}
+const paintedRect = (screen, id) => screen.overlay.layers.flatMap((layer) => layer.rectangles).find((item) => item.id === id);
+const center = (bounds) => ({ clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2 });
+function pressAndRelease(surface, point, pointerType = 'mouse', pointerId = 2) {
+  for (const type of ['pointerdown', 'pointerup']) surface.dispatchEvent(event(type, {
+    ...point, isPrimary: true, pointerId, button: 0, buttons: type === 'pointerdown' ? 1 : 0, pointerType,
+  }));
+}
 
-test('keyboard and assistive activation toggle while Escape, blur and screen departure cancel', (t) => {
-  const { screen, surface, button, selected, pointer, key } = setup(t);
-  const target = button('text'); target.focus();
-  key(target, 'keydown', ' '); key(target, 'keyup', ' ');
-  assert.equal(selected('text'), true);
-  key(target, 'keydown', 'Enter'); key(target, 'keyup', 'Enter');
-  assert.equal(selected('text'), false);
-  key(target, 'keydown', ' '); key(surface, 'keydown', 'Escape');
-  assert.equal(key(target, 'keyup', ' ').defaultPrevented, true, 'cancellation suppresses native Space activation');
-  assert.equal(selected('text'), false);
-  target.dispatchEvent(event('click', { detail: 0 }));
-  assert.equal(selected('text'), true);
-  pointer('pointerdown'); window.dispatchEvent(new Event('blur')); pointer('pointerup');
-  assert.equal(selected(), false);
-  pointer('pointerdown'); screen.setActive(false); pointer('pointerup');
-  assert.equal(selected(), false);
-  assert.equal(button().captures.size, 0);
-  assert.equal(target.disabled, true);
-  target.dispatchEvent(event('click', { detail: 0 }));
-  assert.equal(selected('text'), true);
-  screen.setActive(true);
-  assert.equal(selected('text'), true, 'selection persists when returning to the explorer');
-});
-
-test('scrolling and keyboard focus share geometry, and pinned states follow live theme tokens', (t) => {
-  const { screen, surface, button, key } = setup(t);
-  surface.clientWidth = 640; surface.clientHeight = 240;
-  key(surface, 'keydown', 'End');
-  const scroll = Number(surface.dataset.scrollOffset);
-  assert.ok(scroll > 0);
-  button('icon-text').focus();
-  assert.ok(Number(surface.dataset.scrollOffset) < scroll);
-  const bounds = button('icon-text').getBoundingClientRect();
-  assert.ok(bounds.top >= 0 && bounds.bottom <= surface.clientHeight);
-  const accent = { r: 1, g: 0.1, b: 0.2, a: 0.7 };
-  updateThemeColor('accent', accent);
-  const drawing = screen.overlay;
-  assert.deepEqual(drawing.clip, appWorkspaceBounds(surface.clientWidth, surface.clientHeight));
-  const sidebar = appSidebarBounds(surface.clientWidth, surface.clientHeight);
-  assert.ok(bounds.left >= drawing.clip.x && bounds.right <= sidebar.x);
-  const thumb = drawing.layers[0].rectangles.find((rect) => rect.id === 'components-scrollbar');
-  assert.ok(thumb.x + thumb.width <= sidebar.x);
-  for (const variant of ['icon', 'text', 'icon-text']) {
-    assert.deepEqual(drawing.rectangles.find((rect) => rect.id === `component-${variant}-selected`).fill.color, accent);
-  }
-  assert.equal(descendants(surface).filter((item) => item.tagName === 'button').length, 3, 'pinned states never add interactive targets');
-  assert.equal(descendants(surface).filter((item) => item.tagName === 'p').length, 18);
-});
-
-test('metric previews update native button hit areas together with the GPU at unchanged viewport size', (t) => {
-  const { screen, surface, button, pointer, selected } = setup(t);
-  const original = button('icon-text').getBoundingClientRect();
-  updateMetric('controlHeight', 44);
-  updateMetric('inlineIconSize', 24);
-  updateMetric('controlPadding', 24);
-  updateMetric('contentGap', 20);
-  const drawing = screen.overlay;
-  const rectangle = drawing.rectangles.find((item) => item.id === 'component-live-button-icon-text');
-  const hit = button('icon-text').getBoundingClientRect();
-  assert.notEqual(hit.height, original.height);
-  assert.ok(hit.width > original.width);
-  assert.deepEqual({ x: hit.left, y: hit.top, width: hit.width, height: hit.height },
-    { x: rectangle.x, y: rectangle.y, width: rectangle.width, height: rectangle.height });
-  assert.equal(hit.height, 44);
-  assert.deepEqual(drawing.clip, appWorkspaceBounds(surface.clientWidth, surface.clientHeight));
-  assert.ok(hit.right <= appSidebarBounds(surface.clientWidth, surface.clientHeight).x);
-  pointer('pointerdown', { variant: 'icon-text' }); pointer('pointerup', { variant: 'icon-text' });
-  assert.equal(selected('icon-text'), true);
-  assert.equal(surface.clientWidth, 1000);
-});
-
-test('an empty explorer viewport cancels presses and removes unreachable buttons from focus', (t) => {
-  const { screen, surface, button, pointer, selected } = setup(t);
-  pointer('pointerdown');
-  assert.equal(document.activeElement, button());
-  surface.clientWidth = 348;
-  assert.equal(screen.overlay.clip.width, 0);
-  assert.equal(button().captures.size, 0);
-  assert.notEqual(document.activeElement, button());
-  for (const variant of ['icon', 'text', 'icon-text']) {
-    assert.equal(button(variant).disabled, true);
-    assert.equal(button(variant).style.width, '0px');
-    button(variant).focus();
-    assert.notEqual(document.activeElement, button(variant));
-    button(variant).dispatchEvent(event('click', { detail: 0 }));
-    assert.equal(selected(variant), false);
-  }
-  pointer('pointerup');
-  screen.setActive(false); screen.setActive(true);
-  assert.equal(button().disabled, true, 'returning to the screen must not enable clipped controls');
-  surface.clientWidth = 1000;
-  screen.overlay;
-  assert.equal(button().disabled, false);
-  pointer('pointerdown'); pointer('pointerup');
-  assert.equal(selected(), true, 'controls return when the viewport has room');
-});
-
-test('wheel scrolling belongs only to the explorer workspace', (t) => {
+test('the default matrix exposes a semantic table of static medium buttons with the matching painted states', (t) => {
   const { screen, surface } = setup(t);
-  surface.clientHeight = 300;
-  const workspace = screen.overlay.clip;
-  const wheel = (clientX) => {
-    const value = event('wheel', { clientX, clientY: 120, deltaY: 100, deltaMode: 0, ctrlKey: false, metaKey: false });
-    surface.dispatchEvent(value);
-    return value;
+  const comboboxes = named(surface, 'button').filter((item) => item.getAttribute('role') === 'combobox');
+  assert.deepEqual(comboboxes.map((select) => [select.getAttribute('aria-label'), select.value]),
+    [['Columns', 'variant'], ['Rows', 'state']]);
+  for (const trigger of comboboxes) {
+    assert.equal(trigger.getAttribute('aria-haspopup'), 'listbox');
+    const listbox = descendants(surface).find((element) => element.id === trigger.getAttribute('aria-controls'));
+    assert.equal(listbox.getAttribute('role'), 'listbox');
+    assert.deepEqual(listbox.children.map((option) => option.textContent), ['Variant', 'State', 'Size']);
+    assert.ok(listbox.hidden);
+  }
+  assert.equal(named(surface, 'td').length, 18);
+  assert.deepEqual(named(surface, 'th').filter((item) => item.scope === 'row').map((item) => item.textContent),
+    ['Default', 'Hover', 'Pressed', 'Selected', 'Focus', 'Disabled']);
+  assert.ok(named(surface, 'caption')[0].textContent.includes('Size is Medium'));
+  assert.ok(named(surface, 'button').every((item) => !item.id?.startsWith('component-button-')));
+  const samples = specimens(screen);
+  assert.equal(samples.length, 18);
+  const sample = (state) => samples.find(({ id }) => id === 'button-sample-icon-' + state + '-medium');
+  assert.equal(sample('default').height, 32);
+  for (const [state, token] of [['default', 'surface'], ['hover', 'hover'], ['pressed', 'pressed'], ['selected', 'accent']]) {
+    assert.deepEqual(sample(state).fill.color, themeColor(token));
+  }
+  assert.equal(sample('focus').shadow, 'focus');
+});
+
+test('choosing the opposite axis transposes the table and every distinct axis pair is reachable', (t) => {
+  const { screen, surface, find, axis } = setup(t);
+  axis('columns', 'state');
+  assert.equal(find('button-axis-rows').value, 'variant');
+  const axisValues = { state: 6, size: 3, variant: 3 };
+  for (const columns of Object.keys(axisValues)) {
+    axis('columns', columns);
+    for (const rows of Object.keys(axisValues).filter((value) => value !== columns)) {
+      axis('rows', rows);
+      assert.equal(find('button-axis-columns').value, columns);
+      assert.equal(named(surface, 'th').filter((item) => item.scope === 'row').length, axisValues[rows]);
+      const sampleIds = specimens(screen).map((rect) => rect.id);
+      assert.equal(new Set(sampleIds).size, axisValues[rows] * axisValues[columns]);
+      assert.equal(named(surface, 'td').length, sampleIds.length);
+    }
+  }
+});
+
+test('a scrolled axis field and its painted menu accept pointer and wheel input within the preview', (t) => {
+  const { screen, surface, find } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 640;
+  const scroller = find('button-matrix-scroll');
+  scroller.scrollTop = 22;
+  const rect = (id) => paintedRect(screen, id);
+  pressAndRelease(surface, center(rect('button-axis-columns')));
+  const trigger = find('button-axis-columns');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(document.activeElement, trigger);
+  const popup = rect('button-axis-columns-select-popup'), clip = screen.overlay.clip;
+  assert.ok(popup.x >= clip.x && popup.y >= clip.y && popup.x + popup.width <= clip.x + clip.width
+    && popup.y + popup.height <= clip.y + clip.height);
+  const wheel = event('wheel', { ...center(popup), deltaY: 20, deltaMode: 0 });
+  surface.dispatchEvent(wheel);
+  assert.ok(wheel.defaultPrevented);
+  assert.equal(scroller.scrollTop, 22);
+  pressAndRelease(surface, center(rect('button-axis-columns-row-1')));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(trigger.value, 'state');
+  assert.equal(find('button-axis-rows').value, 'variant');
+  assert.equal(document.activeElement, trigger);
+  assert.equal(surface.captures.size, 0);
+});
+
+test('a touch selecting an option above a stepper changes only the axis', (t) => {
+  const { screen, surface, find } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 720;
+  const select = find('button-axis-columns'), next = find('button-fixed-next');
+  const point = center(paintedRect(screen, next.id));
+  const selectState = () => {
+    pressAndRelease(surface, center(paintedRect(screen, select.id)), 'touch', 2);
+    const state = paintedRect(screen, 'button-axis-columns-row-1');
+    assert.ok(point.clientX >= state.x && point.clientX < state.x + state.width
+      && point.clientY >= state.y && point.clientY < state.y + state.height, 'State covers the next-size arrow');
+    pressAndRelease(surface, point, 'touch', 3);
+    assert.equal(select.value, 'state');
+    assert.equal(select.getAttribute('aria-expanded'), 'false');
   };
-  assert.equal(wheel(workspace.x + workspace.width / 2).defaultPrevented, true);
-  assert.equal(Number(surface.dataset.scrollOffset), 100);
-  assert.equal(wheel(workspace.x - 1).defaultPrevented, false, 'the navigation dock owns its wheel input');
-  assert.equal(wheel(workspace.x + workspace.width).defaultPrevented, false, 'the theme sidebar owns its wheel input');
-  assert.equal(Number(surface.dataset.scrollOffset), 100);
+  // Node's EventTarget has no ancestors. Deliver the captured click to its target only if it proceeds.
+  const clickNext = (detail, pointerId) => {
+    const click = event('click', { ...point, pointerType: detail ? 'touch' : '', pointerId, detail });
+    if (surface.dispatchEvent(click)) next.dispatchEvent(click);
+  };
+  const hasSize = (size) => assert.ok(specimens(screen).every((sample) => sample.id.endsWith('-' + size)));
+  selectState();
+  clickNext(1, 3);
+  hasSize('medium');
+  pressAndRelease(surface, point, 'touch', 4);
+  clickNext(1, 4);
+  hasSize('large');
+  selectState();
+  clickNext(0, -1);
+  hasSize('small');
+});
+
+test('keyboard use reveals the scrolled field, cancels a pending choice, and closes it when leaving the page', (t) => {
+  const { screen, surface, find } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 460;
+  const scroller = find('button-matrix-scroll');
+  scroller.scrollTop = 120;
+  screen.overlay;
+  const trigger = find('button-axis-columns');
+  trigger.focus();
+  assert.ok(scroller.scrollTop < 120);
+  key('ArrowDown'); key('End');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(find(trigger.getAttribute('aria-activedescendant')).textContent, 'Size');
+  key('Escape');
+  assert.equal(trigger.value, 'variant');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  key('Enter');
+  screen.setPage('typography');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(trigger.disabled, true);
+  assert.equal(find('button-axis-columns-listbox').hidden, true);
+  assert.equal(document.activeElement, surface);
+  screen.setPage('button');
+  assert.equal(trigger.value, 'variant');
+  assert.equal(trigger.disabled, false);
+});
+
+test('the remaining dimension can be varied, and its value is remembered as the axes change', (t) => {
+  const { screen, surface, find, axis } = setup(t);
+  const step = (direction) => find('button-fixed-' + direction).dispatchEvent(event('click'));
+  step('next');
+  assert.ok(specimens(screen).every((sample) => sample.id.endsWith('-large')));
+  axis('columns', 'size');
+  assert.ok(specimens(screen).every(({ id }) => id.startsWith('button-sample-icon-text-')));
+  step('next');
+  assert.ok(specimens(screen).every(({ id }) => id.startsWith('button-sample-icon-')));
+  axis('rows', 'variant');
+  step('previous');
+  assert.ok(specimens(screen).every(({ id }) => id.includes('-disabled-')));
+  axis('rows', 'state'); axis('columns', 'variant');
+  assert.ok(named(surface, 'caption')[0].textContent.includes('Size is Large'));
+});
+
+test('all sizes remeasure with live typography and padding and retain the theme colors', (t) => {
+  const { screen, axis } = setup(t);
+  axis('rows', 'size');
+  const heights = () => specimens(screen).filter((rect) => rect.width === rect.height).map((rect) => rect.height);
+  const original = heights();
+  assert.deepEqual(original, [29, 32, 37]);
+  updateTypography({ baseSize: 28 }); updateMetric('controlPaddingYEm', 1);
+  const large = heights();
+  assert.equal(large.length, 3);
+  assert.ok(large.every((height, i) => height > original[i] && (!i || height > large[i - 1])));
+  updateThemeColor('surface', { r: 1, g: 0, b: 0, a: 1 });
+  assert.ok(specimens(screen).every((rect) => rect.fill.color.r === 1 && rect.fill.color.g === 0));
+});
+
+test('page switches restore the comparison, its scroll offsets and sensible focus', (t) => {
+  const changes = [];
+  const { screen, surface, find, axis } = setup(t, (page) => changes.push(page));
+  surface.clientWidth = 390; surface.clientHeight = 460;
+  axis('columns', 'state');
+  const scroll = find('button-matrix-scroll');
+  scroll.scrollTop = 75; scroll.scrollLeft = 80;
+  const before = specimens(screen)[0];
+  scroll.focus();
+  screen.setPage('typography');
+  assert.equal(document.activeElement, surface);
+  assert.equal(scroll.hidden, true);
+  assert.equal(find('button-axis-columns').disabled, true);
+  find('component-page-button').dispatchEvent(event('click'));
+  assert.deepEqual(changes, ['button']);
+  assert.equal(scroll.hidden, false);
+  assert.equal(find('button-axis-columns').value, 'state');
+  assert.equal(specimens(screen)[0].x, before.x);
+  assert.equal(surface.dataset.scrollOffset, '75');
+  surface.clientWidth = 40; screen.overlay;
+  assert.equal(find('button-axis-columns').disabled, true);
+});
+
+test('typography still accepts wheel and touch scrolling only in the preview', (t) => {
+  const { screen, surface } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 600;
+  screen.setPage('typography');
+  const viewport = screen.overlay.clip;
+  const wheel = (x) => {
+    const e = event('wheel', { clientX: x, clientY: viewport.y + 30, deltaY: 45, deltaMode: 0 });
+    surface.dispatchEvent(e); return e.defaultPrevented;
+  };
+  assert.equal(wheel(viewport.x - 1), false); assert.equal(wheel(viewport.x + 20), true);
+  assert.equal(surface.dataset.scrollOffset, '45');
+  const touch = (type, y) => surface.dispatchEvent(event(type, { clientX: viewport.x + 20, clientY: viewport.y + y,
+    button: 0, isPrimary: true, pointerType: 'touch', pointerId: 7 }));
+  touch('pointerdown', 100); touch('pointermove', 50);
+  assert.equal(surface.dataset.scrollOffset, '95');
+  screen.setPage('button');
+  assert.equal(surface.hasPointerCapture(7), false);
+});
+
+test('Select compares two real field variants across four states with a single shared selection', (t) => {
+  const { screen, surface, find } = setup(t);
+  screen.setPage('select');
+  const grid = find('select-matrix-scroll');
+  const combos = named(grid, 'button').filter((item) => item.getAttribute('role') === 'combobox');
+  assert.equal(combos.length, 8);
+  assert.deepEqual(named(grid, 'th').filter((cell) => cell.scope === 'row').map((cell) => cell.textContent),
+    ['Default', 'Hover', 'Focus', 'Disabled']);
+  const id = (variant, state) => 'select-sample-' + variant + '-' + state;
+  const text = find(id('text', 'default')), withIcon = find(id('icon-text', 'hover'));
+  const textBefore = paintedRect(screen, text.id), iconBefore = paintedRect(screen, withIcon.id);
+  assert.ok(iconBefore.width > textBefore.width, 'only the icon variant reserves a leading icon slot');
+  assert.equal(paintedRect(screen, text.id).fill.color, themeColor('field-background'));
+  assert.equal(paintedRect(screen, withIcon.id).fill.color, themeColor('hover'));
+  const focusLayer = screen.overlay.layers.find((layer) => layer.rectangles[0]?.id === id('text', 'focus'));
+  const focusRect = focusLayer.rectangles[0];
+  assert.equal(focusRect.shadow, 'focus');
+  assert.ok(focusLayer.clip.x < focusRect.x && focusLayer.clip.x + focusLayer.clip.width > focusRect.x + focusRect.width,
+    'the preview leaves room for the halo beyond the field edges');
+  const fieldIcons = (field) => screen.overlay.layers.find((layer) => layer.rectangles[0]?.id === field.id).icons;
+  assert.equal(fieldIcons(text).length, 1);
+  assert.equal(fieldIcons(withIcon).length, 2);
+  assert.ok(combos.every((trigger) => trigger.value === 'rectangle'));
+  const disabled = find(id('icon-text', 'disabled'));
+  disabled.dispatchEvent(event('click'));
+  assert.equal(disabled.disabled, true);
+  assert.equal(disabled.getAttribute('aria-expanded'), 'false');
+
+  text.focus(); key('Enter'); key('ArrowDown');
+  assert.equal(text.getAttribute('aria-expanded'), 'true');
+  assert.equal(find(text.getAttribute('aria-activedescendant')).textContent, 'Frame');
+  assert.equal(find(text.id + '-option-0').getAttribute('aria-selected'), 'true');
+  assert.ok(combos.every((trigger) => trigger.value === 'rectangle'));
+  key('Escape');
+  assert.equal(text.getAttribute('aria-expanded'), 'false');
+  pressAndRelease(surface, center(paintedRect(screen, withIcon.id)));
+  pressAndRelease(surface, center(paintedRect(screen, withIcon.id + '-row-1')));
+  assert.ok(combos.every((trigger) => trigger.value === 'frame'));
+  for (const [field, before] of [[text, textBefore], [withIcon, iconBefore]]) {
+    const after = paintedRect(screen, field.id);
+    assert.ok(after.width < before.width, 'Frame is narrower than Rectangle');
+    assert.equal(after.x + after.width / 2, before.x + before.width / 2, 'the field stays centered in its column');
+  }
+  pressAndRelease(surface, { clientX: textBefore.x + 1, clientY: center(textBefore).clientY });
+  assert.equal(text.getAttribute('aria-expanded'), 'false', 'the previous wider hit target is gone');
+  text.focus(); key('Enter');
+  withIcon.dispatchEvent(event('click', { detail: 0 }));
+  assert.deepEqual(combos.filter((trigger) => trigger.getAttribute('aria-expanded') === 'true'), [withIcon]);
+  screen.setPage('button');
+  assert.equal(document.activeElement, surface);
+  assert.equal(withIcon.getAttribute('aria-expanded'), 'false');
+  assert.equal(grid.hidden, true);
+  screen.setPage('select');
+  assert.equal(text.value, 'frame');
+});
+
+test('Select keyboard focus reveals the clipped variant and closes its menu when it scrolls away', (t) => {
+  const { screen, surface, find } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 340;
+  screen.setPage('select');
+  const grid = find('select-matrix-scroll');
+  const field = find('select-sample-icon-text-focus');
+  field.focus(); key('Enter');
+  assert.ok(grid.scrollLeft > 0 && grid.scrollTop > 0);
+  const menu = paintedRect(screen, field.id + '-select-popup');
+  const viewport = screen.overlay.clip;
+  assert.ok(menu.x >= viewport.x && menu.x + menu.width <= viewport.x + viewport.width);
+  assert.ok(menu.y >= viewport.y && menu.y + menu.height <= viewport.y + viewport.height);
+  grid.scrollLeft = grid.scrollTop = 0;
+  screen.overlay;
+  assert.equal(field.getAttribute('aria-expanded'), 'false');
+});
+
+test('Numeric Field compares three value formats across five states without focusing an editor', (t) => {
+  const changes = [];
+  const { screen, surface, find } = setup(t, (page) => changes.push(page));
+  surface.clientWidth = 1600;
+  find('component-page-numeric-field').dispatchEvent(event('click'));
+  assert.deepEqual(changes, ['numeric-field']);
+  const grid = find('numeric-field-matrix-scroll');
+  const formats = ['Number', 'Pixels', 'Em'], states = ['Default', 'Hover', 'Focus', 'Invalid', 'Disabled'];
+  const headers = (scope) => named(grid, 'th').filter((th) => th.scope === scope).map((th) => th.textContent);
+  const columns = find('numeric-field-axis-columns'), rows = find('numeric-field-axis-rows');
+  assert.deepEqual([columns.value, rows.value], ['state', 'format']);
+  assert.deepEqual(headers('col'), ['Format', ...states]);
+  assert.deepEqual(headers('row'), formats);
+  assert.match(named(grid, 'caption')[0].textContent, /Columns by State, rows by Format/i);
+  const dataRows = named(grid, 'tbody')[0].children;
+  const values = (column) => dataRows.map((row) => named(row, 'td')[column].textContent);
+  assert.deepEqual(values(0), ['20', '20 px', '1.4 em']);
+  assert.deepEqual(values(3), ['-', '- px', '- em']);
+  assert.equal(named(grid, 'input').length, 0);
+
+  const sample = (format, state) => paintedRect(screen, 'numeric-field-sample-' + format + '-' + state);
+  const field = sample('number', 'default');
+  assert.equal(field.fill.color, themeColor('field-background'));
+  assert.equal(sample('number', 'hover').fill.color, themeColor('hover'));
+  const focused = sample('number', 'focus'), invalid = sample('number', 'invalid');
+  assert.equal(focused.shadow, 'focus');
+  assert.equal(focused.stroke, undefined);
+  assert.equal(invalid.shadow, 'invalid');
+  assert.equal(invalid.stroke, undefined);
+  const glow = UI_SHADOWS[invalid.shadow];
+  assert.ok(glow.blur > 0 && glow.color.a > 0 && glow.color.r > glow.color.g && glow.color.r > glow.color.b);
+  assert.equal(sample('number', 'disabled').shadow, undefined);
+  const focusClip = screen.overlay.layers.find((layer) => layer.rectangles.some(({ id }) => id === focused.id)).clip;
+  const invalidClip = screen.overlay.layers.find((layer) => layer.rectangles.some(({ id }) => id === invalid.id)).clip;
+  assert.deepEqual(invalidClip, focusClip);
+  assert.ok(focusClip.x < focused.x && focusClip.x + focusClip.width > focused.x + focused.width);
+  assert.ok(paintedRect(screen, focused.id + '-caret'));
+  assert.ok(paintedRect(screen, invalid.id + '-caret'));
+  assert.ok(sample('number', 'disabled').x > field.x);
+  assert.ok(sample('em', 'default').y > sample('px', 'default').y);
+  const labels = screen.overlay.layers.flatMap((layer) => layer.labels);
+  const fieldLabels = (rect) => labels.filter(({ x, y }) => x >= rect.x && x < rect.x + rect.width
+    && y >= rect.y && y < rect.y + rect.height);
+  for (const [format, value, unit] of [['number', '20', ''], ['px', '20', 'px'], ['em', '1.4', 'em']]) {
+    const contents = fieldLabels(sample(format, 'default')).map(({ text }) => text);
+    assert.ok(contents.includes(value));
+    if (unit) assert.ok(contents.includes(unit));
+  }
+  const valueColor = (state) => fieldLabels(sample('number', state)).find(({ text }) => text === '20').color;
+  assert.ok(valueColor('disabled').a < valueColor('default').a);
+  assert.equal(document.activeElement, undefined);
+
+  columns.focus(); key('f'); key('Enter');
+  assert.deepEqual([columns.value, rows.value], ['format', 'state']);
+  assert.deepEqual(headers('col'), ['State', ...formats]);
+  assert.deepEqual(headers('row'), states);
+  assert.equal(named(grid, 'td').length, 15);
+  assert.ok(sample('number', 'disabled').y > sample('number', 'default').y);
+  assert.ok(sample('em', 'default').x > sample('px', 'default').x);
+  assert.equal(document.activeElement, columns);
+  screen.setPage('accordion');
+  assert.ok(grid.hidden && columns.disabled && rows.disabled);
+  screen.setPage('numeric-field');
+  assert.deepEqual([columns.value, rows.value], ['format', 'state']);
+});
+
+test('a narrow Numeric Field grid can scroll the last state fully into view', (t) => {
+  const { screen, surface, find } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 640;
+  screen.setPage('numeric-field');
+  const grid = find('numeric-field-matrix-scroll');
+  const viewport = screen.overlay.clip;
+  const extent = parseFloat(grid.children[0].style.width);
+  assert.ok(extent > viewport.width);
+  grid.scrollLeft = extent - viewport.width;
+  const last = paintedRect(screen, 'numeric-field-sample-number-disabled');
+  assert.ok(last.x >= viewport.x && last.x + last.width <= viewport.x + viewport.width);
+});
+
+test('the Accordion preview exposes independent sections and retains their state across catalog pages', (t) => {
+  const { screen, surface, find } = setup(t);
+  find('component-page-accordion').dispatchEvent(event('click'));
+  const typography = find('accordion-sample-typography'), padding = find('accordion-sample-padding');
+  const content = (button) => find(button.getAttribute('aria-controls'));
+  assert.equal(typography.getAttribute('aria-expanded'), 'true');
+  assert.equal(content(padding).hidden, true);
+  padding.focus(); padding.dispatchEvent(event('click'));
+  assert.ok(screen.overlay.labels.some(({ text }) => text === 'Horizontal · 0.83em'));
+  assert.equal(content(typography).hidden, false);
+  screen.setPage('button');
+  assert.equal(document.activeElement, surface);
+  screen.setPage('accordion');
+  assert.equal(content(padding).hidden, false);
+  assert.equal(typography.getAttribute('aria-expanded'), 'true');
+});
+
+test('accordion height moves the next trigger and clips its body throughout a reversal', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { screen, find } = setup(t, undefined, motion);
+  screen.setPage('accordion');
+  const first = find('accordion-sample-typography'), second = find('accordion-sample-padding');
+  function layout() {
+    const { layers } = screen.overlay;
+    const header = layers.flatMap((layer) => layer.rectangles).find(({ id }) => id === second.id);
+    assert.equal(second.getBoundingClientRect().top, header.y);
+    const body = layers.find((layer) => layer.labels.some(({ text }) => text.startsWith('Base font size')));
+    return { y: header.y, body };
+  }
+  const openY = layout().y;
+  first.dispatchEvent(event('click'));
+  assert.equal(first.getAttribute('aria-expanded'), 'false');
+  assert.equal(layout().y, openY);
+  motion.sample(now = 35);
+  const closing = layout();
+  assert.ok(closing.y < openY);
+  assert.ok(closing.body.clip.height > 0);
+  assert.equal(closing.body.clip.y + closing.body.clip.height + 6, closing.y);
+  first.dispatchEvent(event('click'));
+  assert.equal(layout().y, closing.y);
+  motion.sample(now += 35);
+  const opening = layout();
+  assert.ok(opening.y > closing.y && opening.y < openY);
+  assert.ok(opening.body.clip.height > closing.body.clip.height);
+  motion.sample(now += 140);
+  assert.equal(layout().y, openY);
+  motion.setReducedMotion(true);
+  first.dispatchEvent(event('click'));
+  assert.ok(layout().y < closing.y);
+  assert.equal(layout().body, undefined);
+});
+
+test('expanded and collapsed Accordion triggers follow live edits to the list item radius', (t) => {
+  const { screen } = setup(t);
+  screen.setPage('accordion');
+  updateMetric('controlRadius', 20);
+  for (const radius of [2, 0, 6]) {
+    updateMetric('listItemRadius', radius);
+    assert.equal(paintedRect(screen, 'accordion-sample-typography').cornerRadius, radius);
+    assert.equal(paintedRect(screen, 'accordion-sample-padding').cornerRadius, radius);
+  }
+});
+
+test('expanded Accordion preview text follows the trigger insets as padding, font size and width change', (t) => {
+  const { screen, surface } = setup(t);
+  screen.setPage('accordion');
+  function checkContent() {
+    const { labels, layers } = screen.overlay;
+    const header = layers.find((layer) => layer.rectangles[0]?.id === 'accordion-sample-typography');
+    const [triggerLabel] = header.labels, [chevron] = header.icons;
+    const content = labels.slice(1);
+    assert.equal(content.length, 2);
+    for (const line of content) {
+      assert.equal(line.x, triggerLabel.x);
+      assert.ok(line.x + measureText(line.text, line.font) <= chevron.x + chevron.width);
+    }
+    return triggerLabel.x - header.rectangles[0].x;
+  }
+  assert.equal(checkContent(), 10);
+  updateMetric('controlPaddingXEm', 1.4);
+  assert.equal(checkContent(), 17);
+  updateTypography({ baseSize: 28 });
+  assert.equal(checkContent(), 35);
+  surface.clientWidth = 155;
+  assert.ok(checkContent() < 35);
+});
+
+test('the live Select preview remeasures its padding and icon gaps and matches the medium icon button height', (t) => {
+  const { screen, surface } = setup(t);
+  surface.clientWidth = 1440; // Keep both specimen columns visible at the largest type size.
+  const field = () => paintedRect(screen, 'select-sample-icon-text-default');
+  screen.setPage('select');
+  const initial = field();
+  updateMetric('controlPaddingXEm', 1.5);
+  assert.equal(field().width - initial.width, 2 * (18 - 10));
+  assert.equal(field().height, initial.height);
+  const paddedWidth = field().width;
+  updateMetric('contentGapEm', 0.75);
+  assert.equal(field().width - paddedWidth, 2 * (9 - 6));
+  updateMetric('controlPaddingYEm', 1);
+  updateMetric('controlRadius', 9);
+  assert.equal(field().height, 16 + 2 * 12);
+  assert.equal(field().cornerRadius, 9);
+  updateTypography({ baseSize: 28 });
+  const larger = field();
+  assert.ok(larger.width > initial.width);
+  assert.equal(larger.height, 33 + 2 * 25);
+  screen.setPage('button');
+  assert.equal(paintedRect(screen, 'button-sample-icon-default-medium').height, larger.height);
+  assert.equal(paintedRect(screen, 'button-axis-columns').height, 16 + 2 * 12);
 });

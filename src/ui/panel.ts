@@ -1,3 +1,4 @@
+import { fontForRole } from './typography.ts';
 import type { Rect } from '../core/geometry.ts';
 import type { UiLayer, UiRect } from '../ui';
 import { themeColor } from '../theme.ts';
@@ -16,7 +17,7 @@ export function renderPanel(id: string, bounds: Rect, title: string): UiLayer {
   return {
     rectangles: [surfaceRect(id, bounds, 10)],
     labels: [
-      { text: title, font: '500 12px system-ui, sans-serif', x: bounds.x + padding, y: bounds.y + Math.min(32, bounds.height) / 2, color: UI_MUTED_COLOR },
+      { text: title, font: fontForRole('title', 12, 500), x: bounds.x + padding, y: bounds.y + Math.min(32, bounds.height) / 2, color: UI_MUTED_COLOR },
     ],
     icons: [],
     clip: bounds,

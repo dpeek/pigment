@@ -64,11 +64,19 @@ export type RasterStats = {
 };
 
 /** Document assets reuse coverage across camera zooms within the same resolution bucket. */
-function rasterScale(t: Affine2D | undefined, scaleX: number, scaleY: number) {
+function rasterScale(t: Affine2D | undefined, scaleX: number, scaleY: number, kind: 'icon' | 'text') {
   if (!t) return { scaleX, scaleY };
+  const x = Math.hypot(t.a * scaleX, t.b * scaleY);
+  const y = Math.hypot(t.c * scaleX, t.d * scaleY);
+  // Trigonometric roundoff at a bucket boundary must not double the mask size.
+  const epsilon = 4 * Number.EPSILON;
+  if (kind === 'icon' && Math.abs(x - scaleX) <= epsilon * scaleX && Math.abs(y - scaleY) <= epsilon * scaleY) {
+    // A rotation at native density can share the untransformed icon's exact DPR.
+    return { scaleX, scaleY };
+  }
   return {
-    scaleX: 2 ** Math.ceil(Math.log2(Math.hypot(t.a * scaleX, t.b * scaleY))),
-    scaleY: 2 ** Math.ceil(Math.log2(Math.hypot(t.c * scaleX, t.d * scaleY))),
+    scaleX: 2 ** Math.ceil(Math.log2(x * (1 - epsilon))),
+    scaleY: 2 ** Math.ceil(Math.log2(y * (1 - epsilon))),
   };
 }
 
@@ -298,7 +306,7 @@ export async function createRasterRenderer(
           }
           const graphicKey = graphicKeys.get(source.graphic);
           if (!graphicKey) continue;
-          let { scaleX: sx, scaleY: sy } = rasterScale(icon.transform, scaleX, scaleY);
+          let { scaleX: sx, scaleY: sy } = rasterScale(icon.transform, scaleX, scaleY, 'icon');
           if (!(sx > 0 && sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) continue;
           // Key and protect the actual bounded mask resolution. Both producers
           // retain the same document-icon cap; scale beyond it reuses that mask.
@@ -319,7 +327,7 @@ export async function createRasterRenderer(
         }
         for (const label of layer.labels) {
           if (!label.text || !Number.isFinite(label.x) || !Number.isFinite(label.y)) continue;
-          const { scaleX: sx, scaleY: sy } = rasterScale(label.transform, scaleX, scaleY);
+          const { scaleX: sx, scaleY: sy } = rasterScale(label.transform, scaleX, scaleY, 'text');
           if (!(sx > 0 && sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) continue;
           items.push({ kind: 'text', value: label, scaleX: sx, scaleY: sy,
             key: JSON.stringify(['text', label.font, label.text, sx, sy]) });

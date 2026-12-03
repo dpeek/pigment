@@ -1,4 +1,5 @@
 import type { Point, Rect } from '../core/geometry.ts';
+export { rectFitsClip as fieldFitsClip } from '../core/geometry.ts';
 
 /** The label/icon is a scrub handle inside the field's shared background. */
 export type NumericFieldLayout = { row: Rect; label: Rect; value: Rect };
@@ -15,11 +16,6 @@ export function layoutNumericField(row: Rect, placement: 'start' | 'end' = 'star
 
 export function containsFieldPoint(rect: Rect, point: Point): boolean {
   return point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
-}
-
-export function fieldFitsClip(row: Rect, clip: Rect): boolean {
-  return row.width > 0 && row.height > 0 && row.x >= clip.x && row.y >= clip.y
-    && row.x + row.width <= clip.x + clip.width && row.y + row.height <= clip.y + clip.height;
 }
 
 export function scrubNumericValue(original: number, delta: number, minimum: number, maximum: number, fine: boolean, coarse: boolean): number {

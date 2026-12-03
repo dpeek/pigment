@@ -269,11 +269,12 @@ export async function createRenderer(
     const offset = index * FLOATS_PER_RECT;
     const { a, b, c, d, tx, ty } = transform;
     instanceData.set([x, y, width, height], offset);
-    writePaint(offset + 4, fill, shadow?.color);
+    const shadowColor = shadow?.color;
+    writePaint(offset + 4, fill, shadowColor);
     instanceData.set([a, b, c, d, tx, ty, cornerRadius, stroke?.width ?? 0], offset + 16);
-    writePaint(offset + 24, stroke?.paint, shadow?.color);
+    writePaint(offset + 24, stroke?.paint, shadowColor);
     instanceData[offset + 36] = shadow?.blur ?? 0;
-    instanceData[offset + 37] = shadow?.color.a ?? 1;
+    instanceData[offset + 37] = shadowColor?.a ?? 1;
     instanceData[offset + 38] = checkerboard?.cellSize ?? 0;
     instanceData[offset + 39] = checkerboard?.light ?? 0;
     instanceData[offset + 40] = checkerboard?.dark ?? 0;

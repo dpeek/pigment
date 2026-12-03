@@ -1,4 +1,5 @@
 import { affineSuite } from './affine-gpu';
+import { defaultFont } from '../src/font';
 import { paintSuite } from './paint-gpu';
 import { shapesSuite } from './shapes-gpu';
 import { strokeSuite } from './stroke-gpu';
@@ -30,6 +31,8 @@ async function verify(): Promise<GpuResult[]> {
     await verifyGradientRendering();
     summary.textContent = 'Checking liquid-glass backdrop sampling, refraction, opacity, and painter order…';
     await verifyGlassRendering();
+    const faces = await document.fonts.load(defaultFont(14), 'Pigment');
+    if (!faces.length) throw new Error('The bundled UI font is missing from the text rendering test.');
     await verifyTextRendering();
     await verifyIconRendering();
     summary.textContent = 'Checking Slug GPU path coverage, clipping, opacity, and painter order…';

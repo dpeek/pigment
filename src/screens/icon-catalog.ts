@@ -1,9 +1,12 @@
 import type { Scene } from '../scene';
+import { appContentBounds } from '../app-layout.ts';
+import type { Motion } from '../core/motion.ts';
 import type { UiIcon, TextLabel, UiOverlay } from '../ui';
-import { iconIds } from '../icons';
-import type { IconId } from '../icons';
+import { iconIds, type IconId } from '../icons/index.ts';
 import { renderIconTile } from '../ui/icon-tile';
+import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { layoutIconCatalog } from './icon-catalog-layout';
+import type { CatalogCell, IconCatalogLayout } from './icon-catalog-layout';
 import { themeColor } from '../theme.ts';
 
 const BACKGROUND = themeColor('canvas-background');
@@ -12,8 +15,10 @@ const TEXT = themeColor('text');
 /** Native card hit areas share the layout used to render each editable catalog icon. */
 export function createIconCatalog(
   surface: HTMLElement, openIcon: (id: IconId) => void, icons: readonly IconId[] = iconIds,
+  motion?: Motion,
 ) {
   const events = new AbortController();
+  const fills = createInteractionFills(motion);
   const scene: Scene = { background: { type: 'solid', color: BACKGROUND }, children: [] };
   let active = false;
   let offset = 0;
@@ -60,27 +65,32 @@ export function createIconCatalog(
   }
   surface.append(list);
 
-  let layoutKey = '';
+  let cachedLayout: IconCatalogLayout | undefined;
+  let visibleCells: CatalogCell[] = [];
   function currentLayout() {
-    const result = layoutIconCatalog(surface.clientWidth, surface.clientHeight, icons.length, offset);
+    const width = surface.clientWidth, height = surface.clientHeight;
+    const viewport = appContentBounds(width, height);
+    const previous = cachedLayout?.scroll;
+    if (cachedLayout && previous?.offset === offset && previous.viewport.x === viewport.x
+      && previous.viewport.width === viewport.width && previous.viewport.height === height) return cachedLayout;
+    const result = layoutIconCatalog(width, height, icons.length, offset);
+    cachedLayout = result;
     offset = result.scroll.offset;
     surface.dataset.scrollOffset = String(offset);
     surface.dataset.columns = String(result.columns);
-    const key = `${surface.clientWidth},${surface.clientHeight},${offset}`;
-    if (key !== layoutKey) {
-      layoutKey = key;
-      const viewport = result.scroll.viewport;
-      list.style.left = `${viewport.x}px`;
-      list.style.top = `${viewport.y}px`;
-      list.style.width = `${viewport.width}px`;
-      list.style.height = `${viewport.height}px`;
-      for (const cell of result.cells) {
-        const button = buttons.get(icons[cell.index])!;
-        button.style.left = `${cell.bounds.x - viewport.x}px`;
-        button.style.top = `${cell.bounds.y - viewport.y}px`;
-        button.style.width = `${cell.bounds.width}px`;
-        button.style.height = `${cell.bounds.height}px`;
-      }
+    visibleCells = result.cells.filter(({ bounds }) => bounds.width > 0 && viewport.height > 0
+      && bounds.y + bounds.height > viewport.y && bounds.y < viewport.y + viewport.height);
+    fills.retain(new Set(visibleCells.map(({ index }) => `catalog-${icons[index]}`)));
+    list.style.left = `${viewport.x}px`;
+    list.style.top = `${viewport.y}px`;
+    list.style.width = `${viewport.width}px`;
+    list.style.height = `${viewport.height}px`;
+    for (const cell of result.cells) {
+      const button = buttons.get(icons[cell.index])!;
+      button.style.left = `${cell.bounds.x - viewport.x}px`;
+      button.style.top = `${cell.bounds.y - viewport.y}px`;
+      button.style.width = `${cell.bounds.width}px`;
+      button.style.height = `${cell.bounds.height}px`;
     }
     return result;
   }
@@ -134,12 +144,12 @@ export function createIconCatalog(
       const rectangles: UiOverlay['rectangles'][number][] = [];
       const renderedIcons: UiIcon[] = [];
       const labels: TextLabel[] = [];
-      for (const cell of current.cells) {
-        if (cell.bounds.y + cell.bounds.height <= current.scroll.viewport.y || cell.bounds.y >= surface.clientHeight) continue;
+      for (const cell of visibleCells) {
         const icon = icons[cell.index];
-        const keyboardFocus = focused === icon && buttons.get(icon)?.matches(':focus-visible');
+        const button = buttons.get(icon)!;
         const tile = renderIconTile(icon, cell, {
-          id: `catalog-${icon}`, hovered: hovered === icon, focused: keyboardFocus,
+          id: `catalog-${icon}`, hovered: hovered === icon, pressed: active && button.matches(':active'),
+          focused: focused === icon && button.matches(':focus-visible'), fills: active ? fills : undefined,
         });
         rectangles.push(...tile.rectangles);
         renderedIcons.push(...tile.icons);
@@ -154,9 +164,9 @@ export function createIconCatalog(
     setActive(next: boolean) {
       active = next;
       for (const button of buttons.values()) button.disabled = !active;
-      if (!active) { hovered = undefined; focused = undefined; }
+      if (!active) { fills.clear(); hovered = undefined; focused = undefined; }
       else currentLayout();
     },
-    destroy() { events.abort(); list.remove(); },
+    destroy() { fills.clear(); events.abort(); list.remove(); },
   };
 }

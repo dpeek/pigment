@@ -1,12 +1,16 @@
+import type { Motion } from '../core/motion.ts';
+import { createInteractionFills, type InteractionFills } from './interaction-fill.ts';
+import { fontForRole } from './typography.ts';
 import type { Point, Rect } from '../core/geometry';
-import type { UiIcon, TextLabel, UiOverlay } from '../ui';
+import type { UiIcon, TextLabel, UiLayer, UiOverlay } from '../ui';
 import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons';
-import { containsFieldPoint, fieldFitsClip, scrubNumericValue } from './numeric-field-layout';
+import { containsFieldPoint, fieldFitsClip, scrubNumericValue } from './numeric-field-layout.ts';
 import type { NumericFieldLayout } from './numeric-field-layout';
 import { themeColor } from '../theme.ts';
+import { measureFontBox } from '../text-metrics.ts';
+import { measureText } from './text.ts';
 
-const FONT = '13px system-ui, sans-serif';
 const WHITE = themeColor('text');
 const MUTED = themeColor('text-muted');
 const BLUE = themeColor('accent');
@@ -18,10 +22,16 @@ export type NumericFieldOptions<DraftValue extends number | string = number> = {
   /** Catalog ID for the icon drawn instead of the compact scrub-handle label. */
   icon?: IconId;
   accessibleLabel: string;
+  semanticParent?: HTMLElement;
+  motion?: Motion;
+  /** A scrollable host can reveal an offscreen input before keyboard editing starts. */
+  revealOnFocus?(row: Rect): void;
   hint?: string;
   suffix?: string;
   minimum: number;
   maximum: number;
+  /** Value change per pixel of horizontal scrubbing. */
+  scrubStep?: number;
   /** Defaults to whole numbers; specialized fields can retain useful precision. */
   format?(value: number): string;
   parse(text: string): DraftValue | null;
@@ -32,10 +42,78 @@ export type NumericFieldOptions<DraftValue extends number | string = number> = {
 
 type Press = { pointerId: number; kind: 'edit' | 'scrub'; startX: number; original: number; moved: boolean };
 
+type NumericFieldDrawing = Pick<NumericFieldOptions, 'id' | 'label' | 'icon'> & {
+  layout: NumericFieldLayout;
+  viewport?: Rect;
+  fills?: InteractionFills;
+  /** Omit while the native input owns the value, selection and caret. */
+  valueText?: string;
+};
+
+type NumericFieldState = {
+  hover?: 'label' | 'value';
+  pressed?: boolean;
+  focused?: boolean;
+  invalid?: boolean;
+  disabled?: boolean;
+  scrubbing?: boolean;
+};
+
+/** Draws both live fields and pinned examples without creating an input or taking focus. */
+export function renderNumericField(
+  { id, label, icon, layout, valueText, fills, viewport }: NumericFieldDrawing, state: NumericFieldState = {},
+): UiOverlay {
+  const labels: TextLabel[] = [], icons: UiIcon[] = [];
+  const { row } = layout;
+  const focused = !!state.focused && !state.disabled;
+  const shadow = state.invalid ? 'invalid' : focused ? 'focus' : undefined;
+  const cy = row.y + row.height / 2;
+  const labelColor = state.disabled ? { ...WHITE, a: WHITE.a * 0.3 } : state.hover === 'label' ? WHITE : MUTED;
+  if (icon) {
+    const size = Math.max(0, Math.min(16, layout.label.width - 4, layout.label.height - 4));
+    icons.push({ source: iconCatalog[icon], x: layout.label.x + (layout.label.width - size) / 2,
+      y: layout.label.y + (layout.label.height - size) / 2, width: size, height: size, color: labelColor });
+  } else if (label) {
+    labels.push({ text: label, font: fontForRole('label', 13), x: layout.label.x + layout.label.width / 2,
+      y: cy, align: 'center', color: labelColor });
+  }
+
+  const layers: UiLayer[] = [];
+  if (valueText !== undefined) {
+    const font = fontForRole('code', 13), x = layout.value.x + 4;
+    const color = state.disabled ? { ...WHITE, a: WHITE.a * 0.4 } : WHITE;
+    const valueLayer: UiLayer = { labels: [{ text: valueText, font, x, y: cy, color }],
+      rectangles: [], icons: [], clip: layout.value };
+    if (focused) {
+      const height = Math.min(layout.value.height, measureFontBox(font).lineHeight ?? 13);
+      valueLayer.rectangles = [{ type: 'rect', id: `${id}-caret`, x: x + measureText(valueText, font),
+        y: cy - height / 2, width: 1, height, fill: { type: 'solid', color } }];
+    }
+    layers.push(valueLayer);
+  }
+
+  const tone = state.disabled ? 'disabled' : state.pressed ? 'pressed' : state.hover ? 'hover' : 'surface';
+  const target = themeColor(tone === 'disabled' || tone === 'surface' ? 'field-background' : tone);
+  const content = { labels, icons, clip: row };
+  // Let the glow reach the viewport while keeping the scrub handle inside the field.
+  if (shadow && (labels.length || icons.length)) layers.unshift({ rectangles: [], ...content });
+  return {
+    rectangles: [{ type: 'rect', id, ...row, cornerRadius: 4,
+      fill: { type: 'solid', color: fills?.fill(id, tone, target) ?? target },
+      shadow,
+      stroke: state.scrubbing && !state.invalid ? {
+        width: 1, paint: { type: 'solid', color: BLUE },
+      } : undefined,
+    }],
+    ...(shadow ? { labels: [], icons: [], clip: viewport } : content), layers,
+  };
+}
+
 /** GPU field chrome with a real browser input for the duration of text editing. */
 export function createNumericField<DraftValue extends number | string = number>(
   surface: HTMLElement | SVGSVGElement, options: NumericFieldOptions<DraftValue>,
 ) {
+  const fills = createInteractionFills(options.motion);
   const events = new AbortController();
   const input = document.createElement('input');
   input.type = 'text';
@@ -47,7 +125,7 @@ export function createNumericField<DraftValue extends number | string = number>(
   input.setAttribute('aria-label', options.accessibleLabel);
   if (options.hint) input.setAttribute('aria-description', options.hint);
   input.hidden = true;
-  document.body.append(input);
+  (options.semanticParent ?? document.body).append(input);
 
   let value = 0;
   let visible = false;
@@ -161,10 +239,14 @@ export function createNumericField<DraftValue extends number | string = number>(
     const delta = point.x - pressed.startX;
     if (!pressed.moved && Math.abs(delta) < 2) return;
     pressed.moved = true;
-    options.preview(scrubNumericValue(pressed.original, delta, options.minimum, options.maximum, event.altKey, event.shiftKey));
+    options.preview(scrubNumericValue(pressed.original, delta * (options.scrubStep ?? 1),
+      options.minimum, options.maximum, event.altKey, event.shiftKey));
   }
 
-  input.addEventListener('focus', startEditing, { signal: events.signal });
+  input.addEventListener('focus', () => {
+    options.revealOnFocus?.(layout.row);
+    startEditing();
+  }, { signal: events.signal });
   input.addEventListener('input', () => { dirty = true; previewDraft(); }, { signal: events.signal });
   input.addEventListener('compositionstart', () => { composing = true; }, { signal: events.signal });
   input.addEventListener('compositionend', () => { composing = false; dirty = true; previewDraft(); }, { signal: events.signal });
@@ -201,7 +283,13 @@ export function createNumericField<DraftValue extends number | string = number>(
   return {
     get pointerId() { return pressed?.pointerId; },
     update(nextValue: number, nextLayout: NumericFieldLayout | undefined, nextClip: Rect, nextDisabled: boolean, nextIdentity?: string, nextDisplayValue?: string): void {
-      const nextVisible = nextIdentity !== undefined && nextLayout !== undefined && fieldFitsClip(nextLayout.row, nextClip) && nextLayout.value.width > 8;
+      const available = nextIdentity !== undefined && nextLayout !== undefined && nextLayout.value.width > 8
+        && nextLayout.row.height <= nextClip.height && nextLayout.row.width <= nextClip.width;
+      const nextVisible = available && fieldFitsClip(nextLayout.row, nextClip);
+      if (visible && (identity !== nextIdentity || !nextVisible)) {
+        hover = undefined;
+        fills.clear();
+      }
       if (identity !== nextIdentity || !nextVisible || nextDisabled) {
         finishEditing(false);
         releasePress(true);
@@ -213,7 +301,7 @@ export function createNumericField<DraftValue extends number | string = number>(
       identity = nextIdentity;
       disabled = nextDisabled;
       visible = nextVisible;
-      input.hidden = !visible;
+      input.hidden = !available || (!visible && !options.revealOnFocus);
       input.disabled = disabled;
       input.placeholder = displayValue ?? '';
       if (!editing) input.value = displayValue === undefined ? format(value) : '';
@@ -228,6 +316,12 @@ export function createNumericField<DraftValue extends number | string = number>(
     },
     handlePointer(event: PointerEvent): boolean {
       if (pressed && pressed.pointerId !== event.pointerId) return true;
+      if (event.type === 'pointercancel' || event.type === 'lostpointercapture') {
+        if (!pressed) return false;
+        releasePress(true);
+        hover = undefined;
+        return true;
+      }
       const point = pointFromEvent(event);
       const inside = visible && containsFieldPoint(layout.row, point) && containsFieldPoint(clip, point);
       hover = inside ? containsFieldPoint(layout.value, point) ? 'value' : 'label' : undefined;
@@ -255,51 +349,24 @@ export function createNumericField<DraftValue extends number | string = number>(
         if (inside && previous && (!previous.moved || previous.kind === 'edit')) startEditing();
         return true;
       }
-      if (pressed && (event.type === 'pointercancel' || event.type === 'lostpointercapture')) {
-        releasePress(true);
-        hover = undefined;
-        return true;
-      }
       return inside || pressed !== undefined;
     },
     get overlay(): UiOverlay {
       if (!visible) return EMPTY;
       positionInput();
-      const labels: TextLabel[] = [];
-      const valueLabels: TextLabel[] = [];
-      const icons: UiIcon[] = [];
-      const labelColor = disabled ? { ...WHITE, a: WHITE.a * 0.3 } : hover === 'label' ? WHITE : MUTED;
-      if (options.icon) {
-        const size = Math.max(0, Math.min(16, layout.label.width - 4, layout.label.height - 4));
-        icons.push({ source: iconCatalog[options.icon], x: layout.label.x + (layout.label.width - size) / 2,
-          y: layout.label.y + (layout.label.height - size) / 2, width: size, height: size, color: labelColor });
-      } else labels.push({
-        text: options.label, font: FONT, x: layout.label.x + layout.label.width / 2,
-        y: layout.row.y + layout.row.height / 2, align: 'center', color: labelColor,
-      });
-      if (!editing) valueLabels.push({
-        text: displayValue ?? format(value) + (options.suffix ?? ''), font: FONT, x: layout.value.x + 4,
-        y: layout.row.y + layout.row.height / 2, color: { ...WHITE, a: WHITE.a * (disabled ? 0.4 : 1) },
-      });
+      const valueText = editing ? undefined : displayValue ?? format(value) + (options.suffix ?? '');
       return {
-        rectangles: [{
-          type: 'rect', id: options.id, ...layout.row, cornerRadius: 4,
-          fill: { type: 'solid', color: themeColor(hover && !disabled ? 'hover' : 'field-background') },
-          stroke: editing || pressed?.kind === 'scrub' ? {
-            width: 1, paint: { type: 'solid', color: invalid ? { r: 1, g: 0.35, b: 0.35, a: 1 } : BLUE },
-          } : undefined,
-        }],
-        // The adornment remains visible while native or GPU value text stays
-        // inside its own region, including when the scrub handle trails it.
-        labels, icons, clip: layout.row,
+        ...renderNumericField({ id: options.id, label: options.label, icon: options.icon, layout, valueText, fills, viewport: clip },
+          { hover, pressed: !!pressed && (pressed.kind === 'scrub' || !!hover), disabled,
+            focused: input.matches(':focus-visible'), invalid, scrubbing: pressed?.kind === 'scrub' }),
         tooltipTargets: options.hint && !disabled && !pressed ? [{
           id: options.id, anchor: layout.row, label: options.accessibleLabel, hint: options.hint,
           hovered: hover !== undefined && !editing, focused: document.activeElement === input, side: 'left',
         }] : undefined,
-        layers: valueLabels.length ? [{ rectangles: [], labels: valueLabels, icons: [], clip: layout.value }] : [],
       };
     },
     destroy(): void {
+      fills.clear();
       events.abort();
       finishEditing(false);
       releasePress(false);

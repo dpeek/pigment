@@ -1,4 +1,5 @@
 import { createActionToolbar } from '../ui/action-toolbar';
+import type { Motion } from '../core/motion';
 import type { EditorActions, EditorViewState } from './view';
 import { isEditorTool, layoutToolbar, toolbarIcon, toolbarTooltip } from './toolbar-layout';
 import type { ToolbarAction } from './toolbar-layout';
@@ -11,7 +12,7 @@ const BUTTON_IDS: Record<ToolbarAction, string> = {
 };
 
 /** Rectangle-editor actions use the same floating toolbar as the icon path editor. */
-export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
+export function createToolbar(surface: SVGSVGElement, actions: EditorActions, motion?: Motion) {
   let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false,
     selectionCount: 0, tool: 'select', gesture: null };
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -19,7 +20,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions) {
     [action, document.getElementById(BUTTON_IDS[action]) as HTMLButtonElement]));
   buttons.get('unframeSelection')!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+Shift+G`);
   const toolbar = createActionToolbar(surface, {
-    id: 'ui-toolbar', buttons, defaultAction: 'select',
+    id: 'ui-toolbar', buttons, defaultAction: 'select', motion,
     layout: () => layoutToolbar(surface.clientWidth, surface.clientHeight, state.hasSelection),
     activate(action) {
       if (isEditorTool(action)) actions.setTool(action);

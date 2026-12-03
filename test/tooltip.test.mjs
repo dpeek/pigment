@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { themeColor } from '../src/theme.ts';
 import { createTooltipController, placeTooltip, renderTooltip } from '../src/ui/tooltip.ts';
 
 function setup() {
@@ -44,6 +45,26 @@ test('a quick cold pass never opens a tooltip and a scrolled-away target can han
   assert.equal(at(701, 'icons', undefined, [targets[2]]), 'icons');
   assert.equal(at(702, undefined, undefined, []), undefined);
   assert.equal(at(703, 'select'), undefined);
+});
+
+test('a stationary tooltip requests only its next open or close deadline', () => {
+  const { at, send, tooltips } = setup();
+  send('pointermove');
+  at(0, 'select');
+  assert.equal(tooltips.nextDeadline, 400);
+  at(12, 'select');
+  assert.equal(tooltips.nextDeadline, 400);
+  at(85, 'rectangle');
+  assert.equal(tooltips.nextDeadline, 485);
+  assert.equal(at(485, 'rectangle'), 'rectangle');
+  assert.equal(tooltips.nextDeadline, undefined);
+  at(500);
+  assert.equal(tooltips.nextDeadline, 650);
+  assert.equal(at(650), undefined);
+  assert.equal(tooltips.nextDeadline, undefined);
+  at(1000, 'select');
+  tooltips.reset();
+  assert.equal(tooltips.nextDeadline, undefined);
 });
 
 test('the most recent input chooses one tooltip when keyboard focus and hover disagree', () => {
@@ -101,17 +122,41 @@ test('placement flips off each edge and keeps the surface inside short and narro
   }
 });
 
-test('a long label fits alongside the shortcut on a constrained canvas', () => {
-  const target = { anchor: { x: 64, y: 80, width: 32, height: 32 }, label: 'Delete anchors', shortcut: 'Del' };
+test('shortcuts use dimmer inline text and preserve tooltip height at wide and constrained widths', () => {
+  const target = { anchor: { x: 64, y: 80, width: 32, height: 32 }, label: 'Delete anchors' };
   const measure = (text) => text.length * 7;
-  const tip = renderTooltip(target, 160, 120, measure, 8.5);
-  const { labels, rectangles } = tip.layers[0];
-  assert.ok(labels[0].text.endsWith('…'));
-  assert.ok(labels[0].x + measure(labels[0].text) <= rectangles[0].x - 8);
-  assert.equal(labels[1].text, 'Del');
-  const narrow = renderTooltip(target, 112, 120, measure, 8.5);
-  assert.deepEqual(narrow.layers[0].rectangles, []);
-  assert.ok(narrow.layers[0].labels[0].text.length > 0);
+  for (const width of [320, 160, 104]) {
+    const plain = renderTooltip(target, width, 120, measure, 8.5);
+    const tip = renderTooltip({ ...target, shortcut: 'Del' }, width, 120, measure, 8.5);
+    assert.equal(tip.rectangles[0].height, plain.rectangles[0].height);
+    const { labels, rectangles } = tip.layers[0];
+    assert.deepEqual(rectangles, []);
+    assert.ok(labels[0].text.length > 0);
+    if (width === 104) {
+      assert.equal(labels.length, 1, 'preserve the label if there is too little room for both');
+    } else {
+      const [label, shortcut] = labels;
+      assert.equal(shortcut.text, 'Del');
+      assert.equal(shortcut.color, themeColor('text-muted'));
+      assert.equal(shortcut.y, label.y);
+      assert.equal(shortcut.x, label.x + measure(label.text) + 6);
+      assert.ok(shortcut.x + measure(shortcut.text) <= tip.rectangles[0].x + tip.rectangles[0].width - 8);
+      assert.equal(label.text.endsWith('…'), width === 160);
+    }
+  }
+});
+
+test('a longer hint uses the full second line while the shortcut stays beside the action', () => {
+  const target = { anchor: { x: 64, y: 80, width: 32, height: 32 }, label: 'Edit', hint: 'Open the selected item' };
+  const measure = (text) => text.length * 7;
+  const plain = renderTooltip(target, 256, 120, measure, 8.5);
+  const tip = renderTooltip({ ...target, shortcut: 'E' }, 256, 120, measure, 8.5);
+  assert.deepEqual(tip.rectangles[0], plain.rectangles[0]);
+  const [label, shortcut, hint] = tip.layers[0].labels;
+  assert.equal(hint.text, target.hint);
+  assert.ok(label.y < hint.y);
+  assert.equal(shortcut.y, label.y);
+  assert.equal(shortcut.x, label.x + measure(label.text) + 6);
 });
 
 test('a dock tooltip can use the canvas above its button to keep the full label visible', () => {

@@ -1,11 +1,12 @@
-/** Built-in control dimensions in CSS pixels. */
+import { invalidateAppearance } from '../app-invalidation.ts';
+
+export const minimumControlSize = 24;
 const defaults = {
-  controlHeight: 32,
-  iconSize: 20,
-  inlineIconSize: 16,
   controlRadius: 3,
-  controlPadding: 10,
-  contentGap: 6,
+  listItemRadius: 2,
+  controlPaddingXEm: 0.83,
+  controlPaddingYEm: 0.67,
+  contentGapEm: 0.5,
   toolbarPadding: 7,
   toolbarGap: 4,
   toolbarRadius: 10,
@@ -13,17 +14,16 @@ const defaults = {
 
 export type MetricId = keyof typeof defaults;
 export type MetricsSnapshot = Record<MetricId, number>;
-export type MetricDefinition = { id: MetricId; label: string; minimum: number; maximum: number };
+export type MetricDefinition = { id: MetricId; label: string; minimum: number; maximum: number; unit: 'px' | 'em' };
 export const metricDefinitions: readonly MetricDefinition[] = [
-  { id: 'controlHeight', label: 'Control height', minimum: 24, maximum: 48 },
-  { id: 'iconSize', label: 'Icon size', minimum: 12, maximum: 32 },
-  { id: 'inlineIconSize', label: 'Inline icon size', minimum: 10, maximum: 24 },
-  { id: 'controlRadius', label: 'Control radius', minimum: 0, maximum: 20 },
-  { id: 'controlPadding', label: 'Control padding', minimum: 0, maximum: 24 },
-  { id: 'contentGap', label: 'Icon / text gap', minimum: 0, maximum: 24 },
-  { id: 'toolbarPadding', label: 'Toolbar padding', minimum: 0, maximum: 24 },
-  { id: 'toolbarGap', label: 'Toolbar gap', minimum: 0, maximum: 24 },
-  { id: 'toolbarRadius', label: 'Toolbar radius', minimum: 0, maximum: 20 },
+  { id: 'controlRadius', label: 'Control radius', minimum: 0, maximum: 20, unit: 'px' },
+  { id: 'listItemRadius', label: 'List item radius', minimum: 0, maximum: 20, unit: 'px' },
+  { id: 'controlPaddingXEm', label: 'Horizontal padding', minimum: 0, maximum: 2, unit: 'em' },
+  { id: 'controlPaddingYEm', label: 'Vertical padding', minimum: 0, maximum: 2, unit: 'em' },
+  { id: 'contentGapEm', label: 'Icon / label gap', minimum: 0, maximum: 2, unit: 'em' },
+  { id: 'toolbarPadding', label: 'Toolbar padding', minimum: 0, maximum: 24, unit: 'px' },
+  { id: 'toolbarGap', label: 'Toolbar gap', minimum: 0, maximum: 24, unit: 'px' },
+  { id: 'toolbarRadius', label: 'Toolbar radius', minimum: 0, maximum: 20, unit: 'px' },
 ];
 export const metricIds = metricDefinitions.map(({ id }) => id) as readonly MetricId[];
 const values: MetricsSnapshot = { ...defaults };
@@ -34,26 +34,60 @@ let revision = 0;
 export function metricsRevision(): number { return revision; }
 export function defaultMetric(id: MetricId): number { return defaults[id]; }
 
+/** Resolve em insets against the control's own font, snapping each edge to a CSS pixel. */
+export function resolveControlPadding(fontSize: number) {
+  return {
+    paddingX: Math.round(fontSize * values.controlPaddingXEm),
+    paddingY: Math.round(fontSize * values.controlPaddingYEm),
+  };
+}
+
+export function resolveControlGap(fontSize: number): number {
+  return Math.round(fontSize * values.contentGapEm);
+}
+
+export function controlIconSize(fontSize: number): number {
+  return Math.round(fontSize * 4 / 3);
+}
+
+export function paddedControlHeight(contentHeight: number, paddingY: number): number {
+  return Math.max(minimumControlSize, Math.ceil(contentHeight + 2 * paddingY));
+}
+
 function normalized(id: MetricId, value: number): number {
   const definition = metricDefinitions.find((candidate) => candidate.id === id);
   if (!definition || !Number.isFinite(value) || value < definition.minimum || value > definition.maximum) {
     throw new RangeError('Invalid UI metric.');
   }
-  return Math.round(value);
+  return definition.unit === 'em' ? Math.round(value * 100) / 100 : Math.round(value);
 }
 
-/** Controls edit whole pixels, including previews produced by fine scrubbing. */
 export function updateMetric(id: MetricId, value: number): void {
   const next = normalized(id, value);
   if (values[id] === next) return;
   values[id] = next;
   revision++;
+  invalidateAppearance();
 }
 
 export function snapshotMetrics(): MetricsSnapshot { return { ...values }; }
-export function restoreMetrics(snapshot: MetricsSnapshot): void {
+type RestorableMetrics = Omit<MetricsSnapshot, 'listItemRadius'> & { listItemRadius?: number };
+type PixelGapSnapshot = Omit<RestorableMetrics, 'contentGapEm'> & { contentGap: number };
+type PixelPaddingSnapshot = Omit<PixelGapSnapshot, 'controlPaddingXEm' | 'controlPaddingYEm'>
+  & { controlPadding: number; controlPaddingY: number };
+
+export function restoreMetrics(snapshot: RestorableMetrics | PixelGapSnapshot | PixelPaddingSnapshot): void {
+  // Earlier pixel values were designed for the default 12px label.
+  const padding = 'controlPaddingXEm' in snapshot ? snapshot : {
+    ...snapshot, controlPaddingXEm: snapshot.controlPadding / 12, controlPaddingYEm: snapshot.controlPaddingY / 12,
+  };
+  const metrics = {
+    listItemRadius: defaults.listItemRadius,
+    ...padding,
+    contentGapEm: 'contentGapEm' in padding ? padding.contentGapEm : padding.contentGap / 12,
+  };
   // Validate the complete snapshot first so an invalid restore cannot partly apply.
-  const next = metricIds.map((id) => [id, normalized(id, snapshot[id])] as const);
+  const next = metricIds.map((id) => [id, normalized(id, metrics[id])] as const);
   for (const [id, value] of next) updateMetric(id, value);
 }
 export function resetMetrics(): void { restoreMetrics(defaults); }

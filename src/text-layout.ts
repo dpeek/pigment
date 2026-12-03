@@ -1,3 +1,4 @@
+import { defaultFont } from './font.ts';
 import type { TextNode } from './scene.ts';
 import type { Rect } from './core/geometry.ts';
 import { AUTO_LINE_HEIGHT_RATIO, fontMetricsRevision, measureFontBox, measureTextRun } from './text-metrics.ts';
@@ -123,7 +124,7 @@ export function layoutText(node: TextContent): TextLayout {
     layouts.set(node, cached);
     return cached;
   }
-  const font = `${node.fontSize}px system-ui, sans-serif`;
+  const font = defaultFont(node.fontSize);
   const fontBox = measureFontBox(font, node.lineHeight);
   const { capHeight } = fontBox;
   const lineHeight = fontBox.lineHeight ?? getTextLineHeight(node);

@@ -8,15 +8,17 @@ import type { SceneNode } from '../scene.ts';
 import { GEOMETRY_PROPERTIES, RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
 import type { NodeProperty } from './properties.ts';
 import type { AppearanceTarget, ShadowDimension } from './appearance.ts';
-import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from './panel-layout.ts';
+import { layoutEditorPanelBody, layoutEditorPanelHeader, layoutEditorPanels, measureEditorPanelHeight } from './panel-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
+import { resolveSelectSize } from '../ui/select-layout.ts';
+import { inspectorLabelStyle } from '../ui/typography.ts';
 
 const FIELD_HEIGHT = 32;
 const GAP = 8;
 const propertyBox = (property: NodeProperty) => box(`property-${property}`, { width: 'fill', height: FIELD_HEIGHT });
 function geometry(type: SceneNode['type']): LayoutNode {
   return column([
-    ...(type === 'icon' ? [box('icon-selector', { width: 'fill', height: FIELD_HEIGHT })] : []),
+    ...(type === 'icon' ? [box('icon-selector', { width: 'fill', height: resolveSelectSize(inspectorLabelStyle).height })] : []),
     row([propertyBox('x'), propertyBox('y')], { width: 'fill', gap: GAP }),
     row([propertyBox('width'), propertyBox('height')], { width: 'fill', gap: GAP }),
     ...(type === 'text' ? [row(TEXT_SIZING_MODES.map((mode) =>
@@ -95,27 +97,32 @@ function paintBounds(result: LayoutResult, target: AppearanceTarget): PaintSecti
 /** Panel anchoring and scrolling wrap the pure content layout. */
 export function layoutPropertiesPanel(
   viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, type: SceneNode['type'] = 'rect',
+  expanded = true, layersExpansion: number | boolean = 1, expansion = Number(expanded),
 ) {
-  const tree = propertiesContent(type);
-  const contentHeight = measureLayout(tree).height;
-  const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight)).detail;
-  const viewport = layoutTopPanelBody(panel);
+  const tree = expanded || expansion > 0 ? propertiesContent(type) : undefined;
+  const contentHeight = tree ? measureLayout(tree).height : 0;
+  const desiredHeight = measureEditorPanelHeight(contentHeight, !!tree);
+  const openPanel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, desiredHeight, layersExpansion).detail;
+  const header = layoutEditorPanelHeader(openPanel);
+  const panel = { ...openPanel, height: header.height + (openPanel.height - header.height) * expansion };
+  // Preserve control widths, scroll position and scrollbar geometry as the body is revealed.
+  const viewport = layoutEditorPanelBody(openPanel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
   const width = Math.max(0, viewport.width - (scroll.track ? 12 : 0));
   const clip = { ...viewport, width };
+  const appearance: PaintControlsLayout = { bounds: clip, sections: {} };
+  if (!tree) return { panel, header, fields: [], sizing: [], iconSelector: undefined, appearance, clip, scroll };
   const content = layout(tree, { x: viewport.x, y: viewport.y - scroll.offset, width, height: contentHeight });
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
-  const appearance: PaintControlsLayout = {
-    bounds: findLayout(content, 'appearance').bounds,
-    sections: type === 'frame' ? {} : { fill: paintBounds(content, 'fill') },
-  };
+  appearance.bounds = findLayout(content, 'appearance').bounds;
+  if (type !== 'frame') appearance.sections.fill = paintBounds(content, 'fill');
   if (type === 'rect') {
     appearance.sections.stroke = { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') };
     appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };
   }
   const sizing = type === 'text' ? TEXT_SIZING_MODES.map((mode) => ({ mode, bounds: findLayout(content, `sizing-${mode}`).bounds })) : [];
   const iconSelector = type === 'icon' ? findLayout(content, 'icon-selector').bounds : undefined;
-  return { panel, fields: propertyFields(content, type), sizing, iconSelector, appearance, clip, scroll };
+  return { panel, header, fields: propertyFields(content, type), sizing, iconSelector, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */

@@ -2,26 +2,36 @@ import './style.css';
 import { scene } from './example-scene';
 import { createLiquidGlassScene } from './liquid-glass-scene';
 import { createRenderer } from './renderer';
+import { createFrameClock } from './core/frame-clock';
+import { createMotion } from './core/motion';
+import { observeFrameInputs } from './app-invalidation';
 import { createEditor } from './editor/editor';
 import { createIconCatalog } from './screens/icon-catalog';
 import { createIconEditor } from './screens/icon-editor';
 import { createComponentsScreen } from './screens/components';
+import { componentPageNames, type ComponentPage } from './screens/component-navigation';
 import { createThemePanel } from './ui/theme-panel';
+import { createThemeToolbar } from './ui/theme-toolbar';
+import { loadThemeOverrides } from './ui/theme-overrides';
 import { uiLayers } from './ui';
 import { createTooltipController, renderTooltip } from './ui/tooltip';
 import type { UiLayer } from './ui';
 import { createScreenNavigation } from './screen-navigation';
 import type { Screen } from './app-layout';
-import { appSidebarBounds } from './app-layout';
+import { appSidebarBounds, layoutComponentWorkspace } from './app-layout';
 import { isIconId } from './icons';
 import type { IconId } from './icons';
 import { colorTokenIds, themeColor, themeRevision } from './theme';
+import { DEFAULT_FONT_FAMILY, fontFamilies } from './font';
+import { typographyRevision, typographySettings } from './ui/typography';
 
-type Route = { screen: Screen; icon?: IconId };
+type Route = { screen: Screen; icon?: IconId; page?: ComponentPage };
 
 function readRoute(): Route {
-  if (location.hash === '#components') return { screen: 'components' };
-  if (location.hash === '#colors') return { screen: 'components' };
+  if (location.hash === '#colors' || location.hash === '#components' || location.hash.startsWith('#components/')) {
+    const page = location.hash.slice('#components/'.length);
+    return { screen: 'components', page: Object.hasOwn(componentPageNames, page) ? page as ComponentPage : 'button' };
+  }
   if (location.hash === '#icons') return { screen: 'icons' };
   if (location.hash.startsWith('#icons/')) {
     const id = location.hash.slice('#icons/'.length);
@@ -38,6 +48,7 @@ function showError(error: unknown): void {
 }
 
 async function start(): Promise<void> {
+  loadThemeOverrides();
   const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!;
   const editorScreen = document.querySelector<HTMLElement>('#editor-screen')!;
   const catalogScreen = document.querySelector<HTMLElement>('#icon-catalog-screen')!;
@@ -46,47 +57,73 @@ async function start(): Promise<void> {
   const themeSurface = document.querySelector<HTMLElement>('#theme-panel')!;
   const navigationElement = document.querySelector<HTMLElement>('#screen-navigation')!;
   const events = new AbortController();
-  let frameId = 0;
-  let stopped = false;
+  const clock = createFrameClock(frame);
+  const motion = createMotion(clock.invalidate);
 
   function stop(): void {
-    stopped = true;
-    cancelAnimationFrame(frameId);
+    clock.destroy();
+    motion.destroy();
+    events.abort();
   }
 
   const params = new URLSearchParams(location.search);
   const paths = params.get('paths');
+  // Start the bundled face alongside WebGPU. The editor saves auto-sized text
+  // bounds on creation, and its first measurements need the resolved face.
+  const fontReady = document.fonts.load(`16px "${DEFAULT_FONT_FAMILY}"`).catch((error) => {
+    console.warn('Using the system font because the default font failed to load.', error);
+  });
   const renderer = await createRenderer(canvas, (error) => {
     stop();
     showError(error);
   }, { pathBackend: paths === 'canvas' || paths === 'slug' || paths === 'slug-direct' ? paths : undefined,
     gpuTiming: params.get('gpuTiming') === '1' });
+  await fontReady;
+  if (events.signal.aborted) { renderer.destroy(); return; }
+  const preference = matchMedia('(prefers-reduced-motion: reduce)');
+  motion.setReducedMotion(preference.matches);
+  preference.addEventListener('change', () => motion.setReducedMotion(preference.matches), { signal: events.signal });
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   const editor = createEditor(canvas, params.get('demo') === 'glass'
-    ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene);
-  const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }));
-  const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }));
-  const components = createComponentsScreen(componentsScreen);
-  const theme = createThemePanel(themeSurface);
+    ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene, { motion, clock });
+  const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }), undefined, motion);
+  const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }), motion);
+  const components = createComponentsScreen(componentsScreen, (page) => navigate({ screen: 'components', page }), motion);
+  const theme = createThemePanel(themeSurface, motion);
+  const themeToolbar = createThemeToolbar(themeSurface, theme, motion);
   let appliedThemeRevision = -1;
-  let activeScreen: Screen = 'editor';
+  let appliedTypographyRevision = -1;
+  let activeScreen: Screen | undefined;
   let activeIcon: IconId | undefined;
-  const navigation = createScreenNavigation(navigationElement, (screen) => navigate({ screen }));
+  let activePage: ComponentPage | undefined;
+  const navigation = createScreenNavigation(navigationElement, (screen) => navigate({ screen }), motion);
   const tooltips = createTooltipController(window, events.signal);
 
   function navigate(route: Route): void {
     switchScreen(route);
-    const hash = `#${route.screen}${route.icon ? `/${route.icon}` : ''}`;
+    const detail = route.icon ?? route.page;
+    const hash = `#${route.screen}${detail ? `/${detail}` : ''}`;
     if (location.hash !== hash) location.hash = hash;
   }
 
-  function switchScreen({ screen, icon }: Route): void {
+  function switchScreen({ screen, icon, page = 'button' }: Route): void {
     const changed = activeScreen !== screen || activeIcon !== icon;
+    const pageChanged = screen === 'components' && (changed || activePage !== page);
+    if (!changed && !pageChanged) return;
+    tooltips.reset();
+    clock.invalidate();
+    if (pageChanged) {
+      activePage = page;
+      components.setPage(page);
+      document.title = `${componentPageNames[page]} · Components · Renderer playground`;
+    }
+    // A page change keeps the component library and its theme inspector mounted.
+    if (!changed) return;
     const focused = document.activeElement;
     // Paint controls and native editing inputs can live outside the screen wrapper.
     const restoreFocus = focused !== null && focused !== document.body && focused !== document.documentElement
       && !navigationElement.contains(focused);
-    if (changed) { tooltips.reset(); theme.finishEditing(); }
+    theme.finishEditing();
     const isEditor = screen === 'editor';
     const isIconEditor = screen === 'icons' && icon !== undefined;
     const isCatalog = screen === 'icons' && !isIconEditor;
@@ -96,6 +133,7 @@ async function start(): Promise<void> {
     if (!isIconEditor) iconEditor.setActive(false);
     if (!isComponents) components.setActive(false);
     theme.setActive(isComponents);
+    themeToolbar.setActive(isComponents);
     editorScreen.hidden = !isEditor;
     editorScreen.inert = !isEditor;
     catalogScreen.hidden = !isCatalog;
@@ -112,25 +150,30 @@ async function start(): Promise<void> {
     activeIcon = isIconEditor ? icon : undefined;
     navigation.setScreen(screen);
     document.body.dataset.screen = screen;
-    document.title = isEditor ? 'Renderer playground'
-      : isIconEditor ? `${icon} · Icon editor`
-      : isComponents ? 'Components · Renderer playground' : 'Icons · Renderer playground';
+    if (!isComponents) document.title = isEditor ? 'Renderer playground'
+      : isIconEditor ? `${icon} · Icon editor` : 'Icons · Renderer playground';
     canvas.setAttribute('aria-label', isEditor ? 'WebGPU canvas'
       : isIconEditor ? `Editing ${icon} path points`
       : isComponents ? 'Component explorer' : 'Icon catalog');
-    if (restoreFocus && changed) {
+    if (restoreFocus) {
       (isEditor ? editorScreen.querySelector<SVGSVGElement>('#editor-surface')!
         : isIconEditor ? iconEditorScreen : isComponents ? componentsScreen : catalogScreen)
         .focus({ preventScroll: true });
     }
   }
   window.addEventListener('hashchange', () => switchScreen(readRoute()), { signal: events.signal });
+  observeFrameInputs(canvas, clock.invalidate, events.signal);
   switchScreen(readRoute());
 
-  function frame(): void {
-    if (stopped) return;
-
+  function frame(timestamp: number): void {
     try {
+      motion.sample(timestamp);
+      if (appliedTypographyRevision !== typographyRevision()) {
+        const style = document.documentElement.style;
+        style.setProperty('--theme-body-font', fontFamilies[typographySettings.bodyFamily].stack);
+        style.setProperty('--theme-mono-font', fontFamilies[typographySettings.monoFamily].stack);
+        appliedTypographyRevision = typographyRevision();
+      }
       if (appliedThemeRevision !== themeRevision()) {
         for (const id of colorTokenIds) {
           const { r, g, b, a } = themeColor(id);
@@ -140,7 +183,9 @@ async function start(): Promise<void> {
       }
       const themeOverlay = theme.overlay;
       const dock = navigation.overlay;
-      const sidebar = appSidebarBounds(canvas.clientWidth, canvas.clientHeight);
+      const sidebar = activeScreen === 'components'
+        ? layoutComponentWorkspace(canvas.clientWidth, canvas.clientHeight).theme
+        : appSidebarBounds(canvas.clientWidth, canvas.clientHeight);
       const sidebarOverlay: UiLayer = {
         rectangles: activeScreen === 'editor' || activeScreen === 'components' ? [{
           type: 'rect', id: 'app-sidebar', ...sidebar, fill: { type: 'solid', color: themeColor('surface') },
@@ -148,8 +193,9 @@ async function start(): Promise<void> {
       };
       const current = activeScreen === 'editor' ? editor : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
       const overlay = current.overlay;
-      const layers = [sidebarOverlay, ...uiLayers(overlay), dock, ...uiLayers(themeOverlay)];
-      const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []));
+      const layers = [sidebarOverlay, ...uiLayers(overlay), dock, ...uiLayers(themeToolbar.overlay), ...uiLayers(themeOverlay)];
+      const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
+      clock.wakeAt(tooltips.nextDeadline);
       const tooltip = target && renderTooltip(target, canvas.clientWidth, canvas.clientHeight);
       if (tooltip) layers.push(...uiLayers(tooltip));
       if (activeScreen === 'editor') {
@@ -162,25 +208,20 @@ async function start(): Promise<void> {
     } catch (error) {
       stop();
       showError(error);
-      return;
     }
-
-    frameId = requestAnimationFrame(frame);
   }
 
   import.meta.hot?.dispose(() => {
     stop();
-    events.abort();
     navigation.destroy();
     catalog.destroy();
     iconEditor.destroy();
     components.destroy();
+    themeToolbar.destroy();
     theme.destroy();
     editor.destroy();
     renderer.destroy();
   });
-
-  frame();
 }
 
 start().catch(showError);

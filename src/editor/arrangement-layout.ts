@@ -28,9 +28,9 @@ const content = column([
 export type ArrangementButton = Rect & { action: ArrangementAction; icon: IconId };
 
 /** The same content rectangles drive rendering, scrolling and pointer hit testing. */
-export function layoutArrangementPanel(viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3) {
+export function layoutArrangementPanel(viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, layersExpansion: number | boolean = 1) {
   const contentHeight = measureLayout(content).height;
-  const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight)).detail;
+  const panel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, measureTopPanelHeight(contentHeight), layersExpansion).detail;
   const viewport = layoutTopPanelBody(panel);
   const scroll = layoutScrollContainer(viewport, contentHeight, offset);
   const clip = { ...viewport, width: Math.max(0, viewport.width - (scroll.track ? 12 : 0)) };

@@ -1,3 +1,4 @@
+import { invalidateAppearance } from '../app-invalidation.ts';
 import { undoGraphic } from './undo';
 import { selectGraphic } from './select';
 import { frameGraphic, unframeGraphic } from './frame';
@@ -70,6 +71,7 @@ export function isIconId(value: string): value is IconId {
 export function updateIconGraphic(id: IconId, graphic: VectorGraphic): void {
   if (!isIconId(id) || !isValidVectorGraphic(graphic)) throw new RangeError('Invalid icon geometry.');
   sources[id] = path(graphic);
+  invalidateAppearance();
 }
 
 /** Built-in geometry remains available for an undoable reset of session edits. */

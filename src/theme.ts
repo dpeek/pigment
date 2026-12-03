@@ -1,4 +1,5 @@
 import type { Color } from './core/color.ts';
+import { invalidateAppearance } from './app-invalidation.ts';
 
 /** Semantic component colors. Document paints copy swatches rather than linking. */
 const defaults = {
@@ -31,6 +32,7 @@ export function updateThemeColor(id: ColorTokenId, color: Color): void {
   if (current.r === color.r && current.g === color.g && current.b === color.b && current.a === color.a) return;
   Object.assign(current, color);
   revision++;
+  invalidateAppearance();
 }
 
 export type ThemeSnapshot = Record<ColorTokenId, Color>;

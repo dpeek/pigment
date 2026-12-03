@@ -2,6 +2,8 @@ import { IDENTITY, compose, invert, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
+import type { Motion } from '../core/motion';
+import type { FrameClock } from '../core/frame-clock';
 import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
 import type { IconId } from '../icons';
 import { sizeTextNode } from '../text-layout';
@@ -64,8 +66,10 @@ export type Editor = {
   destroy(): void;
 };
 
+export type EditorOptions = { motion?: Motion; clock?: FrameClock };
+
 /** The editor owns a mutable document; selection and gestures stay out of the scene. */
-export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Editor {
+export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, options: EditorOptions = {}): Editor {
   const initial = structuredClone(initialScene);
   initial.children = mapNodes(initial.children, (node) => node.type === 'text' ? sizeTextNode(node) : node);
   let scene = structuredClone(initial);
@@ -94,7 +98,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
     arrange, order, reorder, moveLayers, undo, redo, reset,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
     previewText, endTextEdit, setTextSizing, setIcon,
-  });
+  }, options);
   const { surface } = view;
 
   function snapshot(): Snapshot {
@@ -200,6 +204,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene): Ed
       editingTextId: textEdit?.id,
     }, camera);
     updateCursor();
+    options.clock?.invalidate();
   }
 
   function record(before: Snapshot): void {

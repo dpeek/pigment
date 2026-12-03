@@ -1,3 +1,4 @@
+import { defaultFont } from '../src/font';
 import type { SolidPaint } from '../src/core/paint';
 import { createRenderer } from '../src/renderer';
 import type { RectNode, SceneNode } from '../src/scene';
@@ -66,7 +67,7 @@ export async function verifyTextRendering(): Promise<void> {
       document.body.append(reference);
       try {
         for (const fontSize of [12, 24.5, 48]) {
-          reference.style.font = `${fontSize}px system-ui, sans-serif`;
+          reference.style.font = defaultFont(fontSize);
           for (const lineHeight of [undefined, fontSize + 5.5, fontSize * 2]) {
             reference.style.lineHeight = lineHeight === undefined ? '1.2' : `${lineHeight}px`;
             for (const value of ['H', 'x', 'Égj', 'H\n\nH', 'g\n', '']) {
@@ -143,7 +144,7 @@ export async function verifyTextRendering(): Promise<void> {
         }
       }
       const word = 'MMMM';
-      const width = measureTextRun(word, '20px system-ui, sans-serif').width + 2;
+      const width = measureTextRun(word, defaultFont(20)).width + 2;
       const runs = layoutText({ ...fixed, text: `${word} ${word}`, width }).runs;
       if (runs.length !== 2 || runs.some((run) => run.text.trim() !== word) || runs[1].y <= runs[0].y) {
         throw new Error('Wrapping split a word that fits on its own line');

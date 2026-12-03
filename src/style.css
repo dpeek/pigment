@@ -5,7 +5,7 @@
 
 :root {
   color-scheme: dark;
-  font-family: system-ui, sans-serif;
+  font-family: var(--theme-body-font, "Pigment Sans", system-ui, sans-serif);
   background: var(--theme-canvas-background, #161616);
   color: var(--theme-text, white);
 }
@@ -61,6 +61,20 @@ canvas {
   touch-action: none;
 }
 
+.component-preview-scroll {
+  position: absolute;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-border) transparent;
+}
+
+.component-preview-scroll:focus-visible {
+  outline: 1px solid var(--theme-accent);
+  outline-offset: -1px;
+}
+
 .gpu-number-input[data-theme-panel] {
   z-index: 8;
 }
@@ -79,6 +93,20 @@ canvas {
 
 #editor-surface > g[visibility='hidden'] {
   display: none;
+}
+
+#editor-inspector,
+#editor-properties {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+#editor-inspector > h2,
+#editor-properties > h2 {
+  position: absolute;
+  inset: 0;
 }
 
 .scene-text-input {
@@ -147,7 +175,8 @@ canvas {
   pointer-events: none;
   background: transparent;
   color: var(--theme-text, white);
-  font: 13px system-ui, sans-serif;
+  font-family: var(--theme-mono-font, ui-monospace, monospace);
+  font-size: 13px;
   caret-color: var(--theme-text, white);
 }
 
@@ -156,7 +185,9 @@ canvas {
   top: var(--numeric-top);
   width: var(--numeric-width);
   height: var(--numeric-height);
-  line-height: var(--numeric-height);
+  /* Native selection and caret use the font's full line box. */
+  text-box-trim: none;
+  line-height: normal;
   margin: 0;
   padding: 0 4px;
   clip-path: none;
@@ -181,7 +212,8 @@ canvas {
   outline: none;
   background: var(--theme-surface, #252525);
   color: var(--theme-text, white);
-  font: 13px system-ui, sans-serif;
+  font-family: inherit;
+  font-size: 13px;
   caret-color: var(--theme-text, white);
   text-box-trim: none;
   user-select: text;

@@ -11,8 +11,10 @@
     "dev": "vite --host 127.0.0.1",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "fonts:build": "uv run tools/fonts/build.py",
     "bench:slug-strokes": "node --experimental-strip-types test/slug-stroke-bench.mjs",
     "build": "tsc --noEmit && vite build",
+    "deploy": "npm run build && npx --yes cf@1.0.0-rc.7 deploy ./dist",
     "preview": "vite preview --host 127.0.0.1"
   },
   "devDependencies": {

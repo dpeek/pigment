@@ -10,6 +10,7 @@ import type { UiOverlay } from '../ui';
 import { getNodeMetrics, getRectCorners, getRectEdgeCenters, pickResizeEdge } from './geometry';
 import type { Corner, Edge } from './geometry';
 import { createToolbar } from './toolbar';
+import type { EditorOptions } from './editor';
 import { containsPoint } from './toolbar-layout';
 import type { EditorTool } from './toolbar-layout';
 import { createLayersPanel } from './layers-panel';
@@ -98,13 +99,17 @@ function move(element: SVGElement, point: Point): void {
   element.setAttribute('transform', `translate(${point.x} ${point.y})`);
 }
 
-export function createEditorView(actions: EditorActions): EditorView {
+export function createEditorView(actions: EditorActions, options: EditorOptions = {}): EditorView {
   const surface = document.querySelector<SVGSVGElement>('#editor-surface')!;
-  const toolbar = createToolbar(surface, actions);
-  const layers = createLayersPanel(surface, actions);
-  const properties = createPropertiesInspector(surface, actions, () => layers.visibleRowCount);
-  const arrangement = createArrangementPanel(surface, actions, () => layers.visibleRowCount);
+  const toolbar = createToolbar(surface, actions, options.motion);
+  const layers = createLayersPanel(surface, actions, options);
+  const layerCount = () => layers.visibleRowCount;
+  const layersExpansion = () => layers.expansion;
+  const properties = createPropertiesInspector(surface, actions, layerCount, layersExpansion, options.motion);
+  const arrangement = createArrangementPanel(surface, actions, layerCount, layersExpansion, options.motion);
   const controls = [toolbar, properties, arrangement, layers];
+  const events = new AbortController();
+  const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
   let propertyNode: SceneNode | undefined;
   let textInput: ReturnType<typeof openTextInput> | undefined;
@@ -123,6 +128,26 @@ export function createEditorView(actions: EditorActions): EditorView {
   }
   function updateProperties(): void {
     properties.update(propertyNode, propertyDisabled, propertyEditId, active);
+  }
+  // Native accordion buttons sit above the SVG surface. Cut the open GPU popup out of
+  // their hit regions so covered options and any exposed part of a header both work.
+  let previousClip = '';
+  function updateHeaderHits(): void {
+    const popup = properties.popupBounds;
+    const clip = popup
+      ? `path(evenodd, "M0 0 H${surface.clientWidth} V${surface.clientHeight} H0 Z M${popup.x} ${popup.y} h${popup.width} v${popup.height} h${-popup.width} Z")`
+      : '';
+    if (clip !== previousClip) {
+      for (const heading of headings) heading.style.clipPath = clip;
+      previousClip = clip;
+    }
+  }
+  layers.trigger.addEventListener('click', updateProperties, { signal: events.signal });
+  for (const panel of [layers, properties]) {
+    panel.trigger.addEventListener('wheel', (event) => {
+      if (!pointerOwner && !event.ctrlKey && !event.metaKey) panel.handleWheel(event);
+      event.preventDefault();
+    }, { passive: false, signal: events.signal });
   }
   const definitions = svg('defs', {});
   const mask = svg('mask', {
@@ -253,6 +278,7 @@ export function createEditorView(actions: EditorActions): EditorView {
     get overlay() {
       if (!active) return { rectangles: [], labels: [], icons: [] };
       updateProperties();
+      updateHeaderHits();
       return {
         rectangles: [], labels: [], icons: [],
         layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay), ...properties.popupLayers],
@@ -397,6 +423,7 @@ export function createEditorView(actions: EditorActions): EditorView {
       surface.dataset.rotation = String(size.rotation);
     },
     destroy() {
+      events.abort();
       textInput?.close();
       pointerOwner = undefined;
       toolbar.destroy();

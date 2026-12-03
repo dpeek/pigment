@@ -1,6 +1,8 @@
 import { createRenderer } from '../src/renderer';
 import type { Renderer } from '../src/renderer';
 import type { Affine2D } from '../src/core/geometry';
+import { createMotion } from '../src/core/motion';
+import { accordionHeaderHeight, createAccordion } from '../src/ui/accordion';
 import type { UiIcon, UiOverlay } from '../src/ui';
 import { editedGraphic, slugFixtures, strokeBenchmarkGraphic } from './slug-fixtures';
 import { loadFontSpecimen } from './slug-font';
@@ -186,6 +188,75 @@ async function benchmark(): Promise<void> {
   finally { busy = false; button.disabled = false; schedule(); }
 }
 
+async function benchmarkMotion(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  const button = element<HTMLButtonElement>('motion-benchmark');
+  button.disabled = true;
+  const output = element('motion-bench-results');
+  output.dataset.status = 'running';
+  const count = Number(element<HTMLSelectElement>('instances').value);
+  const host = document.createElement('div'), canvas = document.createElement('canvas');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:640px;height:480px';
+  canvas.style.cssText = 'width:640px;height:480px';
+  host.append(canvas);
+  document.body.append(host);
+  let time = 0;
+  // Replay identical display timestamps and submit the same frame count for both phases.
+  const motion = createMotion(() => {}, () => time);
+  const accordion = createAccordion(host, { id: 'motion-specimen', label: 'Layers', motion });
+  const errors: string[] = [];
+  let renderer: Renderer | undefined;
+  try {
+    while (rendering) await pause();
+    renderer = await createRenderer(canvas, (error) => errors.push(error.message), { pathBackend: 'slug-direct', pixelRatio, gpuTiming: true });
+    accordion.update({ x: 200, y: 220, width: 240, height: accordionHeaderHeight() });
+    const layers = [accordion.layer];
+    const fixture = { ...benchmarkOverlay(count, 640, 'repeated', 0), layers };
+    const results = [];
+    for (const phase of ['fixed', 'rotating']) {
+      output.textContent = `Running ${phase} chevron over ${count} icons…`;
+      const cpu: number[] = [], gpu: number[] = [], poses = new Set<number>();
+      let before = renderer.getStats(), maskMisses = 0;
+      for (let frame = 0; frame < 60; frame++) {
+        await pause();
+        time += 1000 / 60;
+        const start = performance.now();
+        if (phase === 'rotating' && frame % 10 === 0) accordion.setExpanded(!accordion.expanded);
+        motion.sample(time);
+        layers[0] = accordion.layer;
+        renderer.render(scene, fixture);
+        const elapsed = performance.now() - start;
+        await renderer.whenIdle();
+        const stats = renderer.getStats();
+        if (frame === 19) before = stats;
+        if (frame < 20) continue;
+        cpu.push(elapsed);
+        poses.add(layers[0].icons[0].transform?.b ?? 0);
+        maskMisses += stats.raster.cacheMisses;
+        const measured = gpuTime(stats);
+        if (measured !== null) gpu.push(measured);
+      }
+      const after = renderer.getStats();
+      if (errors.length) throw new Error(errors.join('\n'));
+      if (phase === 'rotating' && poses.size < 3) throw new Error('No intermediate chevron poses were sampled.');
+      results.push({ phase, frames: cpu.length, distinctChevronPoses: poses.size,
+        warmMedianCpuMs: +quantile(cpu, .5).toFixed(3), warmP95CpuMs: +quantile(cpu, .95).toFixed(3),
+        ...gpuSummary(gpu, after), maskMisses, geometryUploads: after.slug!.geometryUploads - before.slug!.geometryUploads,
+        directInstanceUploadedBytes: after.slug!.instanceUploadedBytes - before.slug!.instanceUploadedBytes });
+    }
+    output.textContent = JSON.stringify({ backend: 'slug-direct', staticIcons: count, backingPixelRatio: pixelRatio,
+      viewport: '640 × 480', warmupFramesPerPhase: 20, simulatedFrameStepMs: 1000 / 60, results }, null, 2);
+    output.dataset.status = 'complete';
+  } catch (error) {
+    output.textContent = `Motion benchmark failed. ${error instanceof Error ? error.message : String(error)}`;
+    output.dataset.status = 'failed';
+  } finally {
+    accordion.destroy(); motion.destroy(); renderer?.destroy(); host.remove();
+    busy = false; button.disabled = false; schedule();
+  }
+}
+
 async function benchmarkStrokes(): Promise<void> {
   if (busy) return;
   busy = true;
@@ -312,6 +383,7 @@ async function start(): Promise<void> {
     canvas.addEventListener('pointercancel', () => { pointer = undefined; });
   }
   element('benchmark').addEventListener('click', () => { void benchmark(); });
+  element('motion-benchmark').addEventListener('click', () => { void benchmarkMotion(); });
   element('stroke-benchmark').addEventListener('click', () => { void benchmarkStrokes(); });
   element('verify').addEventListener('click', () => { void verify(); });
   window.addEventListener('resize', schedule);

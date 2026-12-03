@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
+import { createMotion } from '../src/core/motion.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createIconEditor } = await import('../src/screens/icon-editor.ts');
+const { themeColor } = await import('../src/theme.ts');
 const { iconCatalog, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
 const { layoutIconEditor, iconPointToScreen } = await import('../src/screens/icon-editor-layout.ts');
 
@@ -54,7 +56,7 @@ class ElementStub extends EventTarget {
 
 function descendants(element) { return element.children.flatMap((child) => [child, ...descendants(child)]); }
 
-function setup(t) {
+function setup(t, motion) {
   const globals = { Element: ElementStub, window: new EventTarget(), document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
   } };
@@ -64,7 +66,7 @@ function setup(t) {
   const drawing = fixtureGraphic();
   updateIconGraphic('select', drawing);
   const surface = new ElementStub();
-  const editor = createIconEditor(surface, () => {});
+  const editor = createIconEditor(surface, () => {}, motion);
   // The screen owns many semantic controls under one abort signal, as it does in the browser.
   setMaxListeners(1000);
   editor.open('select');
@@ -216,6 +218,63 @@ test('floating toolbar padding and actions preserve point selection and never st
   void editor.overlay;
   assert.equal(descendants(surface).find((child) => child.id === 'icon-editor-snap').attributes.get('aria-pressed'), 'true');
   assert.deepEqual(selected(), originalSelection);
+});
+
+test('toolbar hover retargets into a press from the displayed color and releases motion on screen exit', (t) => {
+  let now = 0, requests = 0;
+  const motion = createMotion(() => requests++, () => now);
+  const { editor, layout, pointer } = setup(t, motion);
+  const bounds = layout.toolbar.buttons.find((button) => button.action === 'pen');
+  const target = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  const fill = () => editor.overlay.layers.flatMap((layer) => layer.rectangles)
+    .find((rect) => rect.id === 'icon-editor-toolbar-pen').fill.color;
+  const surfaceColor = themeColor('surface');
+  assert.deepEqual(fill(), surfaceColor);
+  pointer('pointermove', target);
+  assert.deepEqual(fill(), surfaceColor);
+  motion.sample(now = 20);
+  const hovered = { ...fill() };
+  assert.ok(hovered.r > surfaceColor.r && hovered.r < themeColor('hover').r);
+  pointer('pointerdown', target);
+  assert.deepEqual(fill(), hovered);
+  motion.sample(now = 35);
+  assert.ok(fill().r > hovered.r && fill().r < themeColor('pressed').r);
+
+  editor.setActive(false);
+  requests = 0;
+  motion.sample(now = 55);
+  assert.equal(requests, 0);
+  editor.setActive(true);
+  assert.deepEqual(fill(), surfaceColor);
+});
+
+test('focused toolbar buttons show a held keyboard press and leave activation to the native click', (t) => {
+  const { editor, surface, key } = setup(t);
+  const pen = descendants(surface).find((button) => button.id === 'icon-editor-pen');
+  const fill = () => editor.overlay.layers.flatMap((layer) => layer.rectangles)
+    .find((rect) => rect.id === 'icon-editor-toolbar-pen').fill.color;
+  const send = (type, key) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), { key });
+    pen.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, false);
+  };
+  for (const activation of [' ', 'Enter']) {
+    pen.focus();
+    send('keydown', activation);
+    assert.deepEqual(fill(), themeColor('pressed'));
+    assert.equal(pen.attributes.get('aria-pressed'), 'false');
+    send('keyup', activation);
+    assert.deepEqual(fill(), themeColor('surface'));
+    send('keydown', activation);
+    key('Escape');
+    assert.deepEqual(fill(), themeColor('surface'));
+    send('keydown', activation);
+    pen.blur();
+    assert.deepEqual(fill(), themeColor('surface'));
+  }
+  pen.dispatchEvent(new Event('click'));
+  assert.deepEqual(fill(), themeColor('accent'));
+  assert.equal(pen.attributes.get('aria-pressed'), 'true');
 });
 
 test('Shift-click toggles anchors, a selected anchor retains the group, and handles select independently', (t) => {

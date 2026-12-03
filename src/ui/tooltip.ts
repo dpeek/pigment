@@ -1,8 +1,7 @@
+import { fontForRole } from './typography.ts';
 import type { Rect } from '../core/geometry.ts';
-import { box, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { appContentBounds } from '../app-layout.ts';
 import type { UiOverlay } from '../ui.ts';
-import { createKeyboardShortcut } from './keyboard-shortcut.ts';
 import { fitLabel, measureText } from './text.ts';
 import { measureFontBox } from '../text-metrics.ts';
 import { surfaceRect, UI_MUTED_COLOR, UI_TEXT_COLOR } from './panel.ts';
@@ -23,11 +22,12 @@ export type TooltipTarget = {
 
 const OPEN_DELAY = 400;
 const CLOSE_DELAY = 150;
-const FONT = '12px system-ui, sans-serif';
 const HINT_LINE_HEIGHT = 16;
 const GAP = 8;
 const EDGE_MARGIN = 8;
 const TEXT_PADDING = 8;
+const VERTICAL_PADDING = 6;
+const SHORTCUT_GAP = 6;
 const SIDES: Record<Side, Side[]> = {
   top: ['top', 'bottom', 'right', 'left'], bottom: ['bottom', 'top', 'right', 'left'],
   right: ['right', 'left', 'bottom', 'top'], left: ['left', 'right', 'bottom', 'top'],
@@ -117,38 +117,40 @@ export function createTooltipController(events: Window, signal: AbortSignal) {
     visible = target.id;
     return target;
   }
-  return { resolve, reset };
+  return {
+    resolve, reset,
+    get nextDeadline(): number | undefined { return pending !== undefined ? showAt : hideAt; },
+  };
 }
 
 /** One measured row for the label and shortcut, with an optional second line of help. */
 export function renderTooltip(target: TooltipTarget, viewportWidth: number, viewportHeight: number,
-  measure = measureText, capHeight = measureFontBox(FONT).capHeight): UiOverlay {
+  measure = measureText, measuredCapHeight?: number): UiOverlay {
+  const font = fontForRole('body', 12);
+  const capHeight = measuredCapHeight ?? measureFontBox(font).capHeight;
   const content = appContentBounds(viewportWidth, viewportHeight);
   // Dock buttons can use the space above or below the dock itself on a narrow canvas.
   const viewport = target.anchor.x < content.x ? { ...content, x: 0, width: content.x + content.width } : content;
-  const innerWidth = viewport.width - 2 * (EDGE_MARGIN + TEXT_PADDING);
-  const textWidth = Math.max(measure(target.label, FONT), target.hint ? measure(target.hint, FONT) : 0);
-  let badge = target.shortcut ? createKeyboardShortcut(target.shortcut, measure) : undefined;
-  if (badge && badge.width + GAP + Math.min(textWidth, measure('…', FONT)) > innerWidth) badge = undefined;
+  const availableWidth = Math.max(0, viewport.width - 2 * (EDGE_MARGIN + TEXT_PADDING));
+  const labelWidth = measure(target.label, font);
+  let shortcut = target.shortcut;
+  const shortcutWidth = shortcut ? measure(shortcut, font) : 0;
+  if (shortcut && shortcutWidth + SHORTCUT_GAP + Math.min(labelWidth, measure('…', font)) > availableWidth) shortcut = undefined;
+  const trailingWidth = shortcut ? SHORTCUT_GAP + shortcutWidth : 0;
+  const hintWidth = target.hint ? measure(target.hint, font) : 0;
   const lineSpacing = target.hint ? HINT_LINE_HEIGHT : 0;
-  const tree = row([
-    box('text', { width: 'fill', intrinsic: { width: textWidth, height: capHeight + lineSpacing } }),
-    ...(badge ? [box('shortcut', { width: badge.width, height: badge.height })] : []),
-  ], { gap: GAP, align: 'center', padding: { left: TEXT_PADDING, right: TEXT_PADDING, top: 6, bottom: 6 } });
-  const panel = placeTooltip(viewport, target.anchor, measureLayout(tree), target.side);
-  const resolved = layout(tree, panel);
-  const text = findLayout(resolved, 'text').bounds;
-  const centerY = text.y + text.height / 2;
-  const shortcut = badge && findLayout(resolved, 'shortcut').bounds;
-  const keycap = badge && shortcut && badge.render(shortcut.x, shortcut.y, 'ui-tooltip-shortcut');
+  const panel = placeTooltip(viewport, target.anchor, {
+    width: Math.max(labelWidth + trailingWidth, hintWidth) + 2 * TEXT_PADDING,
+    height: capHeight + lineSpacing + 2 * VERTICAL_PADDING,
+  }, target.side);
+  const innerWidth = Math.max(0, panel.width - 2 * TEXT_PADDING);
+  const label = fitLabel(target.label, innerWidth - trailingWidth, font, measure);
+  const x = panel.x + TEXT_PADDING, y = panel.y + (panel.height - lineSpacing) / 2;
+  const labels = [{ text: label, font, x, y, color: UI_TEXT_COLOR }];
+  if (shortcut) labels.push({ text: shortcut, font, x: x + measure(label, font) + SHORTCUT_GAP, y, color: UI_MUTED_COLOR });
+  if (target.hint) labels.push({ text: fitLabel(target.hint, innerWidth, font, measure), font, x, y: y + lineSpacing, color: UI_MUTED_COLOR });
   return {
     rectangles: [surfaceRect('ui-tooltip', panel, 6, 'tooltip')], labels: [], icons: [],
-    layers: [{
-      rectangles: keycap?.rectangles ?? [], icons: [], clip: panel, labels: [
-        { text: fitLabel(target.label, text.width, FONT, measure), font: FONT, x: text.x, y: centerY - lineSpacing / 2, color: UI_TEXT_COLOR },
-        ...(target.hint ? [{ text: fitLabel(target.hint, text.width, FONT, measure), font: FONT, x: text.x, y: centerY + lineSpacing / 2, color: UI_MUTED_COLOR }] : []),
-        ...(keycap?.labels ?? []),
-      ],
-    }],
+    layers: [{ rectangles: [], icons: [], clip: panel, labels }],
   };
 }

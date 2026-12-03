@@ -5,20 +5,25 @@ import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange, pickLaye
 import { layoutEditorPanels, layoutTopPanelBody, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
 import { clampScrollOffset, layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal } from '../src/ui/scroll-container.ts';
 import { appSidebarBounds, SIDEBAR_PADDING, SIDEBAR_GAP } from '../src/app-layout.ts';
+import { accordionContentBounds, accordionHeaderHeight } from '../src/ui/accordion-layout.ts';
+import { inspectorLabelStyle } from '../src/ui/typography.ts';
 
 test('layers panel stays at the top of the sidebar with its heading and order controls outside the scroll viewport', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720], [1920, 1080]]) {
     for (const count of [0, 3, 100]) {
-      const { panel, scroll } = layoutLayers(width, height, count, 0);
+      const { panel, header, scroll } = layoutLayers(width, height, count, 0);
       const sidebar = appSidebarBounds(width, height);
       assert.ok(panel.width <= sidebar.width - SIDEBAR_PADDING * 2);
       assert.equal(panel.x, sidebar.x + SIDEBAR_PADDING);
       assert.equal(panel.y, SIDEBAR_PADDING);
       assert.ok(panel.x + panel.width <= width);
       assert.ok(panel.y + panel.height <= height - SIDEBAR_PADDING);
-      assert.ok(scroll.viewport.y >= panel.y + 68);
+      const content = accordionContentBounds(header, inspectorLabelStyle);
+      assert.equal(scroll.viewport.x, content.x);
+      assert.equal(scroll.viewport.width, content.width);
+      assert.ok(scroll.viewport.y >= header.y + header.height + 36);
       assert.ok(scroll.viewport.height <= 224);
-      assert.equal(scroll.viewport.y + scroll.viewport.height + 8, panel.y + panel.height);
+      assert.equal(scroll.viewport.y + scroll.viewport.height + 4, panel.y + panel.height);
     }
   }
 });
@@ -38,6 +43,20 @@ test('scrolled hit testing follows visible rows and excludes clipped areas, gaps
   assert.equal(end, 7);
   assert.ok(layerRowBounds(layout, first).y < viewport.y);
   assert.ok(layerRowBounds(layout, end - 1).y + 32 > viewport.y + viewport.height);
+});
+
+test('collapsing Layers leaves its trigger in place and releases the tree viewport for the detail panel', () => {
+  const open = layoutLayers(1280, 720, 30, 100);
+  const closed = layoutLayers(1280, 720, 30, 100, false);
+  assert.deepEqual(closed.header, open.header);
+  assert.ok(closed.panel.height < open.panel.height);
+  assert.equal(closed.orderingClip.height, 0);
+  assert.equal(closed.scroll.viewport.height, 0);
+  assert.deepEqual(visibleLayerRange(closed), { first: 0, end: 0 });
+  const point = { x: open.scroll.viewport.x + 5, y: open.scroll.viewport.y + 5 };
+  assert.equal(pickLayerRow(closed, point), undefined);
+  const detail = layoutEditorPanels(1280, 720, 30, Infinity, false).detail;
+  assert.equal(detail.y, closed.panel.y + closed.panel.height + SIDEBAR_GAP);
 });
 
 test('ordering buttons stay fixed while rows scroll and share their visual hit regions', () => {
@@ -178,7 +197,7 @@ test('details follow the actual layer list height with a consistent gap across v
   }
 });
 
-test('sidebar stack remains bounded even when the viewport cannot fit headings', () => {
+test('short sidebars keep both headings reachable within the available height', () => {
   for (const width of [0, 24, 48, 60, 100, 1280]) {
     for (const height of [0, 8, 24, 50, 100]) {
       const sidebar = appSidebarBounds(width, height);
@@ -191,6 +210,9 @@ test('sidebar stack remains bounded even when the viewport cannot fit headings',
         assert.ok(panel.y + panel.height <= height);
       }
       assert.ok(layers.y + layers.height <= detail.y);
+      const availableHeight = Math.max(0, sidebar.height - 2 * SIDEBAR_PADDING);
+      const visibleHeader = Math.min(accordionHeaderHeight(inspectorLabelStyle), availableHeight / 2);
+      assert.ok(layers.height >= visibleHeader && detail.height >= visibleHeader);
     }
   }
 });

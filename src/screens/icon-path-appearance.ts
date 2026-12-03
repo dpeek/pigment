@@ -1,3 +1,6 @@
+import { fontForRole } from '../ui/typography.ts';
+import { createInteractionFills } from '../ui/interaction-fill.ts';
+import type { Motion } from '../core/motion.ts';
 import type { Point, Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout } from '../core/layout.ts';
 import type { PathShape, VectorGraphic } from '../core/path.ts';
@@ -6,6 +9,7 @@ import { iconCatalog } from '../icons/index.ts';
 import { uiLayers } from '../ui';
 import type { UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
+import { focusOutline } from '../ui/focus-ring.ts';
 import { containsFieldPoint, layoutNumericField } from '../ui/numeric-field-layout';
 import { renderPanel, UI_TEXT_COLOR } from '../ui/panel';
 import { themeColor } from '../theme.ts';
@@ -16,6 +20,7 @@ type State = {
   active: boolean; busy: boolean; identity: string;
 };
 type Options = {
+  motion?: Motion;
   begin(): boolean;
   preview(change: PathAppearanceChange): void;
   end(commit: boolean): void;
@@ -24,11 +29,12 @@ type ToggleState = boolean | 'mixed';
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 const EMPTY_BOUNDS: Rect = { x: 0, y: 0, width: 0, height: 0 };
 const BLUE = themeColor('accent');
-const FONT = '12px system-ui, sans-serif';
+const TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 };
 
 /** GPU appearance controls for the paths owning the selected anchors. */
 export function createIconPathAppearance(surface: HTMLElement, options: Options) {
   const events = new AbortController();
+  const fills = createInteractionFills(options.motion);
   const semantics = document.createElement('div');
   semantics.className = 'visually-hidden';
   semantics.setAttribute('role', 'group');
@@ -80,7 +86,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
 
   const field = createNumericField(surface, {
     id: 'icon-path-stroke-width', label: '', icon: 'stroke-width', accessibleLabel: 'Path stroke width',
-    minimum: 0.1, maximum: 1000,
+    minimum: 0.1, maximum: 1000, motion: options.motion,
     format: (value) => String(Number(value.toFixed(3))),
     parse(text) {
       if (!text.trim()) return null;
@@ -113,6 +119,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     update(next: State): void {
       const indices = [...new Set(next.shapeIndices)].filter((index) => Number.isInteger(index) && !!next.graphic.shapes[index]);
       const nextVisible = next.active && indices.length > 0 && next.bounds.width >= 48 && next.bounds.height >= 80;
+      if (identity !== next.identity || !nextVisible) fills.clear();
       if (identity !== next.identity || !nextVisible || next.busy) finish(false);
       identity = next.identity;
       selected = indices.map((index) => next.graphic.shapes[index]!);
@@ -148,6 +155,12 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         return field.handlePointer(event);
       }
       if (pressed && pressed.pointerId !== event.pointerId) return true;
+      if (event.type === 'pointercancel' || event.type === 'lostpointercapture') {
+        if (!pressed) return false;
+        release();
+        hovered = undefined;
+        return true;
+      }
       const point = pointFromEvent(event);
       const inside = visible && containsFieldPoint(bounds, point);
       const target = inside ? (['fill', 'stroke'] as const).find((candidate) => containsFieldPoint(rows[candidate], point)) : undefined;
@@ -158,7 +171,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         if (chosen) toggle(chosen);
         return true;
       }
-      if (pressed && (event.type === 'pointercancel' || event.type === 'lostpointercapture')) { release(); return true; }
+      if (pressed && event.type === 'pointermove' && !(event.buttons & 1)) { release(); return true; }
       if (pressed) return true;
       if (field.handlePointer(event)) return true;
       if (inside) surface.style.cursor = target && !disabled ? 'pointer' : 'default';
@@ -184,15 +197,19 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         const value = state(target);
         const size = Math.min(14, row.height - 6);
         const toggle = { x: row.x + 4, y: row.y + (row.height - size) / 2, width: size, height: size };
-        if (hovered === target && !disabled) rectangles.push({ type: 'rect', id: `icon-path-${target}-hover`, ...row,
-          cornerRadius: 4, fill: { type: 'solid', color: themeColor('hover') } });
+        const held = hovered === target && pressed?.target === target || focused === target && buttons.get(target)!.matches(':active');
+        const tone = disabled ? 'disabled' : held ? 'pressed' : hovered === target ? 'hover' : 'surface';
+        const background = fills.fill(target, tone, tone === 'disabled' || tone === 'surface' ? TRANSPARENT : themeColor(tone));
+        if (background.a > 0) rectangles.push({ type: 'rect', id: `icon-path-${target}-hover`, ...row,
+          cornerRadius: 4, fill: { type: 'solid', color: background } });
         rectangles.push({ type: 'rect', id: `icon-path-${target}-box`, ...toggle, cornerRadius: 3,
           fill: { type: 'solid', color: value === false ? themeColor('field-background') : BLUE },
-          stroke: { width: focused === target ? 1.5 : 1, paint: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (focused === target ? 1 : disabled ? 0.2 : 0.45) } } } });
+          stroke: { width: 1, paint: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.2 : 0.45) } } } });
+        if (focused === target) rectangles.push(focusOutline(`icon-path-${target}-focus`, toggle, 3));
         if (value !== false) {
           icons.push({ source: iconCatalog[value === 'mixed' ? 'minus' : 'check'], ...toggle, color: UI_TEXT_COLOR });
         }
-        labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', font: FONT,
+        labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', font: fontForRole('label', 12),
           x: toggle.x + size + 8, y: row.y + row.height / 2,
           color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.4 : 1) } });
       }
@@ -201,6 +218,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     destroy(): void {
       events.abort();
       finish(false);
+      fills.clear();
       field.destroy();
       semantics.remove();
     },

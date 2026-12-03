@@ -1,5 +1,7 @@
 import type { Rect } from '../core/geometry.ts';
 
+export const scrollTrackWidth = 8;
+
 export type ScrollContainer = {
   viewport: Rect;
   contentHeight: number;
@@ -27,7 +29,7 @@ export function layoutScrollContainer(viewport: Rect, contentHeight: number, off
   if (maximum === 0 || viewport.height <= 0 || viewport.width < 12) {
     return { viewport, contentHeight, maximum, offset: clamped };
   }
-  const track = { x: viewport.x + viewport.width - 8, y: viewport.y, width: 8, height: viewport.height };
+  const track = { x: viewport.x + viewport.width - scrollTrackWidth, y: viewport.y, width: scrollTrackWidth, height: viewport.height };
   const thumbHeight = Math.min(track.height, Math.max(24, track.height * viewport.height / contentHeight));
   const thumb = {
     x: track.x + 2, y: track.y + clamped / maximum * (track.height - thumbHeight),

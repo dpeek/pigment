@@ -5,18 +5,25 @@ import { setMaxListeners } from 'node:events';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createSelect } = await import('../src/ui/select.ts');
+const { createMotion } = await import('../src/core/motion.ts');
+const { themeColor } = await import('../src/theme.ts');
+const { renderButton } = await import('../src/ui/button.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
+const { resolveSelectSize, selectFieldWidth } = await import('../src/ui/select-layout.ts');
+const { resetMetrics, updateMetric } = await import('../src/ui/metrics.ts');
+const { resetTypography, updateTypography } = await import('../src/ui/typography.ts');
 
 class ElementStub extends EventTarget {
   constructor(tagName = 'div') {
     super(); this.tagName = tagName; this.style = {}; this.children = []; this.attributes = new Map();
-    this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800;
+    this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800; this.focusVisible = false;
   }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
   contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
+  matches(selector) { return selector === ':focus-visible' && document.activeElement === this && this.focusVisible; }
   focus() {
     if (document.activeElement === this) return;
     document.activeElement?.blur(); document.activeElement = this; this.dispatchEvent(new Event('focus'));
@@ -35,10 +42,16 @@ const options = [
   { value: 'fruit-3', label: 'Banana' }, { value: 'fruit-4', label: 'Blueberry' }, { value: 'fruit-5', label: 'Cherry' },
 ];
 const anchor = { x: 764, y: 100, width: 220, height: 32 };
+function pointerEvent(type, point, extra = {}) {
+  return Object.assign(new Event(type, { cancelable: true }), {
+    clientX: point.x, clientY: point.y, pointerId: 1, isPrimary: true, button: 0, pointerType: 'mouse',
+    buttons: type === 'pointerup' ? 0 : 1, ...extra,
+  });
+}
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const center = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 
-function setup(t, items = options, initial = items[0]?.value) {
+function setup(t, items = options, initial = items[0]?.value, popupViewport, motion) {
   setMaxListeners(1000);
   const globals = { Element: ElementStub, window: new EventTarget(), document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
@@ -46,7 +59,7 @@ function setup(t, items = options, initial = items[0]?.value) {
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, globals);
   const surface = new ElementStub('svg'), changes = [], opens = [];
-  const select = createSelect(surface, { id: 'fruit', label: 'Fruit', options: items,
+  const select = createSelect(surface, { id: 'fruit', label: 'Fruit', options: items, popupViewport, motion,
     placeholder: 'Choose a fruit', onChange: (value) => changes.push(value), onOpen: () => opens.push(true) });
   select.update(initial, anchor, false, 'first');
   const element = (id) => descendants(document.body).find((candidate) => candidate.id === id);
@@ -56,10 +69,7 @@ function setup(t, items = options, initial = items[0]?.value) {
     });
     window.dispatchEvent(event); return event;
   };
-  const pointer = (type, point, extra = {}) => select.handlePointer(Object.assign(new Event(type, { cancelable: true }), {
-    clientX: point.x, clientY: point.y, pointerId: 1, isPrimary: true, button: 0,
-    buttons: type === 'pointerup' ? 0 : 1, ...extra,
-  }));
+  const pointer = (type, point, extra) => select.handlePointer(pointerEvent(type, point, extra));
   const wheel = (point, extra = {}) => {
     const event = Object.assign(new Event('wheel', { cancelable: true }), {
       clientX: point.x, clientY: point.y, deltaY: 64, deltaMode: 0, ctrlKey: false, metaKey: false, ...extra,
@@ -85,6 +95,22 @@ function setup(t, items = options, initial = items[0]?.value) {
   return { select, surface, changes, opens, element, key, pointer, wheel, rows, rowPoint, active, open };
 }
 
+test('a select in a pane positions its open menu and hit region inside the current pane bounds', (t) => {
+  let pane = { x: 300, y: 50, width: 320, height: 420 };
+  const { select, open } = setup(t, options, options[0].value, () => pane);
+  const field = { x: 315, y: 250, width: 140, height: 32 };
+  select.update(options[0].value, field);
+  open();
+  const below = select.popupBounds;
+  assert.ok(below.x >= pane.x && below.y > field.y);
+  assert.equal(select.hitPopup(center(below)), true);
+  pane = { ...pane, height: 250 };
+  const above = select.popupBounds;
+  assert.ok(above.y >= pane.y && above.y + above.height < field.y);
+  assert.equal(select.hitPopup(center(below)), false);
+  assert.equal(select.hitPopup(center(above)), true);
+});
+
 test('selects support plain text values, optional icons and accessible selected state', (t) => {
   const { select, element, open, key, changes } = setup(t);
   assert.equal(select.trigger.tagName, 'button');
@@ -105,6 +131,236 @@ test('selects support plain text values, optional icons and accessible selected 
   assert.equal(element('fruit-option-1').attributes.get('aria-selected'), 'true');
   assert.equal(element('fruit-listbox').hidden, true);
   assert.equal(select.trigger.attributes.get('aria-activedescendant'), undefined);
+});
+
+test('an open select uses the control radius for its field and the list item radius for every option', (t) => {
+  const { select, open, rows } = setup(t);
+  t.after(resetMetrics);
+  updateMetric('controlRadius', 14);
+  open();
+  for (const radius of [0, 5]) {
+    updateMetric('listItemRadius', radius);
+    assert.equal(select.layers[0].rectangles[0].cornerRadius, 14);
+    assert.deepEqual(rows().map((row) => row.rectangles[0].cornerRadius), options.map(() => radius));
+  }
+});
+
+test('the field and option rows resolve padding and icon gaps from the label size', (t) => {
+  const { select, open, rows, pointer, rowPoint } = setup(t, options, 'fruit-2');
+  t.after(() => { resetMetrics(); resetTypography(); });
+  updateMetric('controlPaddingXEm', 1.25);
+  updateMetric('controlPaddingYEm', 0.9);
+  updateMetric('contentGapEm', 0.75);
+  for (const [baseSize, labelSize] of [[14, 12], [28, 25]]) {
+    updateTypography({ baseSize });
+    const style = resolveSelectSize();
+    const field = { ...anchor, height: style.height, width: selectFieldWidth(7 * 6, true, style) };
+    select.update('fruit-2', field);
+    open();
+    const optionRow = rows().find((row) => row.rectangles[0].id === 'fruit-row-1');
+    for (const layer of [select.layers[0], optionRow]) {
+      const [rect] = layer.rectangles, [leading, trailing] = layer.icons;
+      assert.equal(leading.x - rect.x, Math.round(labelSize * 1.25));
+      assert.equal(rect.x + rect.width - (trailing.x + trailing.width), Math.round(labelSize * 1.25));
+      assert.equal(leading.y - rect.y, Math.round(labelSize * 0.9));
+      assert.equal(rect.y + rect.height - (trailing.y + trailing.height), Math.round(labelSize * 0.9));
+      assert.equal(layer.labels[0].x - (leading.x + leading.width), Math.round(labelSize * 0.75));
+      assert.equal(layer.labels[0].text, 'Apricot', 'a naturally sized field fits the whole label');
+    }
+    const point = rowPoint(2);
+    pointer('pointerdown', point); pointer('pointerup', point);
+    assert.equal(select.trigger.value, 'fruit-3', 'the option hit area grows with the painted row');
+  }
+});
+
+test('an open menu remeasures its widest option as theme padding and icon gaps change', (t) => {
+  const label = 'Choose a longer option from the catalogue';
+  const items = Array.from({ length: 20 }, (_, index) => ({ value: String(index), icon: 'check', label }));
+  const { open, rows, select } = setup(t, items);
+  t.after(resetMetrics);
+  open();
+  for (const ratio of [0.5, 2]) {
+    updateMetric('controlPaddingXEm', ratio);
+    const [first] = rows();
+    assert.equal(first.labels[0].text, label);
+    assert.equal(first.rectangles[0].width, selectFieldWidth(label.length * 6, true));
+    assert.equal(select.popupBounds.x + select.popupBounds.width, anchor.x + anchor.width);
+  }
+  const originalWidth = select.popupBounds.width;
+  updateMetric('contentGapEm', 0);
+  const [first] = rows();
+  assert.equal(select.popupBounds.width, originalWidth - 2 * 6);
+  assert.equal(first.labels[0].x, first.icons[0].x + first.icons[0].width);
+  assert.equal(first.icons[1].x, first.labels[0].x + label.length * 6);
+});
+
+test('a trigger with no width fits its selected content, including after an option commits', (t) => {
+  const { select, open, key } = setup(t);
+  t.after(resetMetrics);
+  const placement = { x: 240, y: 100, height: 32 };
+  function checkField(label, hasIcon) {
+    const width = selectFieldWidth(label.length * 6, hasIcon);
+    const [field] = select.layers;
+    assert.deepEqual(select.fieldBounds, { ...placement, width });
+    assert.deepEqual(field.clip, select.fieldBounds);
+    assert.equal(field.rectangles[0].width, width);
+    assert.equal(field.labels[0].text, label);
+    assert.equal(select.hit({ x: placement.x + width - 1, y: placement.y + 1 }), true);
+    assert.equal(select.hit({ x: placement.x + width, y: placement.y + 1 }), false);
+  }
+  select.update(undefined, placement);
+  checkField('Choose a fruit', false);
+  select.update('fruit-1', placement);
+  checkField('Apple', false);
+  open();
+  const popupWidth = select.popupBounds.width;
+  key('ArrowDown'); key('Enter');
+  checkField('Apricot', true);
+  open();
+  assert.equal(select.popupBounds.width, popupWidth);
+  assert.equal(select.popupBounds.x + popupWidth, placement.x + select.fieldBounds.width);
+  key('Escape');
+  updateMetric('contentGapEm', 1);
+  checkField('Apricot', true);
+
+  select.update('fruit-2', { ...placement, width: 54 });
+  assert.equal(select.fieldBounds.width, 54);
+  assert.notEqual(select.layers[0].labels[0].text, 'Apricot');
+  select.update('fruit-2', { ...placement, width: 0 });
+  assert.equal(select.fieldBounds.width, 0);
+});
+
+test('pointer focus keeps the open fill while keyboard-visible and preview focus use the button glow', (t) => {
+  const { select, pointer, key } = setup(t);
+  const initial = select.layers[0].rectangles[0];
+  const pinnedHover = select.fieldLayers({ hovered: true })[0].rectangles[0];
+  const pinnedFocus = select.fieldLayers({ focused: true })[0].rectangles[0];
+  assert.equal(select.isOpen, false);
+  assert.notEqual(document.activeElement, select.trigger);
+  assert.equal(select.trigger.attributes.get('aria-expanded'), 'false');
+  assert.equal(initial.shadow, undefined);
+  assert.notDeepEqual(pinnedHover.fill, initial.fill);
+  const buttonGlow = renderButton({ id: 'button', bounds: anchor }, { focused: true }).rectangles[0].shadow;
+  assert.equal(buttonGlow, 'focus');
+  assert.equal(pinnedFocus.shadow, buttonGlow);
+  assert.equal(pinnedFocus.stroke, undefined);
+
+  const previous = new ElementStub('button');
+  previous.focusVisible = true;
+  previous.focus();
+  const down = pointerEvent('pointerdown', center(anchor));
+  select.handlePointer(down);
+  assert.equal(down.defaultPrevented, false, 'the surface can receive native pointer focus');
+  assert.equal(document.activeElement, previous, 'the trigger waits until release to take focus');
+  pointer('pointerup', center(anchor));
+  assert.equal(document.activeElement, select.trigger);
+  assert.equal(select.isOpen, true);
+  const interacting = select.layers[0].rectangles[0];
+  assert.deepEqual(pinnedHover.fill, interacting.fill);
+  assert.equal(interacting.shadow, undefined);
+
+  select.trigger.focusVisible = true;
+  key('ArrowDown');
+  assert.equal(select.layers[0].rectangles[0].shadow, buttonGlow);
+  key('Escape');
+  assert.equal(select.layers[0].rectangles[0].shadow, buttonGlow);
+  select.update('fruit-1', anchor, true);
+  assert.equal(select.fieldLayers({ focused: true })[0].rectangles[0].shadow, undefined);
+});
+
+test('a focused select clips its glow to the viewport and its contents to the visible field', (t) => {
+  const { select } = setup(t);
+  const viewport = { x: anchor.x - 12, y: anchor.y + 4, width: anchor.width + 24, height: anchor.height + 8 };
+  const [surface, content] = select.fieldLayers({ focused: true }, viewport);
+  assert.equal(surface.rectangles[0].shadow, 'focus');
+  assert.deepEqual(surface.clip, viewport);
+  assert.deepEqual(content.clip, { ...anchor, y: viewport.y, height: anchor.height - 4 });
+  assert.equal(content.labels[0].text, 'Apple');
+  assert.equal(content.icons.length, 1);
+  assert.equal(select.hit({ x: anchor.x - 1, y: anchor.y + 10 }), false);
+  assert.equal(select.fieldLayers({ focused: true })[0].clip, undefined);
+});
+
+test('select fills retarget on press and option hover, with immediate keyboard focus and selection', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { select, pointer, key, rows, rowPoint, changes } = setup(t, options, 'fruit-1', undefined, motion);
+  const field = () => select.layers[0].rectangles[0].fill.color;
+  const row = (index) => rows()[index].rectangles[0].fill.color;
+  const rest = themeColor('field-background'), hover = themeColor('hover'), pressed = themeColor('pressed');
+  assert.deepEqual(field(), rest);
+  assert.deepEqual(select.fieldLayers({ hovered: true })[0].rectangles[0].fill.color, hover);
+  pointer('pointermove', center(anchor));
+  assert.deepEqual(field(), rest);
+  motion.sample(now = 35);
+  const entering = field();
+  assert.notDeepEqual(entering, rest);
+  assert.notDeepEqual(entering, hover);
+  pointer('pointerdown', center(anchor));
+  assert.deepEqual(field(), entering);
+  motion.sample(now += 60);
+  assert.deepEqual(field(), pressed);
+  pointer('pointerup', center(anchor));
+  assert.equal(select.isOpen, true);
+  assert.deepEqual(field(), pressed);
+  motion.sample(now += 110);
+  assert.deepEqual(field(), hover);
+  const second = rowPoint(1);
+  pointer('pointermove', second);
+  assert.deepEqual(row(1), themeColor('surface'));
+  motion.sample(now += 40);
+  const rolling = row(1);
+  assert.notDeepEqual(rolling, hover);
+  assert.notDeepEqual(rolling, themeColor('surface'));
+  pointer('pointerdown', second);
+  assert.deepEqual(row(1), rolling);
+  motion.sample(now += 60);
+  assert.deepEqual(row(1), pressed);
+  pointer('pointercancel', second);
+  select.trigger.focusVisible = true;
+  key('ArrowDown');
+  assert.equal(select.layers[0].rectangles[0].shadow, 'focus');
+  assert.deepEqual(row(1), themeColor('surface'));
+  assert.deepEqual(row(2), hover);
+  key('Enter');
+  assert.deepEqual(changes, ['fruit-3']);
+  assert.equal(select.isOpen, false);
+});
+
+test('dismissed menus and clipped select fields stop requesting motion frames', (t) => {
+  let now = 0, wakes = 0;
+  const motion = createMotion(() => wakes++, () => now);
+  const { select, open, pointer, rowPoint } = setup(t, options, 'fruit-1', undefined, motion);
+  open();
+  pointer('pointermove', rowPoint(2));
+  select.popupLayers;
+  const before = wakes;
+  assert.ok(before > 0);
+  select.close();
+  motion.sample(now += 10);
+  assert.equal(wakes, before);
+  select.layers;
+  pointer('pointermove', center(anchor));
+  select.layers;
+  assert.ok(wakes > before);
+  assert.deepEqual(select.fieldLayers({}, { x: 0, y: 0, width: 20, height: 20 }), []);
+  const clipped = wakes;
+  motion.sample(now += 10);
+  assert.equal(wakes, clipped);
+});
+
+test('a tap transfers focus after the native click and a dismissed menu drops the pending transfer', (t) => {
+  const { select, surface, pointer } = setup(t);
+  for (const dismiss of [true, false]) {
+    pointer('pointerdown', center(anchor), { pointerType: 'touch' });
+    pointer('pointerup', center(anchor), { pointerType: 'touch' });
+    assert.equal(select.isOpen, true);
+    surface.focus(); // Touch browsers run their default mouse focus action after pointerup.
+    if (dismiss) select.close();
+    window.dispatchEvent(new Event('click'));
+    assert.equal(document.activeElement, dismiss ? surface : select.trigger);
+    assert.equal(select.isOpen, !dismiss);
+  }
 });
 
 test('keyboard navigation highlights without editing, Escape cancels and explicit acceptance commits once', (t) => {

@@ -1,11 +1,12 @@
 import type { Point } from '../core/geometry';
+import type { Motion } from '../core/motion';
 import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import type { IconId } from '../icons';
 import { containsPoint, pickActionToolbarButton } from './action-toolbar-layout';
 import type { ActionToolbarLayout } from './action-toolbar-layout';
-import { BUTTON_FONT, renderButton } from './button.ts';
+import { renderButton } from './button.ts';
+import { createInteractionFills } from './interaction-fill.ts';
 import { surfaceRect } from './panel';
-import { measureText } from './text';
 import type { TooltipTarget } from './tooltip';
 
 export type ActionToolbarItem<Action extends string> = {
@@ -24,6 +25,7 @@ type Options<Action extends string> = {
   layout: () => ActionToolbarLayout<Action>;
   activate: (action: Action) => void;
   defaultAction?: Action;
+  motion?: Motion;
 };
 
 /** Shared GPU toolbar, pointer ownership, keyboard navigation, and shortcut tooltips.
@@ -33,11 +35,14 @@ export function createActionToolbar<Action extends string>(
   surface: HTMLElement | SVGSVGElement, options: Options<Action>,
 ) {
   const events = new AbortController();
+  const fills = createInteractionFills(options.motion);
+  const paintId = (action: Action) => `${options.id}-${action}`;
   let items = new Map<Action, ActionToolbarItem<Action>>();
   let busy = false;
   let pointer: Point | undefined;
   let focused: Action | undefined;
   let pressed: { pointerId: number; action?: Action } | undefined;
+  let keyPress: { action: Action; key: string } | undefined;
   const visible = (action: Action) => items.has(action) && !items.get(action)!.hidden;
   const enabled = (action: Action) => !busy && visible(action) && !items.get(action)!.disabled;
   function activate(action: Action): void {
@@ -65,9 +70,16 @@ export function createActionToolbar<Action extends string>(
       }
     }, { signal: events.signal });
     button.addEventListener('focus', () => { focused = action; }, { signal: events.signal });
-    button.addEventListener('blur', () => { if (focused === action) focused = undefined; }, { signal: events.signal });
+    button.addEventListener('blur', () => {
+      if (focused === action) focused = undefined;
+      if (keyPress?.action === action) keyPress = undefined;
+    }, { signal: events.signal });
     button.addEventListener('keydown', (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        if (enabled(action) && !event.repeat) keyPress = { action, key: event.key };
+        return;
+      }
       if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const available = options.layout().buttons.filter((candidate) => enabled(candidate.action));
@@ -76,13 +88,16 @@ export function createActionToolbar<Action extends string>(
         : (index + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + available.length) % available.length;
       if (available[next]) options.buttons.get(available[next].action)?.focus({ preventScroll: true });
     }, { signal: events.signal });
+    button.addEventListener('keyup', (event) => {
+      if (keyPress?.action === action && keyPress.key === event.key) keyPress = undefined;
+    }, { signal: events.signal });
   }
   window.addEventListener('blur', () => {
-    release(); pointer = undefined; focused = undefined;
+    release(); pointer = undefined; focused = undefined; keyPress = undefined;
   }, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && pressed) {
-      event.preventDefault(); release(); pointer = undefined;
+    if (event.key === 'Escape' && (pressed || keyPress)) {
+      event.preventDefault(); release(); pointer = undefined; keyPress = undefined;
     }
   }, { signal: events.signal });
 
@@ -90,6 +105,8 @@ export function createActionToolbar<Action extends string>(
     update(next: readonly ActionToolbarItem<Action>[], blocked = false) {
       items = new Map(next.map((item) => [item.action, item]));
       busy = blocked;
+      if (busy) fills.clear();
+      if (keyPress && !enabled(keyPress.action)) keyPress = undefined;
       if (pointer && busy) { pointer = undefined; surface.style.cursor = 'default'; }
       if (pressed && (busy || pressed.action !== undefined && !enabled(pressed.action))) release();
       let restoreFocus = false;
@@ -97,6 +114,7 @@ export function createActionToolbar<Action extends string>(
         const item = items.get(action);
         const hidden = !visible(action);
         const disabled = !enabled(action);
+        if (hidden) fills.clear(paintId(action));
         if ((hidden || disabled) && document.activeElement === button) restoreFocus = true;
         button.hidden = hidden;
         button.disabled = disabled;
@@ -120,6 +138,7 @@ export function createActionToolbar<Action extends string>(
       const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
       if (inside || pressed) surface.style.cursor = hover && enabled(hover) ? 'pointer' : 'default';
       if (event.type === 'pointerdown') {
+        keyPress = undefined;
         if (!inside) return false;
         if (!busy && event.isPrimary && event.button === 0) {
           event.preventDefault();
@@ -154,20 +173,24 @@ export function createActionToolbar<Action extends string>(
       for (const button of layout.buttons) {
         const item = items.get(button.action);
         if (!item || item.hidden) continue;
-        if (!busy && !pressed && button.width > 0 && button.height > 0) tooltipTargets.push({
-          id: options.buttons.get(button.action)!.id, label: item.label, shortcut: item.shortcut,
-          anchor: { x: button.x, width: button.width, y: layout.panel.y, height: layout.panel.height },
-          hovered: button.action === hover, focused: button.action === focused,
-        });
+        const element = options.buttons.get(button.action)!;
+        const focusVisible = button.action === focused && element.matches(':focus-visible');
+        const paintable = button.width > 0 && button.height > 0;
         const isEnabled = enabled(button.action);
+        if (isEnabled && !pressed && !keyPress && paintable) tooltipTargets.push({
+          id: element.id, label: item.label, shortcut: item.shortcut,
+          anchor: { x: button.x, width: button.width, y: layout.panel.y, height: layout.panel.height },
+          hovered: button.action === hover, focused: focusVisible,
+        });
         const isHover = button.action === hover && isEnabled;
+        const id = paintId(button.action);
+        if (!paintable) fills.clear(id);
         const drawing = renderButton({
-          id: `${options.id}-${button.action}`, bounds: button, icon: item.icon, text: item.text,
-          textWidth: item.icon && item.text ? measureText(item.text, BUTTON_FONT) : undefined,
-          iconSize: item.text ? undefined : layout.iconSize, cornerRadius: button.cornerRadius,
+          id, bounds: button, icon: item.icon, text: item.text, motion: paintable && !busy ? fills : undefined,
+          iconSize: layout.iconSize, cornerRadius: button.cornerRadius,
         }, {
-          selected: item.selected, hovered: isHover, pressed: isHover && pressed?.action === button.action,
-          focused: button.action === focused, disabled: !isEnabled,
+          selected: item.selected, hovered: isHover, pressed: keyPress?.action === button.action || isHover && pressed?.action === button.action,
+          focused: focusVisible, disabled: !isEnabled,
         });
         rectangles.push(...drawing.rectangles);
         icons.push(...drawing.icons);
@@ -175,6 +198,6 @@ export function createActionToolbar<Action extends string>(
       }
       return { rectangles, labels, icons, tooltipTargets };
     },
-    destroy() { events.abort(); release(); },
+    destroy() { events.abort(); release(); fills.clear(); },
   };
 }

@@ -1,40 +1,62 @@
-import { appSidebarBounds, SIDEBAR_GAP, SIDEBAR_PADDING } from '../app-layout.ts';
+import { layoutComponentWorkspace, SIDEBAR_GAP, SIDEBAR_PADDING } from '../app-layout.ts';
+import { intersectRects, type Rect } from '../core/geometry.ts';
 import { layoutScrollContainer } from './scroll-container.ts';
+import { accordionContentBounds, accordionHeaderHeight } from './accordion-layout.ts';
+import { inspectorLabelStyle } from './typography.ts';
 import { layoutNumericField } from './numeric-field-layout.ts';
 
-export type ThemeTab = 'colors' | 'spacing';
-export type ThemeAction = 'undo' | 'redo' | 'reset';
+export const themeSections = { colors: 'Colors', spacing: 'Spacing', typography: 'Typography' } as const;
+export type ThemeSection = keyof typeof themeSections;
 
-/** Inspector geometry stays stable while the values it edits reshape the app. */
-export function layoutThemePanel(width: number, height: number, count: number, offset = 0) {
-  const panel = appSidebarBounds(width, height);
-  const inset = Math.min(SIDEBAR_PADDING, panel.width / 2, panel.height / 2);
-  const inner = Math.max(0, panel.width - inset * 2);
-  const innerHeight = Math.max(0, panel.height - inset * 2);
-  const chromeScale = Math.min(1, innerHeight / (28 + 28 + 32 + SIDEBAR_GAP * 3));
-  const gap = SIDEBAR_GAP * chromeScale;
-  const header = { x: panel.x + inset, y: panel.y + inset, width: inner, height: 28 * chromeScale };
-  const tabGap = Math.min(4, inner);
-  const tabWidth = Math.max(0, (inner - tabGap) / 2);
-  const tabY = header.y + header.height + gap;
-  const tabs = {
-    colors: { x: header.x, y: tabY, width: tabWidth, height: 28 * chromeScale },
-    spacing: { x: header.x + tabWidth + tabGap, y: tabY, width: tabWidth, height: 28 * chromeScale },
+export function layoutFamilyField(row: Rect): Rect {
+  const labelWidth = Math.min(66, row.width * 0.3);
+  return { x: row.x + labelWidth, y: row.y + 2, width: row.width - labelWidth, height: row.height - 4 };
+}
+
+export function layoutIntervalOptions(row: Rect) {
+  const gap = Math.min(4, row.width);
+  const width = (row.width - gap) / 2;
+  return {
+    standard: { ...row, width },
+    subtle: { ...row, x: row.x + width + gap, width },
   };
-  const footer = { x: header.x, y: panel.y + panel.height - inset - 32 * chromeScale, width: inner, height: 32 * chromeScale };
-  const viewportY = tabs.colors.y + tabs.colors.height + gap;
-  const viewport = { x: header.x, y: viewportY, width: inner, height: Math.max(0, footer.y - gap - viewportY) };
-  const scroll = layoutScrollContainer(viewport, Math.max(0, count) * 40, Number.isFinite(offset) ? offset : 0);
-  const rows = Array.from({ length: Math.max(0, count) }, (_, index) => {
-    const bounds = { x: viewport.x, y: viewport.y + index * 40 - scroll.offset, width: Math.max(0, viewport.width - (scroll.thumb ? 10 : 0)), height: 36 };
-    const fieldWidth = Math.min(90, bounds.width * 0.4);
-    return { bounds, swatch: { x: bounds.x + 4, y: bounds.y + 5, width: Math.min(26, bounds.width), height: 26 },
-      label: { x: bounds.x + 40, y: bounds.y, width: Math.max(0, bounds.width - 44), height: bounds.height },
-      field: layoutNumericField({ x: bounds.x + bounds.width - fieldWidth, y: bounds.y + 2, width: fieldWidth, height: 32 }, 'end') };
-  });
-  const actionWidth = Math.min(32, inner / 3);
-  const actionGap = Math.min(4, Math.max(0, (inner - actionWidth * 3) / 2));
-  const actions = (['undo', 'redo', 'reset'] as const).map((action, index) => ({ action,
-    x: footer.x + index * (actionWidth + actionGap), y: footer.y, width: actionWidth, height: footer.height }));
-  return { panel, header, tabs, footer, scroll, rows, actions };
+}
+
+type ThemeRows = Record<ThemeSection, readonly number[]>;
+const fullyExpanded = { colors: 1, spacing: 1, typography: 1 };
+
+/** Section headers and expanded rows share one native scrolling viewport. */
+export function layoutThemePanel(width: number, height: number, rows: ThemeRows, offset = 0, expansion = fullyExpanded) {
+  const panel = layoutComponentWorkspace(width, height).theme;
+  const inset = Math.min(SIDEBAR_PADDING, panel.width / 2, panel.height / 2);
+  const viewport = { x: panel.x + inset, y: panel.y + inset, width: panel.width - inset * 2, height: panel.height - inset * 2 };
+  const headerHeight = accordionHeaderHeight(inspectorLabelStyle);
+  const rowGap = 4;
+  const bodyHeight = (key: ThemeSection) => expansion[key] * rows[key].reduce((sum, height) => sum + rowGap + height, 0);
+  const heights = { colors: bodyHeight('colors'), spacing: bodyHeight('spacing'), typography: bodyHeight('typography') };
+  const contentHeight = 3 * headerHeight + 2 * SIDEBAR_GAP + heights.colors + heights.spacing + heights.typography;
+  const scroll = layoutScrollContainer(viewport, contentHeight, Number.isFinite(offset) ? offset : 0);
+  const rowWidth = Math.max(0, viewport.width - (scroll.thumb ? 10 : 0));
+  let y = viewport.y - scroll.offset;
+
+  function section(key: ThemeSection) {
+    const header = { x: viewport.x, y, width: rowWidth, height: headerHeight };
+    const content = accordionContentBounds(header, inspectorLabelStyle);
+    const body = { ...viewport, y: y + headerHeight, height: heights[key] };
+    const clip = expansion[key] === 1 ? viewport : intersectRects(body, viewport) ?? { ...body, height: 0 };
+    y = body.y + body.height + SIDEBAR_GAP;
+    let rowY = body.y;
+    const items = rows[key].map((height) => {
+      const bounds = { x: content.x, y: rowY + rowGap, width: content.width, height };
+      rowY += rowGap + height;
+      const fieldWidth = Math.min(90, bounds.width * 0.4);
+      const swatchInset = Math.min(4, bounds.width / 2);
+      const labelInset = Math.min(40, bounds.width);
+      return { bounds, swatch: { x: bounds.x + swatchInset, y: bounds.y + 5, width: Math.min(26, bounds.width - 2 * swatchInset), height: 26 },
+        label: { x: bounds.x + labelInset, y: bounds.y, width: Math.max(0, bounds.width - labelInset - 4), height },
+        field: layoutNumericField({ x: bounds.x + bounds.width - fieldWidth, y: bounds.y + 2, width: fieldWidth, height: 32 }, 'end') };
+    });
+    return { header, body, clip, rows: items };
+  }
+  return { panel, scroll, sections: { colors: section('colors'), spacing: section('spacing'), typography: section('typography') } };
 }

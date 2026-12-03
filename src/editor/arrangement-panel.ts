@@ -1,8 +1,12 @@
-import type { Point } from '../core/geometry';
+import type { Motion } from '../core/motion.ts';
+import { intersectRects, type Point } from '../core/geometry.ts';
+import { createInteractionFills } from '../ui/interaction-fill.ts';
+import { fontForRole } from '../ui/typography.ts';
 import type { RectNode } from '../scene';
 import type { TextLabel, UiLayer, UiOverlay } from '../ui';
 import { iconCatalog } from '../icons/index.ts';
-import { renderPanel, PANEL_COLOR, UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
+import { inspectorIconSize } from '../ui/button-size.ts';
+import { renderPanel, UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
 import type { TooltipTarget } from '../ui/tooltip';
 import { fieldFitsClip } from '../ui/numeric-field-layout';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
@@ -12,15 +16,14 @@ import type { ArrangementAction } from './arrangement';
 import type { EditorActions, EditorViewState } from './view';
 import { themeColor } from '../theme.ts';
 
-const FONT = '12px system-ui, sans-serif';
-const HOVER = themeColor('hover');
-const PRESSED = themeColor('pressed');
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
 /** Contextual arrangement controls share the editor's GPU visuals and native semantics. */
 export function createArrangementPanel(
   surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>, layerCount: () => number = () => 3,
+  layersExpansion: () => number | boolean = () => 1, motion?: Motion,
 ) {
+  const fills = createInteractionFills(motion);
   const events = new AbortController();
   const group = document.createElement('div');
   group.id = 'editor-arrangement';
@@ -42,7 +45,7 @@ export function createArrangementPanel(
       && (!action.startsWith('distribute-') || state.selectionCount >= 3);
   }
   function layout() {
-    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount());
+    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), layersExpansion());
     offset = current.scroll.offset;
     return current;
   }
@@ -99,6 +102,7 @@ export function createArrangementPanel(
       const wasVisible = visible();
       state = next;
       group.hidden = !visible();
+      if (group.hidden) fills.clear();
       if (wasVisible !== visible()) offset = 0;
       if (!visible() || state.gesture !== null) pointer = undefined;
       if (pressed && (!visible() || state.gesture !== null || pressed.action && !enabled(pressed.action))) release();
@@ -172,29 +176,33 @@ export function createArrangementPanel(
       const rectangles: RectNode[] = [];
       const tooltipTargets: TooltipTarget[] = [];
       const icons = current.buttons.map((button) => {
-        if (!pressed && state?.gesture === null && fieldFitsClip(button, current.clip)) tooltipTargets.push({
+        const active = enabled(button.action);
+        if (active && !pressed && fieldFitsClip(button, current.clip)) tooltipTargets.push({
           id: buttons.get(button.action)!.id, anchor: button, label: ARRANGEMENT_LABELS[button.action],
-          hint: button.action.startsWith('distribute-') && state.selectionCount < 3 ? 'Select at least 3 shapes' : undefined,
           hovered: hover === button.action, focused: focused === button.action,
         });
-        const active = enabled(button.action);
         const hovered = active && hover === button.action;
+        const held = hovered && pressed?.action === button.action || focused === button.action && buttons.get(button.action)!.matches(':active');
+        const tone = !active ? 'disabled' : held ? 'pressed' : hovered ? 'hover' : 'surface';
+        const target = themeColor(tone === 'disabled' ? 'surface' : tone);
+        const onScreen = !!intersectRects(button, current.clip);
+        if (!onScreen) fills.clear(button.action);
         rectangles.push({
           type: 'rect', id: `ui-${button.action}`, ...button, cornerRadius: 4,
-          fill: { type: 'solid', color: hovered ? pressed?.action === button.action ? PRESSED : HOVER : PANEL_COLOR },
+          fill: { type: 'solid', color: onScreen ? fills.fill(button.action, tone, target) : target },
           stroke: focused === button.action && active ? { width: 2, paint: { type: 'solid', color: UI_TEXT_COLOR } } : undefined,
         });
-        const size = Math.max(0, Math.min(20, button.width - 4, button.height - 4));
+        const size = Math.max(0, Math.min(inspectorIconSize, button.width - 4, button.height - 4));
         return { source: iconCatalog[button.icon], x: button.x + (button.width - size) / 2,
           y: button.y + (button.height - size) / 2, width: size, height: size,
           color: active ? UI_TEXT_COLOR : { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * 0.4 } };
       });
-      const labels: TextLabel[] = [{ text: 'Distribute', font: FONT, x: current.heading.x + 4, y: current.heading.y + current.heading.height / 2, color: UI_MUTED_COLOR }];
+      const labels: TextLabel[] = [{ text: 'Distribute', font: fontForRole('title', 12), x: current.heading.x + 4, y: current.heading.y + current.heading.height / 2, color: UI_MUTED_COLOR }];
       const layers: UiLayer[] = [{ rectangles, icons, labels, clip: current.clip }];
       if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: 'ui-arrangement-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
         fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [], clip: current.scroll.viewport });
       return { ...panel, layers, tooltipTargets };
     },
-    destroy(): void { events.abort(); release(); group.remove(); },
+    destroy(): void { fills.clear(); events.abort(); release(); group.remove(); },
   };
 }

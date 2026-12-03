@@ -1,6 +1,6 @@
 import type { Point } from '../core/geometry.ts';
 import type { IconId } from '../icons/index.ts';
-import { containsPoint, layoutActionToolbar } from '../ui/action-toolbar-layout.ts';
+import { containsPoint, layoutActionToolbarInBounds } from '../ui/action-toolbar-layout.ts';
 import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } from '../ui/action-toolbar-layout.ts';
 import { appWorkspaceBounds } from '../app-layout.ts';
 export { containsPoint } from '../ui/action-toolbar-layout.ts';
@@ -23,7 +23,7 @@ function actionGroups(hasSelection: boolean): ActionToolbarGroup<ToolbarAction>[
 /** A bottom-centered screen-space row that shrinks to fit narrower viewports. */
 export function layoutToolbar(viewportWidth: number, viewportHeight: number, hasSelection = false): ToolbarLayout {
   const workspace = appWorkspaceBounds(viewportWidth, viewportHeight);
-  const current = layoutActionToolbar(workspace.x + workspace.width, viewportHeight, actionGroups(hasSelection));
+  const current = layoutActionToolbarInBounds(workspace, actionGroups(hasSelection));
   return { ...current, buttons: current.buttons.map((button) => ({
     ...button, icon: toolbarIcon(button.action), label: LABELS[button.action],
   })) };

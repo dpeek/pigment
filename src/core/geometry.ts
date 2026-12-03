@@ -112,6 +112,12 @@ export function transformBounds(transform: Affine2D, rect: Rect): Rect {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** Whether the entire positive-area rectangle is visible inside the clip. */
+export function rectFitsClip(rect: Rect, clip: Rect): boolean {
+  return rect.width > 0 && rect.height > 0 && rect.x >= clip.x && rect.y >= clip.y
+    && rect.x + rect.width <= clip.x + clip.width && rect.y + rect.height <= clip.y + clip.height;
+}
+
 /** Return the positive-area intersection. Empty or merely touching regions yield null. */
 export function intersectRects(a: Rect, b: Rect): Rect | null {
   const left = Math.max(a.x, b.x);

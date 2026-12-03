@@ -2,9 +2,54 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { isValidVectorGraphic, vectorGraphicKey } from '../src/core/path.ts';
+import { createMotion } from '../src/core/motion.ts';
+import { themeColor } from '../src/theme.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { iconCatalog, iconIds, isIconId, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
+const { createIconCatalog } = await import('../src/screens/icon-catalog.ts');
+
+test('catalog tiles paint interruptible feedback and release tracks as cards scroll out of view', (t) => {
+  class ElementStub extends EventTarget {
+    children = []; dataset = {}; style = {};
+    append(child) { this.children.push(child); }
+    remove() {}
+    setAttribute() {}
+    matches(selector) { return this.state === selector; }
+  }
+  const document = globalThis.document;
+  globalThis.document = { createElement: () => new ElementStub() };
+  const surface = Object.assign(new ElementStub(), { clientWidth: 260, clientHeight: 152 });
+  let now = 0, requests = 0;
+  const motion = createMotion(() => requests++, () => now);
+  const catalog = createIconCatalog(surface, () => {}, ['check', 'select', 'frame'], motion);
+  t.after(() => {
+    catalog.destroy();
+    if (document) globalThis.document = document; else delete globalThis.document;
+  });
+  catalog.setActive(true);
+  const [first, , last] = surface.children[0].children.map((item) => item.children[0]);
+  const tile = (icon) => catalog.overlay.rectangles.find((rect) => rect.id === `catalog-${icon}`);
+  assert.deepEqual(tile('check').fill.color, themeColor('surface'));
+  first.dispatchEvent(new Event('pointerenter'));
+  assert.deepEqual(tile('check').fill.color, themeColor('surface'));
+  motion.sample(now = 40);
+  const partial = tile('check').fill.color;
+  assert.ok(partial.r > themeColor('surface').r && partial.r < themeColor('hover').r);
+  first.state = ':active';
+  assert.deepEqual(tile('check').fill.color, partial);
+  motion.sample(now = 100);
+  assert.deepEqual(tile('check').fill.color, themeColor('pressed'));
+  first.state = undefined;
+  assert.deepEqual(tile('check').fill.color, themeColor('pressed'));
+  last.state = ':focus-visible';
+  last.dispatchEvent(new Event('focus'));
+  assert.equal(tile('check'), undefined);
+  assert.ok(tile('frame').stroke);
+  const before = requests;
+  motion.sample(now = 110);
+  assert.equal(requests, before);
+});
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
   assert.equal(iconIds.length, 38);

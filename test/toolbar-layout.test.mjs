@@ -2,7 +2,36 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { containsPoint, layoutToolbar, pickToolbarButton, toolbarTooltip } from '../src/editor/toolbar-layout.ts';
 import { renderTooltip } from '../src/ui/tooltip.ts';
-import { APP_DOCK_WIDTH, appWorkspaceBounds } from '../src/app-layout.ts';
+import { APP_DOCK_WIDTH, appWorkspaceBounds, layoutComponentWorkspace } from '../src/app-layout.ts';
+import { layoutThemeToolbar } from '../src/ui/theme-toolbar-layout.ts';
+import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
+import { resetTypography, updateTypography } from '../src/ui/typography.ts';
+
+test('theme actions stay centered inside the preview beside or above the inspector', (t) => {
+  t.after(resetTypography);
+  t.after(resetMetrics);
+  for (const baseSize of [14, 28]) {
+    updateTypography({ baseSize });
+    for (const [width, height] of [[1440, 850], [500, 320], [390, 720], [390, 170], [40, 0]]) {
+      const { preview } = layoutComponentWorkspace(width, height);
+      const { panel, buttons } = layoutThemeToolbar(width, height);
+      assert.deepEqual(buttons.map(button => button.action), ['undo', 'redo', 'reset']);
+      assert.equal(panel.x + panel.width / 2, preview.x + preview.width / 2);
+      assert.ok(panel.x >= preview.x && panel.x + panel.width <= preview.x + preview.width);
+      assert.ok(panel.y >= preview.y + preview.height * 0.6 - 1e-9);
+      assert.ok(panel.y + panel.height <= preview.y + preview.height + 1e-9);
+      for (const button of buttons) {
+        assert.ok(button.x >= panel.x && button.x + button.width <= panel.x + panel.width + 1e-9);
+        assert.ok(button.y >= panel.y && button.y + button.height <= panel.y + panel.height + 1e-9);
+        assert.equal(button.width, button.height);
+      }
+    }
+  }
+  const previous = layoutThemeToolbar(1440, 850);
+  updateMetric('toolbarGap', 12);
+  const current = layoutThemeToolbar(1440, 850);
+  assert.equal(current.panel.width - previous.panel.width, 16);
+});
 
 test('toolbar stays in one nonoverlapping row across narrow and wide viewports', () => {
   for (const width of [420, 515, 620, 675, 720, 1280]) {
@@ -22,7 +51,7 @@ test('toolbar stays in one nonoverlapping row across narrow and wide viewports',
         assert.ok(iconSize < button.width);
         if (workspace.width >= (hasSelection ? 434 : 282)) {
           assert.equal(button.width, 32);
-          assert.equal(iconSize, 20);
+          assert.equal(iconSize, 16);
         }
         assert.equal(button.y, buttons[0].y);
         assert.ok(button.x >= panel.x);
@@ -34,6 +63,26 @@ test('toolbar stays in one nonoverlapping row across narrow and wide viewports',
       const last = buttons.at(-1);
       assert.ok(Math.abs(first.x + first.cornerRadius - panel.x - panel.cornerRadius) < 1e-9);
       assert.ok(Math.abs(last.x + last.width - last.cornerRadius - panel.x - panel.width + panel.cornerRadius) < 1e-9);
+    }
+  }
+});
+
+test('toolbar squares and icons follow the live label scale and shrink together under width constraints', (t) => {
+  t.after(resetTypography);
+  for (const [baseSize, interval, iconSize, buttonSize] of [
+    [14, 'standard', 16, 32], [14, 'subtle', 17, 35], [28, 'standard', 33, 67],
+  ]) {
+    updateTypography({ baseSize, interval });
+    const wide = layoutToolbar(1280, 720, true);
+    assert.equal(wide.iconSize, iconSize);
+    assert.ok(wide.buttons.every((button) => button.width === buttonSize && button.height === buttonSize));
+
+    const narrow = layoutToolbar(515, 720, true);
+    assert.ok(narrow.iconSize > 0 && narrow.iconSize < iconSize);
+    for (const button of narrow.buttons) {
+      assert.equal(button.width, button.height);
+      assert.ok(Math.abs(narrow.iconSize / button.height - iconSize / buttonSize) < 1e-9);
+      assert.equal(pickToolbarButton(narrow, { x: button.x + button.width / 2, y: button.y + button.height / 2 }), button);
     }
   }
 });
@@ -112,23 +161,20 @@ test('Unframe selection has a distinct icon and platform-specific shortcut toolt
   assert.deepEqual(toolbarTooltip('unframeSelection', false), { label: 'Unframe selection', shortcut: 'Ctrl+Shift+G' });
 });
 
-test('tooltip text and keycap are measured and aligned together, including fractional text widths', () => {
+test('tooltip sizing uses the fractional widths of its action and shortcut on a single line', () => {
   const button = layoutToolbar(320, 568, true).buttons[0];
   const measure = (text) => text === 'V' ? 16 : 43.25;
   const drawing = renderTooltip({ anchor: button, label: 'Select', shortcut: 'V' }, 320, 568, measure, 8.5);
   const [panel] = drawing.rectangles;
-  const [shortcut] = drawing.layers[0].rectangles;
-  const [label] = drawing.layers[0].labels;
-  assert.equal(panel.width, 96);
-  assert.equal(panel.height, 32);
+  const [label, shortcut] = drawing.layers[0].labels;
+  assert.equal(panel.width, Math.ceil(8 + 43.25 + 6 + 16 + 8));
   assert.equal(panel.x, APP_DOCK_WIDTH + 8);
   assert.equal(label.x, panel.x + 8);
-  assert.equal(shortcut.x, label.x + 44 + 8);
-  assert.equal(shortcut.x + shortcut.width, panel.x + panel.width - 8);
-  assert.equal(label.y, shortcut.y + shortcut.height / 2);
+  assert.equal(shortcut.x, label.x + 43.25 + 6);
+  assert.equal(label.y, shortcut.y);
   const reset = renderTooltip({ anchor: button, label: 'Reset' }, 320, 568, measure, 8.5);
   assert.equal(reset.rectangles[0].width, 60);
   assert.equal(reset.rectangles[0].height, 21, 'cap height plus vertical padding rounds outward');
-  assert.deepEqual(reset.layers[0].rectangles, []);
+  assert.equal(panel.height, reset.rectangles[0].height);
   assert.equal(reset.layers[0].labels[0].y, reset.rectangles[0].y + reset.rectangles[0].height / 2);
 });

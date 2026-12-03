@@ -1,29 +1,50 @@
-import type { Point, Rect } from '../core/geometry.ts';
+import { intersectRects, type Point, type Rect } from '../core/geometry.ts';
+import type { Motion } from '../core/motion.ts';
 import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons/index.ts';
+import { fontMetricsRevision } from '../text-metrics.ts';
 import { themeColor } from '../theme.ts';
 import type { UiLayer } from '../ui.ts';
+import { createInteractionFills } from './interaction-fill.ts';
+import { metricsRevision, uiMetrics } from './metrics.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { surfaceRect } from './panel.ts';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from './scroll-container.ts';
-import { layoutSelectPopup, selectOptionAt, SELECT_ROW_HEIGHT } from './select-layout.ts';
-import { fitLabel } from './text.ts';
+import { layoutSelectContent, layoutSelectPopup, resolveSelectSize, selectFieldWidth, selectOptionAt } from './select-layout.ts';
+import { fitLabel, measureText } from './text.ts';
+import type { ControlLabelStyle } from './typography.ts';
 
 export type SelectOption<Value extends string = string> = { value: Value; label: string; icon?: IconId };
+type SelectContent = Pick<SelectOption, 'label' | 'icon'>;
+/** Omit width to fit the current value or placeholder, measured from the left edge. */
+export type SelectBounds = Omit<Rect, 'width'> & { width?: number };
+
+export function measureSelectWidth(option: SelectContent, style = resolveSelectSize()): number {
+  return selectFieldWidth(measureText(option.label, style.font), !!option.icon, style);
+}
+
 export type SelectOptions<Value extends string> = {
   id: string;
   label: string;
   options: readonly SelectOption<Value>[];
   placeholder?: string;
+  /** A fixed label style for chrome with its own type hierarchy. */
+  labelStyle?: ControlLabelStyle;
+  semanticParent?: HTMLElement;
+  motion?: Motion;
+  /** Restrict the popup to a pane in the surface's coordinate system. */
+  popupViewport?: () => Rect;
   onChange(value: Value): void;
   onOpen?(): void;
 };
+export type SelectFieldState = { hovered?: boolean; focused?: boolean };
 type Press = { pointerId: number; part: 'field' | 'option' | 'scroll'; index?: number; grab?: number };
-const FONT = '13px system-ui, sans-serif';
 
 /** GPU select with a single semantic focus target; highlighted choices commit explicitly. */
 export function createSelect<Value extends string>(surface: HTMLElement | SVGSVGElement, config: SelectOptions<Value>) {
   const events = new AbortController();
+  const fieldFills = createInteractionFills(config.motion);
+  const optionFills = createInteractionFills(config.motion);
   const semantic = document.createElement('div');
   semantic.className = 'visually-hidden';
   const trigger = document.createElement('button');
@@ -47,32 +68,51 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
     return element;
   });
   semantic.append(trigger, listbox);
-  document.body.append(semantic);
+  (config.semanticParent ?? document.body).append(semantic);
   let value: Value | undefined;
-  let bounds: Rect | undefined;
+  let placement: SelectBounds | undefined;
+  const placeholder = { label: config.placeholder ?? 'Select…' };
+  let displayed: SelectContent = placeholder;
   let contextKey: unknown;
   let disabled = true;
   let opened = false;
+  let focusOnTap = false;
   let hovered = false;
+  let hoveredOption: number | undefined;
+  let pointerHighlight = false;
   let active = -1;
   let offset = 0;
   let pressed: Press | undefined;
   let search = '';
   let searchTime = 0;
 
-  function layout() {
-    return layoutSelectPopup(bounds!, { x: 0, y: 0, width: surface.clientWidth, height: surface.clientHeight }, config.options.length, offset);
+  let measuredOptions = '', optionWidth = 0;
+  function fieldBounds(style?: ReturnType<typeof resolveSelectSize>): Rect | undefined {
+    if (!placement) return undefined;
+    return { ...placement, width: placement.width ?? measureSelectWidth(displayed, style ?? resolveSelectSize(config.labelStyle)) };
+  }
+  function layout(style = resolveSelectSize(config.labelStyle)) {
+    const key = `${style.font},${fontMetricsRevision},${metricsRevision()}`;
+    if (measuredOptions !== key) {
+      optionWidth = 0;
+      for (const option of config.options) {
+        optionWidth = Math.max(optionWidth, measureSelectWidth(option, style));
+      }
+      measuredOptions = key;
+    }
+    const viewport = config.popupViewport?.() ?? { x: 0, y: 0, width: surface.clientWidth, height: surface.clientHeight };
+    return layoutSelectPopup(fieldBounds(style)!, viewport, config.options.length, offset, style.height, optionWidth);
   }
   function sync(): void {
-    semantic.hidden = !bounds;
-    trigger.hidden = !bounds;
-    trigger.disabled = disabled || !bounds || !config.options.length;
+    semantic.hidden = !placement;
+    trigger.hidden = !placement;
+    trigger.disabled = disabled || !placement || !config.options.length;
     trigger.value = value ?? '';
-    trigger.textContent = config.options.find((option) => option.value === value)?.label ?? config.placeholder ?? 'Select…';
+    displayed = config.options.find((option) => option.value === value) ?? placeholder;
+    trigger.textContent = displayed.label;
     trigger.setAttribute('aria-expanded', String(opened));
     listbox.hidden = !opened;
-    if (opened && active >= 0) trigger.setAttribute('aria-activedescendant', optionElements[active].id);
-    else trigger.removeAttribute('aria-activedescendant');
+    if (!opened) trigger.removeAttribute('aria-activedescendant');
     optionElements.forEach((element, index) => element.setAttribute('aria-selected', String(config.options[index].value === value)));
   }
   function release(): Press | undefined {
@@ -81,32 +121,46 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
     if (previous && surface.hasPointerCapture(previous.pointerId)) surface.releasePointerCapture(previous.pointerId);
     return previous;
   }
+  function focusTrigger(): void { trigger.focus({ preventScroll: true }); }
   function close(focus = false): void {
+    focusOnTap = false;
     opened = false;
+    hoveredOption = undefined;
+    pointerHighlight = false;
+    optionFills.clear();
     search = '';
     release();
     sync();
-    if (focus && !trigger.disabled) trigger.focus({ preventScroll: true });
+    if (focus && !trigger.disabled) focusTrigger();
   }
   function highlight(index: number, reveal = true): void {
-    active = Math.max(0, Math.min(config.options.length - 1, index));
+    pointerHighlight = !reveal;
+    const next = Math.max(0, Math.min(config.options.length - 1, index));
+    if (!reveal && active === next) return;
+    active = next;
     if (reveal) {
-      const { scroll } = layout();
-      offset = clampScrollOffset(scrollToReveal(scroll.offset, active * SELECT_ROW_HEIGHT, SELECT_ROW_HEIGHT, scroll.viewport.height),
+      // Keyboard navigation paints the active descendant in the same frame.
+      optionFills.clear();
+      const { scroll, rowHeight } = layout();
+      offset = clampScrollOffset(scrollToReveal(scroll.offset, active * rowHeight, rowHeight, scroll.viewport.height),
         scroll.contentHeight, scroll.viewport.height);
     }
-    sync();
+    trigger.setAttribute('aria-activedescendant', optionElements[active].id);
   }
-  function open(): void {
+  function open(pointerType?: string): void {
     if (trigger.disabled || opened) return;
     const owner = contextKey;
     config.onOpen?.();
     if (trigger.disabled || owner !== contextKey) return;
     opened = true;
+    if (!pointerType) fieldFills.clear();
     offset = 0;
     search = '';
     highlight(Math.max(0, config.options.findIndex((option) => option.value === value)));
-    trigger.focus({ preventScroll: true });
+    sync();
+    // A tap gives the surface focus after pointerup. Wait for its click before transferring focus.
+    focusOnTap = pointerType === 'touch' && document.activeElement !== trigger;
+    if (!focusOnTap) focusTrigger();
   }
   function commit(index: number): void {
     const option = config.options[index];
@@ -122,11 +176,17 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       y: (event.clientY - rect.top) * surface.clientHeight / rect.height };
   }
   function hitPopup(point: Point): boolean { return opened && containsFieldPoint(layout().panel, point); }
-  function hit(point: Point): boolean { return !!bounds && (containsFieldPoint(bounds, point) || hitPopup(point)); }
+  function hit(point: Point): boolean {
+    const bounds = fieldBounds();
+    return !!bounds && (containsFieldPoint(bounds, point) || hitPopup(point));
+  }
 
   trigger.addEventListener('click', () => { if (opened) close(); else open(); }, { signal: events.signal });
   trigger.addEventListener('blur', () => close(), { signal: events.signal });
   window.addEventListener('blur', () => close(), { signal: events.signal });
+  window.addEventListener('click', () => {
+    if (focusOnTap) { focusOnTap = false; focusTrigger(); }
+  }, { capture: true, signal: events.signal });
   window.addEventListener('pointerdown', (event) => {
     if (opened && !semantic.contains(event.target as Node) && !hit(pointFromEvent(event))) close();
   }, { signal: events.signal, capture: true });
@@ -167,29 +227,75 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
   }, { signal: events.signal, capture: true });
   sync();
 
+  /** A catalog specimen can pin a visual state while the live control retains its real focus and selection. */
+  function fieldLayers(state: SelectFieldState = {}, viewport?: Rect): UiLayer[] {
+    const style = resolveSelectSize(config.labelStyle);
+    const bounds = fieldBounds(style);
+    if (!bounds) return [];
+    const clip = viewport ? intersectRects(bounds, viewport) : bounds;
+    if (!clip) { fieldFills.clear(); return []; }
+    const focused = !trigger.disabled && (state.focused || trigger.matches(':focus-visible'));
+    const color = themeColor(trigger.disabled ? 'text-muted' : 'text');
+    const { leading, trailing, labelX, labelWidth } = layoutSelectContent(bounds, !!displayed.icon, style);
+    const tone = trigger.disabled ? 'disabled' : state.hovered ? 'hover' : hovered && pressed?.part === 'field' ? 'pressed'
+      : hovered || opened ? 'hover' : 'surface';
+    const target = themeColor(tone === 'surface' || tone === 'disabled' ? 'field-background' : tone);
+    const rectangles: UiLayer['rectangles'] = [{
+      type: 'rect', id: config.id, ...bounds, cornerRadius: uiMetrics.controlRadius,
+      fill: { type: 'solid', color: state.hovered ? target : fieldFills.fill(config.id, tone, target) },
+      shadow: focused ? 'focus' : undefined,
+    }];
+    const content = {
+      icons: [...(displayed.icon ? [{ source: iconCatalog[displayed.icon], ...leading, color }] : []),
+        { source: iconCatalog['chevron-down'], ...trailing, color }],
+      labels: [{ text: fitLabel(displayed.label, labelWidth, style.font), font: style.font,
+        x: labelX, y: bounds.y + bounds.height / 2, color }], clip,
+    };
+    // Keep text and icons inside the field while allowing its halo to reach the surrounding viewport.
+    return focused
+      ? [{ rectangles, icons: [], labels: [], clip: viewport }, { rectangles: [], ...content }]
+      : [{ rectangles, ...content }];
+  }
+
   return {
     trigger,
+    get fieldBounds() { return fieldBounds(); },
     get isOpen() { return opened; },
+    get popupBounds() { return opened ? layout().panel : undefined; },
     get pointerId() { return pressed?.pointerId; },
     hit, hitPopup, close,
-    clearHover(): void { hovered = false; },
-    update(nextValue: Value | undefined, nextBounds: Rect | undefined, nextDisabled = false, nextContextKey?: unknown): void {
-      if (!nextBounds || nextDisabled || contextKey !== nextContextKey || value !== nextValue) close();
+    clearHover(): void { hovered = false; hoveredOption = undefined; },
+    update(nextValue: Value | undefined, nextBounds: SelectBounds | undefined, nextDisabled = false, nextContextKey?: unknown): void {
+      // An inspector updates geometry every frame. Moving a field or its menu
+      // does not change its accessible name, options, value or focus state.
+      if (value === nextValue && disabled === nextDisabled && contextKey === nextContextKey && !!placement === !!nextBounds) {
+        placement = nextBounds;
+        if (opened) offset = layout().scroll.offset;
+        return;
+      }
+      close();
+      if (!nextBounds || nextDisabled || contextKey !== nextContextKey) {
+        fieldFills.clear();
+        hovered = false;
+      }
       value = nextValue;
-      bounds = nextBounds;
+      placement = nextBounds;
       disabled = nextDisabled;
       contextKey = nextContextKey;
-      if (opened) offset = layout().scroll.offset;
       sync();
     },
     handlePointer(event: PointerEvent): boolean {
+      if (pressed && event.pointerId !== pressed.pointerId) return true;
+      if (event.type === 'lostpointercapture' && !pressed) return false;
       const point = pointFromEvent(event);
+      const bounds = fieldBounds();
       hovered = !!bounds && containsFieldPoint(bounds, point);
       const insidePopup = hitPopup(point);
       const current = opened ? layout() : undefined;
       const index = current && insidePopup ? selectOptionAt(current, point) : undefined;
-      if (pressed && event.pointerId !== pressed.pointerId) return true;
+      hoveredOption = index;
       if (pressed && (['pointercancel', 'lostpointercapture'].includes(event.type) || event.type === 'pointermove' && !(event.buttons & 1))) {
+        if (event.type !== 'pointermove') { hovered = false; hoveredOption = undefined; }
         release(); return true;
       }
       if (pressed?.part === 'scroll' && current && (event.type === 'pointermove' || event.type === 'pointerup')) {
@@ -198,8 +304,9 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       if (hovered || insidePopup || pressed) surface.style.cursor = !trigger.disabled && (hovered || index !== undefined) ? 'pointer' : 'default';
       if (event.type === 'pointerdown' && (hovered || insidePopup)) {
         if (trigger.disabled || !event.isPrimary || event.button !== 0) return true;
-        event.preventDefault();
-        trigger.focus({ preventScroll: true });
+        // Preserve the trigger's focus during menu selection and scrollbar drags.
+        // A new focus goes through the browser's normal pointer action before open() transfers it.
+        if (document.activeElement === trigger) event.preventDefault();
         if (insidePopup && current?.scroll.track && containsFieldPoint(current.scroll.track, point)) {
           const { scroll } = current;
           const onThumb = containsFieldPoint(scroll.thumb!, point);
@@ -212,7 +319,7 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       if (event.type === 'pointerup' && pressed) {
         const onField = hovered;
         const previous = release()!;
-        if (previous.part === 'field' && onField) { if (opened) close(); else open(); }
+        if (previous.part === 'field' && onField) { if (opened) close(); else open(event.pointerType); }
         else if (previous.part === 'option' && index !== undefined && index === previous.index) commit(index);
         return true;
       }
@@ -222,49 +329,43 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       if (!hitPopup(pointFromEvent(event))) return false;
       event.preventDefault();
       if (!event.ctrlKey && !event.metaKey) {
-        const { scroll } = layout();
-        const delta = event.deltaY * (event.deltaMode === 1 ? SELECT_ROW_HEIGHT : event.deltaMode === 2 ? scroll.viewport.height : 1);
+        const { scroll, rowHeight } = layout();
+        const delta = event.deltaY * (event.deltaMode === 1 ? rowHeight : event.deltaMode === 2 ? scroll.viewport.height : 1);
         offset = clampScrollOffset(scroll.offset + delta, scroll.contentHeight, scroll.viewport.height);
       }
       return true;
     },
-    get layers(): UiLayer[] {
-      if (!bounds) return [];
-      const option = config.options.find((option) => option.value === value);
-      const color = themeColor(trigger.disabled ? 'text-muted' : 'text');
-      const { x, y, width, height } = bounds;
-      return [{
-        rectangles: [{ type: 'rect', id: config.id, ...bounds, cornerRadius: 4,
-          fill: { type: 'solid', color: themeColor(!trigger.disabled && (hovered || opened) ? 'hover' : 'field-background') },
-          stroke: document.activeElement === trigger ? { width: 1, paint: { type: 'solid', color: themeColor('accent') } } : undefined }],
-        icons: [...(option?.icon ? [{ source: iconCatalog[option.icon], x: x + 8, y: y + (height - 16) / 2, width: 16, height: 16, color }] : []),
-          { source: iconCatalog['chevron-down'], x: x + width - 22, y: y + (height - 16) / 2, width: 16, height: 16, color }],
-        labels: [{ text: fitLabel(trigger.textContent ?? '', width - (option?.icon ? 60 : 36), FONT), font: FONT,
-          x: x + (option?.icon ? 32 : 8), y: y + height / 2, color }], clip: bounds,
-      }];
-    },
+    fieldLayers,
+    get layers(): UiLayer[] { return fieldLayers(); },
     get popupLayers(): UiLayer[] {
       if (!opened) return [];
-      const current = layout();
+      const style = resolveSelectSize(config.labelStyle);
+      const current = layout(style);
+      const visible = new Set<string>();
       const layers: UiLayer[] = [{ rectangles: [surfaceRect(`${config.id}-select-popup`, current.panel, 6, 'panel')], labels: [], icons: [] }];
       for (const { index, bounds: row } of current.rows) {
         const option = config.options[index];
         const color = themeColor('text');
         const selected = option.value === value;
-        const x = row.x + (option.icon ? 32 : 8);
+        const id = `${config.id}-row-${index}`;
+        visible.add(id);
+        const tone = pressed?.part === 'option' && pressed.index === index && hoveredOption === index ? 'pressed'
+          : index === (pointerHighlight ? hoveredOption : active) ? 'hover' : 'surface';
+        const { leading, trailing, labelX, labelWidth } = layoutSelectContent(row, !!option.icon, style);
         layers.push({
-          rectangles: [{ type: 'rect', id: `${config.id}-row-${index}`, ...row, cornerRadius: 3,
-            fill: { type: 'solid', color: themeColor(index === active ? 'hover' : 'surface') } }],
-          labels: [{ text: fitLabel(option.label, row.width - (x - row.x) - 28, FONT), font: FONT, x, y: row.y + row.height / 2, color }],
-          icons: [...(option.icon ? [{ source: iconCatalog[option.icon], x: row.x + 8, y: row.y + 8, width: 16, height: 16, color }] : []),
-            ...(selected ? [{ source: iconCatalog.check, x: row.x + row.width - 22, y: row.y + 8, width: 16, height: 16, color: themeColor('accent') }] : [])],
+          rectangles: [{ type: 'rect', id, ...row, cornerRadius: uiMetrics.listItemRadius,
+            fill: { type: 'solid', color: optionFills.fill(id, tone, themeColor(tone)) } }],
+          labels: [{ text: fitLabel(option.label, labelWidth, style.font), font: style.font, x: labelX, y: row.y + row.height / 2, color }],
+          icons: [...(option.icon ? [{ source: iconCatalog[option.icon], ...leading, color }] : []),
+            ...(selected ? [{ source: iconCatalog.check, ...trailing, color: themeColor('accent') }] : [])],
           clip: current.scroll.viewport,
         });
       }
+      optionFills.retain(visible);
       if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: `${config.id}-scrollbar`, ...current.scroll.thumb,
         cornerRadius: 2, fill: { type: 'solid', color: themeColor('text-muted') } }], labels: [], icons: [] });
       return layers;
     },
-    destroy(): void { events.abort(); release(); semantic.remove(); },
+    destroy(): void { events.abort(); release(); fieldFills.clear(); optionFills.clear(); semantic.remove(); },
   };
 }

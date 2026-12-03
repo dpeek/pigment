@@ -1,3 +1,6 @@
+import { fontForRole } from '../ui/typography.ts';
+import { createInteractionFills } from '../ui/interaction-fill.ts';
+import type { Motion } from '../core/motion.ts';
 import type { Color } from '../core/color';
 import { colorToHex } from '../core/color';
 import type { Point, Rect } from '../core/geometry';
@@ -26,7 +29,6 @@ type Popup = { target: AppearanceTarget; nodeId: string; sessionId: number; butt
 const WHITE = themeColor('text');
 const BLUE = themeColor('accent');
 const FIELD = themeColor('field-background');
-const FONT = '13px system-ui, sans-serif';
 const EMPTY: Rect = { x: 0, y: 0, width: 0, height: 0 };
 const TITLES: Record<AppearanceTarget, string> = { fill: 'Fill', stroke: 'Stroke', shadow: 'Drop shadow' };
 
@@ -58,13 +60,14 @@ const numericSpecs: NumericSpec[] = [
 ];
 
 /** Paint swatches and numeric fields share one document edit for each interaction. */
-export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
+export function createPaintControls(surface: SVGSVGElement, actions: Actions, semanticParent = document.body, motion?: Motion,
+  reveal?: (row: Rect) => void) {
   const events = new AbortController();
+  const fills = createInteractionFills(motion);
   const semantics = document.createElement('div');
-  semantics.className = 'visually-hidden';
   semantics.setAttribute('role', 'group');
   semantics.setAttribute('aria-label', 'Fill, stroke and drop shadow');
-  document.body.append(semantics);
+  semanticParent.append(semantics);
   const semanticButtons = new Map<string, HTMLButtonElement>();
   let node: SceneNode | undefined;
   let bounds = EMPTY;
@@ -89,6 +92,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
 
   let pickerPaint: Paint = { type: 'solid', color: { ...BLUE } };
   const picker = createPaintPicker(surface, {
+    semanticParent, motion,
     change(change) {
       const target = popup?.target;
       if (!target || !node) return pickerPaint;
@@ -127,25 +131,35 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], button.target === 'shadow' || node.type !== 'rect' ? 'color' : 'paint');
   }
 
-  for (const target of APPEARANCE_TARGETS) {
+  const groups = new Map(APPEARANCE_TARGETS.map((target) => {
+    // Group each section's buttons and fields in visual order for native Tab navigation.
+    const group = document.createElement('div');
+    semantics.append(group);
     for (const name of ['toggle', 'paint']) {
       const id = `editor-${target}-${name}`;
       const element = document.createElement('button');
       element.id = id;
       element.type = 'button';
+      element.className = 'visually-hidden';
       element.addEventListener('click', () => {
         const button = buttons.find((candidate) => candidate.id === id);
         if (button) activate(button);
       }, { signal: events.signal });
-      element.addEventListener('focus', () => { focused = id; }, { signal: events.signal });
+      element.addEventListener('focus', () => {
+        focused = id;
+        const button = buttons.find((candidate) => candidate.id === id);
+        if (button) reveal?.(button.bounds);
+      }, { signal: events.signal });
       element.addEventListener('blur', () => { if (focused === id) focused = undefined; }, { signal: events.signal });
-      semantics.append(element);
+      group.append(element);
       semanticButtons.set(id, element);
     }
-  }
+    return [target, group] as const;
+  }));
 
   const fields = numericSpecs.map((spec) => createNumericField(surface, {
-    id: `editor-${spec.id}`, label: spec.label, icon: spec.icon, accessibleLabel: spec.accessible,
+    id: `editor-${spec.id}`, label: spec.label, icon: spec.icon, accessibleLabel: spec.accessible, semanticParent: groups.get(spec.target), motion,
+    revealOnFocus: reveal,
     minimum: spec.minimum, maximum: spec.maximum,
     parse: (text) => parseNumericValue(text, spec.minimum, spec.maximum),
     begin() { closePicker(true); return actions.beginAppearanceEdit() !== null; },
@@ -180,14 +194,26 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
   return {
     get pointerId() { return picker.pointerId ?? pressed?.pointerId ?? fields.find((field) => field.pointerId !== undefined)?.pointerId; },
     get popupOpen() { return picker.isOpen; },
+    get popupBounds() { return picker.popupBounds; },
+    get popupLayers() { return picker.isOpen ? uiLayers(picker.overlay) : []; },
     hitPopup: (point: Point) => picker.hit(point),
     closePicker,
+    finish(): void {
+      release();
+      hovered = undefined;
+      for (const field of fields) field.finish(true);
+      closePicker(true);
+    },
     update(nextNode: SceneNode | undefined, nextLayout: PaintControlsLayout, nextClip: Rect, nextPanel: Rect, nextDisabled: boolean, editId?: number): void {
       if (popup && (!nextNode || nextNode.id !== popup.nodeId || nextDisabled || editId !== popup.sessionId)) {
         popup = undefined;
         picker.close();
       }
-      if (node?.id !== nextNode?.id || nextDisabled) release();
+      if (node?.id !== nextNode?.id || (nextDisabled && !disabled)) {
+        fills.clear();
+        release();
+        hovered = undefined;
+      }
       node = nextNode;
       layout = nextLayout;
       bounds = layout.bounds;
@@ -213,8 +239,15 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
       }
       for (const [id, element] of semanticButtons) {
         const button = buttons.find((candidate) => candidate.id === id);
+        if (!button?.visible) {
+          fills.clear(id);
+          if (hovered === id) hovered = undefined;
+          if (pressed?.id === id) release();
+        }
         if (!button) { element.hidden = true; element.disabled = true; continue; }
-        element.hidden = !button.visible;
+        // Vertical clipping affects pointer hits and painting. A keyboard focus can scroll to this row.
+        element.hidden = !button.visible && (!reveal || !node || button.bounds.height > clip.height || button.bounds.width > clip.width
+          || button.bounds.width < (button.kind === 'paint' ? 40 : 1));
         element.disabled = button.disabled;
         element.textContent = button.label;
         if (button.kind === 'toggle') element.setAttribute('aria-pressed', String(!!node && isPaintEnabled(node, button.target)));
@@ -223,9 +256,10 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
           element.setAttribute('aria-expanded', String(popup?.buttonId === button.id));
         }
       }
+      const fieldClip = { ...clip, x: panel.x, width: panel.width };
       fields.forEach((field, index) => {
         const spec = numericSpecs[index];
-        field.update(node ? spec.read(node) : 0, spec.layout(nextLayout), clip,
+        field.update(node ? spec.read(node) : 0, spec.layout(nextLayout), fieldClip,
           disabled || !node || !isPaintEnabled(node, spec.target), node?.id);
       });
       if (popup) {
@@ -237,13 +271,26 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
     hit(point: Point): boolean { return picker.hit(point) || (!!node && containsFieldPoint(bounds, point) && containsFieldPoint(clip, point)); },
     clearHover(): void { hovered = undefined; picker.clearHover(); fields.forEach((field) => field.clearHover()); },
     handlePointer(event: PointerEvent): boolean {
-      const point = pointFromEvent(event);
-      if (picker.pointerId !== undefined || picker.hit(point)) return picker.handlePointer(event);
+      if (picker.pointerId !== undefined) return picker.handlePointer(event);
       const owner = fields.find((field) => field.pointerId !== undefined);
       if (owner) return owner.handlePointer(event);
       if (pressed && event.pointerId !== pressed.pointerId) return true;
+      if (event.type === 'pointercancel' || event.type === 'lostpointercapture') {
+        if (!pressed) return false;
+        release();
+        hovered = undefined;
+        return true;
+      }
+      const point = pointFromEvent(event);
+      if (!pressed && picker.hit(point)) {
+        hovered = undefined;
+        for (const field of fields) field.clearHover();
+        return picker.handlePointer(event);
+      }
+      picker.clearHover();
       const button = buttons.find((candidate) => candidate.visible && containsFieldPoint(candidate.bounds, point));
       hovered = button?.id;
+      if (button || pressed) for (const field of fields) field.clearHover();
       if (button || pressed) surface.style.cursor = button && !button.disabled ? 'pointer' : 'default';
       if (event.type === 'pointerdown' && button) {
         if (event.isPrimary && event.button === 0 && !button.disabled) {
@@ -260,7 +307,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
         if (button?.id === id) activate(button);
         return true;
       }
-      if (pressed && (event.type === 'pointercancel' || event.type === 'lostpointercapture' || event.type === 'pointermove' && !(event.buttons & 1))) {
+      if (pressed && event.type === 'pointermove' && !(event.buttons & 1)) {
         release(); return true;
       }
       if (pressed || button) return true;
@@ -280,14 +327,18 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
       for (const target of APPEARANCE_TARGETS) {
         const section = layout.sections[target];
         if (!section) continue;
-        labels.push({ text: TITLES[target], x: section.title.x, y: section.title.y + section.title.height / 2, font: '500 12px system-ui, sans-serif', color: themeColor('text-muted') });
+        labels.push({ text: TITLES[target], x: section.title.x, y: section.title.y + section.title.height / 2, font: fontForRole('title', 12, 500), color: themeColor('text-muted') });
       }
       for (const button of buttons) {
         if (!button.visible) continue;
         const { x, y, width, height } = button.bounds;
-        const isHover = hovered === button.id && !button.disabled;
         const active = button.kind === 'toggle' ? isPaintEnabled(node, button.target) : popup?.buttonId === button.id;
-        rect(button.id, button.bounds, button.kind === 'toggle' && active ? BLUE : themeColor(isHover ? 'hover' : 'field-background'), 4);
+        const held = hovered === button.id && pressed?.id === button.id
+          || focused === button.id && semanticButtons.get(button.id)!.matches(':active');
+        const tone = button.kind === 'toggle' && active ? 'accent' : button.disabled ? 'disabled'
+          : held ? 'pressed' : hovered === button.id ? 'hover' : 'surface';
+        const background = tone === 'surface' || tone === 'disabled' ? FIELD : themeColor(tone);
+        rect(button.id, button.bounds, fills.fill(button.id, tone, background), 4);
         if (button.kind === 'toggle') {
           const color = button.disabled ? { ...WHITE, a: WHITE.a * 0.4 } : WHITE;
           icons.push({ source: iconCatalog[active ? 'check' : 'minus'], ...button.bounds, color });
@@ -300,13 +351,13 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions) {
           if (showLabel) {
             const text = button.target === 'shadow' ? colorToHex(getPaintColor(node, 'shadow'))
               : paint.type === 'linear-gradient' ? 'Linear' : paint.type === 'liquid-glass' ? 'Glass' : 'Solid';
-            labels.push({ text, x: x + 36, y: y + height / 2, font: FONT, color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
+            labels.push({ text, x: x + 36, y: y + height / 2, font: fontForRole('body', 13), color: { ...WHITE, a: WHITE.a * (button.disabled ? 0.3 : 1) } });
           }
         }
         if ((focused === button.id || popup?.buttonId === button.id) && !button.disabled) rectangles.push({ type: 'rect', id: `${button.id}-focus`, ...button.bounds, cornerRadius: 4, stroke: { width: 1, paint: { type: 'solid', color: BLUE } } });
       }
-      return { rectangles, labels, icons, clip, layers: [...fields.flatMap((field) => uiLayers(field.overlay)), ...uiLayers(picker.overlay)] };
+      return { rectangles, labels, icons, clip, layers: fields.flatMap((field) => uiLayers(field.overlay)) };
     },
-    destroy(): void { events.abort(); closePicker(false); release(); fields.forEach((field) => field.destroy()); picker.destroy(); semantics.remove(); },
+    destroy(): void { events.abort(); closePicker(false); release(); fills.clear(); fields.forEach((field) => field.destroy()); picker.destroy(); semantics.remove(); },
   };
 }

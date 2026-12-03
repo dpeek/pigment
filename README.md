@@ -106,36 +106,106 @@ unfinished pen paths are discarded.
 The `#icons` URL opens the catalog, and `#icons/rectangle` opens that icon's editor.
 Browser Back/Forward switches screens. Reloading also resets the example document.
 
-The editor and Components screen reserve a persistent right sidebar with the
-`surface` background color and padded panel sections. The editor stacks **Layers**
-above **Properties** or **Arrange**, depending on the selection. Components keeps
-**Theme** open beside the examples, with no toggle or floating panel.
-Its **Colors** tab edits nine named tokens:
+The editor stacks **Layers** above **Properties** or **Arrange** in the right
+sidebar, depending on the selection. **Layers** and **Properties** start expanded.
+Click either heading, or focus it and press Enter or Space, to collapse or reopen it.
+In **Components**, choose **Typography**,
+**Button**, **Select**, **Accordion**, or **Numeric Field** from the list beside the navigation dock. The selected preview
+and the **Theme** inspector stay open together. In narrow windows the list moves
+above the preview, and in phone-width windows the inspector moves below it.
+The inspector opens with **Colors**, **Spacing**, and **Typography** expanded. Each
+section can be collapsed independently. **Colors** edits nine named tokens.
 `canvas-background`, `surface`, `field-background`, `hover`, `pressed`, `accent`,
 `text`, `text-muted`, and `border`. The shared color picker previews changes live.
-**Spacing** edits control height, icon sizes, padding, gaps, and corner radii used
-by shared buttons, toolbars, the dock, and component examples. Native hit areas
-follow the same updated geometry.
+**Typography** selects the Body, Heading, and Mono font families, a 14–28px base
+size, and a scale interval. Body defaults to Katagami Sans for UI text, buttons,
+and captions. Heading follows Body until you choose a separate family. Mono
+defaults to Katagami Mono for code, numeric fields, and color
+values. The menus include system fonts. At the default 14px,
+**Standard** gives 12px captions and labels, 14px body text, and 16px titles.
+**Subtle** brings those sizes closer together at 13px, 14px, and 15px. The
+Components explorer previews the roles as you edit.
+In **Spacing**, **Control radius** rounds buttons and select fields. **List item radius**
+rounds accordion triggers and select menu options and defaults to 2px. Padding and **Icon / label gap**
+use em units relative to each control's label font size and round to the nearest pixel.
+At a 12px label size, the defaults give 10px of
+horizontal padding (0.83em), 8px of vertical padding (0.67em), and a 6px gap
+between icon and label (0.5em). Toolbar padding and gaps between controls use pixels.
 
-The panel has its own Undo, Redo, and Reset covering colors and spacing. Each picker
-or numeric edit is one history step. Done or clicking outside commits a color edit;
-Escape cancels the active edit while the inspector stays in place. Reset restores all
-built-in colors and dimensions and can itself be undone. Theme changes are
-session-only. The old `#colors` URL opens Components with its Theme sidebar.
+The panel automatically saves committed color, typography, and spacing edits in
+this browser's local storage. It stores only values that differ from the built-in
+theme. On reload, Pigment applies valid overrides to the current defaults and skips
+retired settings. Choose Done or click outside to commit a color edit. Escape cancels
+the active edit. The floating toolbar at the bottom center of the component preview
+holds Undo, Redo, and Reset. Undo and Redo update the saved overrides. Reset clears them and
+restores the built-in theme, and can itself be undone during the session.
+The old `#colors` URL opens Components with its Theme sidebar.
 
 The same tokens appear as swatches in the shape paint picker. Choosing one copies
 its current color and opacity into the solid paint or selected gradient stop.
 Later theme edits do not change document paints. Components resolve token names
 through `themeColor()` in `src/theme.ts`; document paints remain plain RGBA data.
 
-**Components** (`#components`) is an explorer for the UI controls, beginning with
-Button. The interactive examples support pointer and keyboard input and toggle
-their selected state. Icon, text, and icon + text specimens also show fixed Default,
-Hover, Pressed, Selected, Focus, and Disabled states for comparison. The examples,
-app dock, and shared action toolbars all use `renderButton()` from `src/ui/button.ts`;
-theme and catalog icon edits flow through to them. Control size, padding, spacing,
-and corner radii are live theme values in `src/ui/metrics.ts`. The explorer reviews
-components; it does not edit their definitions.
+**Typography** (`#components/typography`) previews Title, Body, Label, Caption, and Code.
+Each specimen shows its resolved family, size, weight, and line height. The Body example
+uses two lines so you can see the baseline spacing.
+
+**Button** (`#components/button`, also the default for `#components`) opens a comparison
+grid with variants across the columns and states down the rows. Use the Columns
+and Rows menus to compare any two of Variant, State, and Size. Selecting the
+dimension on the other axis swaps them. The arrows beside the fixed value cycle
+through the third dimension. Each cell shows a static specimen of the same Duplicate
+action. The grid scrolls in both directions when the specimens need more room.
+
+Hover either fixed-value arrow or hold it down to try the live button feedback.
+The background eases into the hover color over 110 ms and into the pressed
+color over 60 ms. Moving away or releasing mid-transition starts from the
+displayed color. The dock, toolbars, list items, selects, and inspector controls share
+these timings. Focus, selection, and edits update immediately. With reduced motion
+enabled, the background switches to its target color in one frame.
+
+Buttons come in Small, Medium, and Large. Medium uses the theme's label size.
+Small and Large use the neighboring steps on the type scale, so their padding
+and icon-to-label gaps scale with their labels. The examples,
+app dock, and shared action toolbars all use `renderButton()` from `src/ui/button.ts`
+and reflect theme and catalog icon edits. Button icons are four-thirds of the
+label font size, rounded to the nearest pixel.
+At the default 12px label size and 8px vertical padding, both icon-only and
+icon + text buttons have a 16px icon and a 32px preferred height. Icon-only
+buttons are square. Labeled buttons add vertical padding to the taller of the
+font’s cap height and the icon, and their width includes the label advance,
+horizontal padding, and any icon and gap. The preferred size has a 24px
+minimum on each axis. The painted button and its native hit area use the same bounds.
+
+Button, Select, and Numeric Field share a focus glow in the theme’s accent color.
+Their **Focus** examples show the same glow. Accordion uses a 2px inset accent ring
+for keyboard focus.
+
+**Select** (`#components/select`) compares text-only fields and fields with icons
+in their Default, Hover, Focus, and Disabled states. Both variants use the same
+label size as a Medium button. Without an explicit width, the field fits its selected
+value or placeholder. The menu fits its widest option, including icons and the checkmark
+slot, up to the available viewport width. The field and its menu options share padding and
+icon-to-label gap settings. The same gap separates the label
+from the trailing chevron or checkmark. Inspector and comparison-axis selects
+resolve these ratios against their compact label size. Open an enabled field
+and use the arrow keys to move the highlight. The checkmark identifies the selected
+option. Enter applies the highlighted choice across the grid and Escape dismisses
+the menu.
+
+**Accordion** (`#components/accordion`) previews the disclosure control used in the
+theme inspector. Click a header or focus it and press Enter or Space to toggle
+its content. Expanded content uses the trigger’s horizontal padding on both sides.
+The body opens or closes over 140 ms in sync with the chevron, moving the
+sections below it. Toggling again reverses from the current height. Collapsing
+a section returns focus to its header if a control inside had focus. With
+reduced motion enabled, the layout settles immediately.
+
+**Numeric Field** (`#components/numeric-field`) compares unitless values (`20`), pixels
+(`20 px`), and em units (`1.4 em`). Columns show Default, Hover, Focus, Invalid, and
+Disabled. Invalid values give the field a red glow, even while it has focus.
+Correcting the value restores the focus glow. Use the Columns or Rows menu to swap state and value format. Each cell
+holds its state so the examples can be compared side by side.
 
 Requires Node.js 22.12+ and a browser with WebGPU support.
 
@@ -147,6 +217,15 @@ npm run dev
 Open the local URL printed by Vite. Edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
+
+Scene text uses the Latin subset of Katagami Sans. The app loads it alongside
+WebGPU and waits before measuring its first frame. The theme can also use Latin
+subsets of Katagami Serif and Mono. The browser fetches each when needed and
+uses system fallbacks for other characters or a failed font request.
+
+The runtime assets are checked in. To regenerate them from the vendored source,
+run `npm run fonts:build` with `uv` installed. Use `npm run fonts:build -- --check`
+to verify the generated files. See the [font assets and licenses](public/fonts/README.md).
 
 Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
 either direction. **Shift+wheel** scrolls horizontally. Pinch or **Ctrl/⌘+wheel**
@@ -319,8 +398,9 @@ paint and opacity sit side by side. Opacity uses a trailing **%** as its scrub h
 which stays visible during text editing. Stroke width has its own icon as the drag handle.
 Turning a paint off retains its colors and width
 for the next time it is enabled. Enabling a previously absent paint creates a blue
-fill or a white, 2-unit stroke. The Properties panel scrolls when its controls do not
-fit the window; scrolling stays outside document history.
+fill or a white, 2-unit stroke. Tab and Shift+Tab scroll each focused field into
+view when the Properties panel is shorter than its contents. The panel keeps its
+scroll position separately from document history.
 
 Enable **Drop shadow** below Stroke to cast a shadow from the selected rectangle's
 fill and stroke. Click the swatch to change its color, or edit opacity, X and Y
@@ -361,8 +441,8 @@ active drafts are separate from numeric document state.
 
 `src/ui/select.ts` is a reusable WebGPU select for string values and labels, with
 optional icons and a placeholder. Its owner supplies options and `onChange`, updates
-the value and field bounds, and paints `popupLayers` above other controls. The icon
-catalogue selector is a small adapter over this component. A semantic combobox and
+the value and field bounds, and paints `popupLayers` above other controls. The
+Properties icon picker and the Button preview’s Columns and Rows menus use this component. A semantic combobox and
 listbox provide one tab stop; arrows, Home/End, Page Up/Down and typing navigate the
 menu, Enter or Space accepts, and Escape cancels. The popup scrolls independently
 and closes on outside clicks, focus loss, or changes to its owning selection.
@@ -394,9 +474,9 @@ remaining space equally. Fixed and content-sized children do not automatically s
 or wrap, and overflow bounds are reported to callers. Alignment controls the cross
 axis; justification positions unused main-axis space. Clipping, scrolling, panel and
 popup anchoring, focus, interaction, and rendering remain outside the layout core.
-The toolbar's action groups and tooltip label/keycap share that engine, as do the
-color picker's color area, sliders, and footer. Layers and Properties share a fixed
-heading and padded body layout. Layers keeps constant-time row addressing and only
+The toolbar's action groups and the color picker's color area, sliders, and footer
+use that layout engine. Layers and Properties use the shared
+Accordion and inset their contents by the trigger’s horizontal padding. Layers keeps constant-time row addressing and only
 draws visible rows, so offscreen items do not create layout nodes.
 
 The editor owns a cloned scene, while the active tool, selection, pointer gestures, and history
@@ -406,12 +486,12 @@ screen-space UI drawing list, using the same rectangle pipeline for its panel an
 button states. Its monochrome icons live in `src/icons/` and render directly in
 the final WebGPU target from plain vector data. Duplicate and Delete
 appear in the toolbar only while at least one shape is
-selected. Hover and keyboard-focus tooltips display the action names and their
-keyboard shortcuts, using Command on macOS and Control elsewhere. Reset has no
-keyboard shortcut. Shortcuts render in a small rounded keycap from the reusable
-`src/ui/keyboard-shortcut.ts` component, separately from the tooltip's action label.
-The toolbars, Arrange panel, and navigation dock share one tooltip. Hovering a
-button for 400 ms opens it. Moving across nearby buttons updates it immediately,
+selected. Enabled buttons show the action name on hover or keyboard focus.
+When an action has a keyboard shortcut, it appears in muted text a small gap
+to the right of the name, on the same line. Tooltips have the same height with
+or without a shortcut. Shortcuts use Command on macOS and Control elsewhere.
+The toolbars, Arrange panel, and navigation dock share one tooltip. Hovering an
+enabled button for 400 ms opens it. Moving across nearby buttons updates it immediately,
 with 150 ms to cross gaps. Keyboard focus shows it immediately. The tooltip tries
 the opposite side when its preferred side would run past the canvas edge.
 
@@ -511,7 +591,7 @@ outside the document and undo history.
 UI pointer hit regions come from the same layout as their drawing lists and
 take priority over document picking. Captured presses stay with the control where
 they started, even when dragged across other panels. Visually hidden semantic buttons
-supply keyboard focus and accessibility; their focus rings render in WebGPU.
+supply keyboard focus and accessibility. WebGPU renders their focus indicators.
 Selection handles remain SVG for now, masked out behind UI panels. Pure hit
 testing and transform calculations live in `src/editor/geometry.ts`, sharing the
 core affine, shape, and paint functions with the renderer.
@@ -648,6 +728,9 @@ unavailability; they sum render-pass execution, excluding transfers and presenta
 Its **Benchmark fixed-size strokes** button isolates 100 unique 72px strokes that
 fit the caches. `npm run bench:slug-strokes` measures pure geometry preparation
 separately, without GPU packing or rendering.
+**Benchmark accordion motion** compares a fixed and a rotating chevron over the
+same 100 or 1,000 static icons. It reports CPU submission and control-update
+time, optional GPU pass timings, cache misses, and uploaded instance bytes.
 Coverage and Slug geometry use byte-budget LRU caches (32 MiB and 16 MiB by
 default), protecting the submitted frame's working set before evicting inactive
 resources. Renderer statistics expose retained/accounted bytes, evictions and

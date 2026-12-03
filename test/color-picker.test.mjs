@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
+import { createMotion } from '../src/core/motion.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createPaintPicker } = await import('../src/ui/color-picker.ts');
@@ -16,6 +17,7 @@ class ElementStub extends EventTarget {
   append(child) { child.parent = this; this.children.push(child); }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  matches() { return false; }
   contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   closest(selector) { return selector === '[data-paint-choice]' && this.dataset.paintChoice ? this : this.parent?.closest(selector) ?? null; }
   focus() {
@@ -150,13 +152,44 @@ test('swatches apply on matching pointer-up only and release capture on cancella
   assert.equal(picker.isOpen, true);
 });
 
-test('synchronous capture loss cannot discard the final swatch or Done click', (t) => {
-  const { pointer, swatchPoint, surface, changes, closes, layout } = setup(t);
+test('swatch backplates retarget into a press while their paint stays exact, and closing releases the transition', (t) => {
+  let now = 0, requests = 0;
+  const motion = createMotion(() => requests++, () => now);
+  const { pointer, swatchPoint, picker } = setup(t, undefined, { motion });
+  const color = (id) => picker.overlay.layers[0].rectangles.find((rect) => rect.id === id).fill.color;
+  const id = 'ui-color-picker-swatch-accent';
+  const background = () => color(`${id}-background`);
+  const point = swatchPoint('accent');
+  assert.deepEqual(background(), themeColor('field-background'));
+  pointer('pointermove', point);
+  assert.deepEqual(background(), themeColor('field-background'));
+  motion.sample(now = 45);
+  const hover = background();
+  assert.notDeepEqual(hover, themeColor('field-background'));
+  assert.notDeepEqual(hover, themeColor('hover'));
+  assert.deepEqual(color(id), themeColor('accent'));
+  pointer('pointerdown', point);
+  assert.deepEqual(background(), hover);
+  motion.sample(now += 60);
+  assert.deepEqual(background(), themeColor('pressed'));
+  pointer('pointerup', point);
+  assert.deepEqual(background(), themeColor('pressed'));
+  assert.deepEqual(color(id), themeColor('accent'));
+  picker.close();
+  requests = 0;
+  motion.sample(now += 15);
+  assert.equal(requests, 0);
+});
+
+test('synchronous capture loss preserves swatch hover and matching swatch or Done clicks', (t) => {
+  const { pointer, swatchPoint, surface, changes, closes, layout, picker } = setup(t);
   surface.onRelease = (pointerId) => pointer('lostpointercapture', { x: 0, y: 0 }, { pointerId });
   const point = swatchPoint('accent');
   pointer('pointerdown', point);
   pointer('pointerup', point);
   assert.equal(changes.length, 1);
+  const swatch = picker.overlay.layers[0].rectangles.find((r) => r.id === 'ui-color-picker-swatch-accent-background');
+  assert.deepEqual(swatch.fill.color, themeColor('hover'));
   const { done } = layout();
   const donePoint = { x: done.x + done.width / 2, y: done.y + done.height / 2 };
   pointer('pointerdown', donePoint);

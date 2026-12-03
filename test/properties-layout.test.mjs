@@ -4,6 +4,7 @@ import { layoutProperties, layoutPropertiesPanel } from '../src/editor/propertie
 import { fieldFitsClip, containsFieldPoint, scrubNumericValue } from '../src/ui/numeric-field-layout.ts';
 import { layoutLayers } from '../src/editor/layers-layout.ts';
 import { SIDEBAR_GAP } from '../src/app-layout.ts';
+import { snapshotMetrics, restoreMetrics, updateMetric } from '../src/ui/metrics.ts';
 
 test('frames expose fixed geometry without appearance or content-specific fields', () => {
   const result = layoutPropertiesPanel(1280, 800, 0, 5, 'frame');
@@ -12,6 +13,40 @@ test('frames expose fixed geometry without appearance or content-specific fields
   assert.deepEqual(result.sizing, []);
   assert.equal(result.iconSelector, undefined);
   assert.equal(result.scroll.contentHeight, 120);
+});
+
+test('collapsed Properties occupies only the trigger and releases every control and scroll target', () => {
+  const current = layoutPropertiesPanel(1280, 300, 100, 4, 'text', false);
+  assert.deepEqual(current.panel, current.header);
+  assert.equal(current.clip.height, 0);
+  assert.equal(current.scroll.maximum, 0);
+  assert.equal(current.scroll.track, undefined);
+  assert.deepEqual(current.fields, []);
+  assert.deepEqual(current.sizing, []);
+  assert.deepEqual(current.appearance.sections, {});
+});
+
+test('Properties uses the horizontal padding of its trigger and moves up when Layers collapses', (t) => {
+  const metrics = snapshotMetrics();
+  t.after(() => restoreMetrics(metrics));
+  updateMetric('controlPaddingXEm', 1.4);
+  const top = layoutPropertiesPanel(1280, 900, 0, 3, 'rect', true, false);
+  const layers = layoutLayers(1280, 900, 3, 0, false);
+  assert.equal(top.header.y, layers.header.y + layers.header.height + SIDEBAR_GAP);
+  assert.equal(top.fields[0].row.x, top.header.x + 17);
+  assert.equal(top.fields[1].row.x + top.fields[1].row.width, top.header.x + top.header.width - 17);
+});
+
+test('vertical padding on the icon selector moves the property fields below it', (t) => {
+  const metrics = snapshotMetrics();
+  t.after(() => restoreMetrics(metrics));
+  const inspector = () => layoutPropertiesPanel(1280, 800, 0, 3, 'icon');
+  const before = inspector();
+  updateMetric('controlPaddingYEm', 1.5);
+  const after = inspector();
+  assert.equal(after.iconSelector.height, 16 + 2 * 18);
+  assert.equal(after.fields[0].row.y, after.iconSelector.y + after.iconSelector.height + 8);
+  assert.equal(after.scroll.contentHeight - before.scroll.contentHeight, after.iconSelector.height - before.iconSelector.height);
 });
 
 test('property fields keep label and value hit regions separate at narrow and normal widths', () => {
@@ -39,7 +74,7 @@ test('property fields keep label and value hit regions separate at narrow and no
   }
 });
 
-test('clipped property rows stay out of keyboard focus and pointer hit targets', () => {
+test('property hit testing excludes rows outside the visible viewport', () => {
   const clip = { x: 10, y: 100, width: 204, height: 80 };
   const fields = layoutProperties(clip);
   assert.deepEqual(fields.map((field) => fieldFitsClip(field.row, clip)), [true, true, true, true, false, false]);
@@ -78,14 +113,14 @@ test('geometry, paints and drop shadow fit the content-sized inspector', () => {
   const result = layoutPropertiesPanel(1280, 800);
   assert.deepEqual(result.panel, { x: 992, y: 200, width: 276, height: 524 });
   assert.equal(result.scroll.contentHeight, 484);
-  assert.deepEqual(result.fields.map((field) => field.row.y), [232, 232, 272, 272, 312, 352]);
-  assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [126, 126, 126, 126]);
+  assert.deepEqual(result.fields.map((field) => field.row.y), [236, 236, 276, 276, 316, 356]);
+  assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [124, 124, 124, 124]);
   const { fill, stroke, shadow } = result.appearance.sections;
-  assert.deepEqual(fill.toggle, { x: 1236, y: 396, width: 20, height: 20 });
-  assert.deepEqual(fill.input, { x: 1000, y: 420, width: 126, height: 32 });
+  assert.deepEqual(fill.toggle, { x: 1234, y: 400, width: 20, height: 20 });
+  assert.deepEqual(fill.input, { x: 1002, y: 424, width: 124, height: 32 });
   assert.equal(fill.opacity.row.y, fill.input.y);
   assert.equal(stroke.opacity.row.y, stroke.input.y);
-  assert.equal(stroke.strokeWidth.row.y, 528);
+  assert.equal(stroke.strokeWidth.row.y, 532);
   assert.equal(shadow.offsetX.row.y, shadow.offsetY.row.y);
   assert.equal(shadow.offsetX.row.x + shadow.offsetX.row.width + 8, shadow.offsetY.row.x);
   assert.equal(shadow.blur.row.y, shadow.offsetX.row.y + shadow.offsetX.row.height + 8);
