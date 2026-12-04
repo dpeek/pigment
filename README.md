@@ -3,8 +3,9 @@
 Vite, TypeScript, and WebGPU. The editor opens with **Afterglow**, an editable album
 page for pigment. The title, artist, release details, and Play button sit over the
 full-bleed cover, with glass Back, Share, and More controls in the upper corners.
-The artwork fades into seven tracks. Three dots mark the playing track in the number
-column. A floating glass pill shows its artwork, title, artist, and pause control.
+Below the artwork, a two-line album note introduces eight tracks, with the last row
+partly visible at the bottom edge. Three dots mark the playing track in the number column. Circular Home and
+Search buttons flank a floating glass player with artwork, title, artist, and pause.
 Drag **Glass playback bar** across the cover to see the artwork refract
 beneath its text and icons. The controls are editable artwork.
 The player opens centered in the full canvas with a 24 px inset. Layers and Properties float over it.
@@ -73,7 +74,7 @@ The component page dropdown uses these shared, editable Lucide icons.
 | Numeric Field | [hash](https://lucide.dev/icons/hash) |
 
 The album artwork uses the shared `play`, `back`, `share`, and `more` icons.
-Its floating player uses `pause`. The catalogue uses filled shapes for all four
+Its bottom controls use `home`, `pause`, and `search`. The catalogue uses filled shapes for all four
 playback icons (`play`, `pause`, `skip-back`, and `skip-forward`).
 
 Scroll with the wheel, arrow keys, Page Up/Down, or Home/End in shorter windows.

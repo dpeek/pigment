@@ -7,6 +7,7 @@ import { AFTERGLOW_COVER_ID, scene, EXAMPLE_SCENE_BOUNDS } from '../src/example-
 import { IDENTITY, compose, intersectRects, transformBounds, translation } from '../src/core/geometry.ts';
 import { getRectCorners, pickNode, translateNode } from '../src/editor/geometry.ts';
 import { findNode, replaceWorldNodes, resolveScene } from '../src/editor/scene-tree.ts';
+import { getTextLineHeight } from '../src/text-layout.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { isIconId } = await import('../src/icons/index.ts');
@@ -26,9 +27,13 @@ const fontFile = await readFile(new URL('../public/fonts/pigment-sans-latin.woff
 const albumFont = await Font.loadAsync(Uint8Array.from(fontFile).buffer);
 function labelBounds(node) {
   const face = new Face(albumFont, { wght: node.fontWeight ?? 400 });
-  const { positions } = shape(face, new UnicodeBuffer().addStr(node.text));
-  const advance = positions.reduce((sum, glyph) => sum + glyph.xAdvance, 0);
-  return { ...worldBounds(node.id), width: advance * node.fontSize / face.unitsPerEm, height: node.fontSize };
+  const lines = node.text.split('\n');
+  const widths = lines.map((line) => {
+    const { positions } = shape(face, new UnicodeBuffer().addStr(line));
+    return positions.reduce((sum, glyph) => sum + glyph.xAdvance, 0) * node.fontSize / face.unitsPerEm;
+  });
+  return { ...worldBounds(node.id), width: Math.max(...widths),
+    height: node.fontSize + (lines.length - 1) * getTextLineHeight(node) };
 }
 
 test('starter scene uses named editable layers and valid shared icons within its authored bounds', () => {
@@ -40,7 +45,8 @@ test('starter scene uses named editable layers and valid shared icons within its
   assert.equal(page.cornerRadius, 24);
   assert.equal(page.clipContent, true);
   assert.equal(page.dropShadow, undefined);
-  assert.deepEqual(page.children.map((node) => node.id), ['album-artwork', 'track-list', 'glass-player']);
+  assert.deepEqual(page.children.map((node) => node.id),
+    ['album-artwork', 'album-description', 'track-list', 'album-home', 'glass-player', 'album-search']);
   const ids = entries.map(({ node }) => node.id);
   assert.equal(new Set(ids).size, ids.length, 'layer IDs must remain unambiguous for selection and history');
   for (const { node, world } of entries) {
@@ -48,12 +54,12 @@ test('starter scene uses named editable layers and valid shared icons within its
     assert.ok([node.x, node.y, node.width, node.height, ...Object.values(node.transform ?? IDENTITY)].every(Number.isFinite));
     assert.ok(node.width > 0 && node.height > 0, `${node.id} has selectable bounds`);
     if (node.type === 'icon') assert.ok(isIconId(node.iconId), `${node.id} resolves catalog artwork`);
-    // Text is auto-sized by the editor after fonts load; test explicit geometry here.
-    if (node.type !== 'text') {
+    // Text is auto-sized when fonts load. The track list extends through the page's bottom clip.
+    if (node.type !== 'text' && node.id !== 'track-list') {
       assert.ok(inside(EXAMPLE_SCENE_BOUNDS, transformBounds(world.transform ?? IDENTITY, world)), `${node.id} fits the initial composition`);
     }
     if (node.type === 'frame') {
-      for (const child of node.children.filter((item) => item.type !== 'text')) {
+      for (const child of node.children.filter((item) => item.type !== 'text' && item.id !== 'track-list')) {
         assert.ok(inside(node, transformBounds(child.transform ?? IDENTITY, child)),
           `${child.id} does not rely on frame clipping`);
       }
@@ -96,6 +102,19 @@ test('the full-bleed cover fades below the title, artist and centered Play butto
     || !/^(prism|a little space to slow down|easier afternoons\.?)$/i.test(node.text)), 'the introductory header is removed');
 });
 
+test('a two-line album note fits between the cover and first track', () => {
+  const note = findNode(scene, 'album-description');
+  assert.equal(note.type, 'text');
+  assert.equal(note.sizing, 'auto-width');
+  const lines = note.text.split('\n');
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((line) => line.trim()));
+  const bounds = labelBounds(note), artwork = worldBounds('album-artwork');
+  assert.ok(inside(worldBounds('album-page'), bounds));
+  assert.ok(bounds.y > artwork.y + artwork.height);
+  assert.ok(bounds.y + bounds.height < worldBounds('track-1-title').y);
+});
+
 test('the cover has a round glass back button and a glass share and more toolbar', () => {
   const back = worldBounds('album-back'), actions = worldBounds('album-actions'), cover = worldBounds('album-artwork');
   assert.ok(inside(cover, back) && inside(cover, actions));
@@ -113,24 +132,23 @@ test('the cover has a round glass back button and a glass share and more toolbar
 test('the track list continues behind and below the floating player', () => {
   assert.ok(EXAMPLE_SCENE_BOUNDS.height > EXAMPLE_SCENE_BOUNDS.width);
   const artwork = worldBounds('album-artwork'), playlist = worldBounds('track-list');
-  const page = worldBounds('album-page'), player = worldBounds('glass-player');
+  const player = worldBounds('glass-player'), page = worldBounds('album-page');
   assert.ok(playlist.y >= artwork.y + artwork.height);
   assert.ok(playlist.x < artwork.x + artwork.width && artwork.x < playlist.x + playlist.width);
-  const bottomInset = 10;
-  assert.equal(player.width, (page.width - 2 * bottomInset) / 2);
-  assert.equal(player.x + player.width / 2, page.x + page.width / 2);
-  assert.equal(page.y + page.height - (player.y + player.height), bottomInset);
-
   const tracks = findNode(scene, 'track-list');
   const items = resolveScene({ ...scene, children: tracks.children }).map(({ node }) => node);
   assert.ok(!items.some((node) => node.type === 'rect'), 'rows have neither highlights nor dividers');
   const titles = items.filter((node) => /^track-\d+-title$/.test(node.id));
-  assert.ok(titles.length > 4);
+  assert.equal(titles.length, 8);
   assert.ok(titles.some((title) => {
     const overlap = intersectRects(player, labelBounds(title));
-    return overlap && overlap.width >= title.fontSize && overlap.height >= title.fontSize;
-  }), 'at least one em of a track title falls behind the glass');
-  assert.ok(playlist.y + playlist.height > player.y + player.height, 'the last row extends below the player');
+    return overlap && overlap.width >= title.fontSize && overlap.height >= title.fontSize / 2;
+  }), 'a track title is visible through the player glass');
+  const last = labelBounds(titles.at(-1));
+  const visibleLast = intersectRects(last, page);
+  assert.ok(visibleLast && visibleLast.height >= last.height / 2 && visibleLast.height < last.height,
+    'the bottom edge of the page crops part of the last title');
+  assert.ok(last.y >= player.y + player.height, 'the last title peeks out below the player');
   let previousBottom = playlist.y;
   for (let track = 1; track <= titles.length; track++) {
     const row = items.filter((node) => node.id.startsWith(`track-${track}-`));
@@ -156,9 +174,31 @@ test('the track list continues behind and below the floating player', () => {
   }
 });
 
+test('Home and Search flank the floating player with balanced gaps and page insets', () => {
+  const page = worldBounds('album-page'), player = worldBounds('glass-player');
+  const home = worldBounds('album-home'), search = worldBounds('album-search');
+  assert.equal(home.x - page.x, 10);
+  assert.equal(page.x + page.width - (search.x + search.width), 10);
+  assert.equal(page.y + page.height - (player.y + player.height), 10);
+  assert.equal(player.x - (home.x + home.width), 8);
+  assert.equal(search.x - (player.x + player.width), 8);
+  for (const iconId of ['home', 'search']) {
+    const control = findNode(scene, `album-${iconId}`), bounds = worldBounds(control.id);
+    assert.equal(bounds.y, player.y);
+    assert.equal(bounds.height, player.height);
+    assert.equal(bounds.width, bounds.height);
+    assert.equal(control.children.length, 1);
+    const [icon] = control.children;
+    assert.equal(icon.type, 'icon');
+    assert.equal(icon.iconId, iconId);
+    assert.equal(icon.x + icon.width / 2, control.width / 2);
+    assert.equal(icon.y + icon.height / 2, control.height / 2);
+  }
+});
+
 test('the playback bar matches the corner toolbars and fits its compact controls between the rounded ends', () => {
   const bar = worldBounds('glass-player');
-  for (const id of ['album-back', 'album-actions', 'glass-player']) {
+  for (const id of ['album-back', 'album-actions', 'album-home', 'glass-player', 'album-search']) {
     const control = findNode(scene, id);
     assert.equal(control.type, 'frame', id);
     assert.equal(control.height, bar.height, id);
@@ -198,6 +238,7 @@ test('untinted glass samples the finished artwork while its editable playback co
   const controls = playback.children;
   assert.deepEqual(controls.map((node) => node.id), ['playback-thumbnail', 'playback-title', 'playback-artist', 'pause-track']);
   assert.deepEqual(controls[0].fill, { type: 'image', assetId: AFTERGLOW_COVER_ID });
+  assert.equal(controls[0].cornerRadius, 4);
   assert.equal(controls[3].iconId, 'pause');
   const barBounds = transformBounds(playback.transform, playback);
   const [page] = scene.children;

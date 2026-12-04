@@ -43,6 +43,8 @@ import { playGraphic } from './play';
 import { pauseGraphic } from './pause';
 import { shareGraphic } from './share';
 import { moreGraphic } from './more';
+import { homeGraphic } from './home';
+import { searchGraphic } from './search';
 import { skipBackGraphic } from './skip-back';
 import { skipForwardGraphic } from './skip-forward';
 import { volume2Graphic } from './volume-2';
@@ -78,7 +80,7 @@ const sources = {
   'case-sensitive': path(caseSensitiveGraphic), 'square-mouse-pointer': path(squareMousePointerGraphic),
   'chevrons-up-down': path(chevronsUpDownGraphic), 'list-collapse': path(listCollapseGraphic), hash: path(hashGraphic),
   play: path(playGraphic), pause: path(pauseGraphic), 'skip-back': path(skipBackGraphic), 'skip-forward': path(skipForwardGraphic),
-  share: path(shareGraphic), more: path(moreGraphic),
+  share: path(shareGraphic), more: path(moreGraphic), home: path(homeGraphic), search: path(searchGraphic),
   'volume-2': path(volume2Graphic), 'grip-vertical': path(gripVerticalGraphic),
   layers: path(layersGraphic), 'sliders-horizontal': path(slidersHorizontalGraphic), eye: path(eyeGraphic),
 };

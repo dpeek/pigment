@@ -46,9 +46,12 @@ const coverSize = width;
 const fadeHeight = coverSize * 0.55;
 const pageFill = gradient(0x101314, 0x212326, 0, height);
 const tracklistColor = samplePaint(pageFill, { x: 0, y: coverSize });
-const playerBottomInset = 10;
-const playerWidth = 158;
 const glassToolbarHeight = 32;
+const bottomBarInset = 10;
+const bottomBarGap = 8;
+const bottomBarY = height - bottomBarInset - glassToolbarHeight;
+const playerX = bottomBarInset + glassToolbarHeight + bottomBarGap;
+const playerWidth = width - 2 * playerX;
 
 function glassStyle(blur: number, tint = 0xe9edf0): FrameStyle {
   return {
@@ -82,6 +85,10 @@ const artwork = frame('album-artwork', 'Album artwork', 0, 0, width, coverSize, 
   ], { fill: solid(0xffffff), cornerRadius: 16 }),
 ], { fill: coverFill });
 
+const description = text('album-description', 'Album description',
+  'Warm synths and bass for the last train home.\nThe drum machine misses its stop.',
+  inset + 10, coverSize + 12, 12, 0xcad0ca);
+
 const tracks = [
   { title: 'Soft focus', duration: '3:42' },
   { title: 'Glasshouse', duration: '4:18' },
@@ -90,34 +97,44 @@ const tracks = [
   { title: 'Side light', duration: '3:28' },
   { title: 'Night bloom', duration: '4:36' },
   { title: 'First light', duration: '2:54' },
+  { title: 'Low tide', duration: '4:07' },
 ];
 const playingTrack = tracks[0];
-const rowHeight = 43;
-const trackFontSize = 16;
-const queue = frame('track-list', 'Track list', inset, coverSize + 32, contentWidth, tracks.length * rowHeight,
+const rowHeight = 38;
+const trackFontSize = 14;
+const queue = frame('track-list', 'Track list', inset, coverSize + 48, contentWidth, tracks.length * rowHeight,
   tracks.flatMap((track, index): SceneNode[] => {
     const top = index * rowHeight;
-    const labelY = top + 16;
+    const labelY = top + 15;
     const number = index + 1;
     return [
       track === playingTrack
-        ? icon(`track-${number}-playing`, 'Now playing', 'more', 7, top + 13.5, 16, 0xa4aaa5)
+        ? icon(`track-${number}-playing`, 'Now playing', 'more', 8, top + (rowHeight - trackFontSize) / 2, trackFontSize, 0xa4aaa5)
         : text(`track-${number}-number`, `Track ${number} number`, String(number), 10, labelY, trackFontSize, 0xa4aaa5),
-      text(`track-${number}-title`, track.title, track.title, 43, labelY, trackFontSize, paper, 500),
+      text(`track-${number}-title`, track.title, track.title, 43, labelY, trackFontSize, paper, 450),
       text(`track-${number}-duration`, `Track ${number} duration`, track.duration, contentWidth - 42, labelY, trackFontSize, 0xb8bdb8),
     ];
   }));
 
-const playback = frame('glass-player', 'Glass playback bar', (width - playerWidth) / 2,
-  height - glassToolbarHeight - playerBottomInset, playerWidth, glassToolbarHeight, [
-  rect('playback-thumbnail', 'Mini album cover', 8, 4, 24, 24, coverFill, 6),
-  text('playback-title', 'Now playing title', playingTrack.title, 40, 5, 12, paper, 600),
-  text('playback-artist', 'Now playing artist', artist, 40, 18, 10, 0xcad0ca),
+function navigationButton(iconId: 'home' | 'search', label: string, x: number): FrameNode {
+  const iconSize = 18;
+  const padding = (glassToolbarHeight - iconSize) / 2;
+  return frame(`album-${iconId}`, `${label} button`, x, bottomBarY, glassToolbarHeight, glassToolbarHeight, [
+    icon(`album-${iconId}-icon`, label, iconId, padding, padding, iconSize, paper),
+  ], glassStyle(4, 0xffffff));
+}
+
+const home = navigationButton('home', 'Home', bottomBarInset);
+const search = navigationButton('search', 'Search', width - bottomBarInset - glassToolbarHeight);
+const playback = frame('glass-player', 'Glass playback bar', playerX, bottomBarY, playerWidth, glassToolbarHeight, [
+  rect('playback-thumbnail', 'Mini album cover', 8, 4, 24, 24, coverFill, 4),
+  text('playback-title', 'Now playing title', playingTrack.title, 40, 6, 11, paper, 500),
+  text('playback-artist', 'Now playing artist', artist, 40, 18, 9.5, 0xcad0ca, 350),
   icon('pause-track', 'Pause', 'pause', playerWidth - 30, 7, 18, paper),
 ], glassStyle(4, 0xffffff));
 
 export const albumPage = frame('album-page', 'Afterglow', 0, 0, width, height,
-  [artwork, queue, playback], { fill: pageFill, cornerRadius: 24, clipContent: true });
+  [artwork, description, queue, home, playback, search], { fill: pageFill, cornerRadius: 24, clipContent: true });
 
 export const scene: Scene = {
   background: gradient(0x151b29, 0x2b394a, 1200, 900),
