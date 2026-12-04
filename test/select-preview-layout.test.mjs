@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { layoutSelectPreview, SELECT_PREVIEW_STATES, SELECT_PREVIEW_VARIANTS } from '../src/screens/select-preview-layout.ts';
 
-const metrics = { titleHeight: 14, rowLabelWidth: 47, columnLabelWidth: 58, specimen: { width: 148, height: 32 } };
+const metrics = { rowLabelWidth: 47, columnLabelWidth: 58, specimen: { width: 148, height: 32 } };
 const zero = { x: 0, y: 0 };
 const within = (inner, outer) => {
   assert.ok(inner.x >= outer.x && inner.y >= outer.y);
@@ -17,7 +17,7 @@ test('the Select grid reserves equal slots for the widest option beneath each he
   assert.equal(grid.cells.length, 8);
   assert.equal(grid.horizontal.maximum, 0);
   assert.equal(grid.scroll.maximum, 0);
-  assert.ok(grid.matrixBounds.y > grid.heading.y + grid.heading.height);
+  assert.equal(grid.matrixBounds.y, viewport.y + 28);
   for (const cell of grid.cells) {
     assert.equal(cell.variant, SELECT_PREVIEW_VARIANTS[cell.column]);
     assert.equal(cell.state, SELECT_PREVIEW_STATES[cell.row]);
@@ -42,15 +42,16 @@ test('both axes scroll to reveal the last field and the column heading on a narr
   within(last.cells.at(-1).slot, last.bodyClip);
   within(last.columnHeaders[1].bounds, last.columnHeaderClip);
   assert.equal(first.cells.at(-1).slot.width, last.cells.at(-1).slot.width);
-  const wide = layoutSelectPreview({ ...viewport, width: 390 }, { x: 100, y: 100 }, metrics);
-  assert.equal(wide.rowHeaders[0].bounds.x, wide.heading.x, 'row names stay pinned when the selected field fits beside them');
+  const wide = { ...viewport, width: 390 };
+  const initial = layoutSelectPreview(wide, zero, metrics);
+  const panned = layoutSelectPreview(wide, { x: 100, y: 100 }, metrics);
+  assert.equal(panned.rowHeaders[0].bounds.x, initial.rowHeaders[0].bounds.x, 'row names stay pinned when the selected field fits beside them');
 });
 
 test('measured long options and theme labels have room without truncating either variant', () => {
   const viewport = { x: 0, y: 0, width: 1000, height: 600 };
-  const long = { titleHeight: 26, rowLabelWidth: 96, columnLabelWidth: 225, specimen: { width: 230, height: 64 } };
+  const long = { rowLabelWidth: 96, columnLabelWidth: 225, specimen: { width: 230, height: 64 } };
   const grid = layoutSelectPreview(viewport, zero, long);
-  assert.equal(grid.heading.height, 26);
   assert.ok(grid.corner.width >= long.rowLabelWidth + 24);
   assert.ok(grid.columnHeaders.every(({ bounds }) => bounds.width >= long.columnLabelWidth + 24));
   for (const { slot } of grid.cells) {

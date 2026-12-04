@@ -41,3 +41,19 @@ test('frame bounds never produce painted rectangles and icon culling uses the re
   assert.deepEqual(layers.flatMap((layer) => layer.rectangles.map(({ id }) => id)), ['background']);
   assert.equal(layers.flatMap((layer) => layer.icons).length, 0);
 });
+
+test('clip boundaries split adjacent rectangle batches and empty clips skip their descendants', () => {
+  const clipped = (id, children, transform) => ({ ...frame(id, children, transform), clipContent: true });
+  const outer = clipped('outer', [
+    rect('inside'), clipped('inner', [rect('nested')]), rect('after-inner'),
+  ]);
+  const scene = { background: fill, children: [
+    outer, clipped('offscreen', [rect('hidden')], translation(1000, 1000)),
+    { ...clipped('empty', [rect('also-hidden')]), width: 0 }, rect('outside'),
+  ] };
+  const layers = documentLayers(scene, { x: 0, y: 0, zoom: 1 }, 100, 100);
+  assert.deepEqual(layers.map((layer) => [layer.rectangles.map((node) => node.id), layer.clipFrames.map((node) => node.id)]), [
+    [['background'], []], [['inside'], ['outer']], [['nested'], ['outer', 'inner']],
+    [['after-inner'], ['outer']], [['outside'], []],
+  ]);
+});

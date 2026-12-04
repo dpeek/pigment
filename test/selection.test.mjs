@@ -55,6 +55,23 @@ test('empty, singular and nonfinite geometry cannot enter marquee results', () =
   ]) assert.deepEqual(selectNodesInMarquee([rect], { x: -100, y: -100, width: 200, height: 200, ...invalid }), []);
 });
 
+test('marquee selection intersects the common visible area of transformed frame clips and children', () => {
+  const transform = compose(translation(300, 120), scaling(-1, 2));
+  const clip = { type: 'frame', id: 'clip', x: 0, y: 0, width: 100, height: 100,
+    transform, cornerRadius: 50, clipContent: true, children: [] };
+  const child = { ...rect, x: 0, y: 0, width: 100, height: 100, transform };
+  const corner = { x: 292, y: 121, width: 7, height: 6 };
+  assert.deepEqual(selectNodesInMarquee([clip], corner), []);
+  assert.deepEqual(selectNodesInMarquee([child], corner, [clip]), []);
+  assert.deepEqual(selectNodesInMarquee([child], corner), [child.id]);
+  const band = { x: 195, y: 216, width: 115, height: 8 };
+  assert.deepEqual(selectNodesInMarquee([child], band, [clip]), [child.id]);
+  const rightHalf = { ...clip, x: 50, width: 50, cornerRadius: 0 };
+  const leftChild = { ...child, width: 40 };
+  assert.deepEqual(selectNodesInMarquee([leftChild], band, [clip, rightHalf]), [],
+    'overlapping the marquee and each clip separately does not imply a shared intersection');
+});
+
 test('selection uses document coordinates through camera changes and leaves all inputs untouched', () => {
   const nodes = Object.freeze([Object.freeze({ ...rect, transform: Object.freeze(translation(15, -25)) })]);
   const bounds = Object.freeze({ x: -3, y: -30, width: 8, height: 8 });

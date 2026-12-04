@@ -73,21 +73,27 @@ test('arrangement disclosure reveals its inset body without shifting controls or
         const closed = layoutArrangementPanel(width, height, 1e6, 12, layersExpansion, false);
         assert.deepEqual(insetAccordionPanel(closed.panel), closed.header);
         assert.equal(closed.clip.height, 0);
-        assert.equal(open.clip.x, open.panel.x + 2);
-        assert.equal(open.scroll.viewport.width, open.panel.width - 4);
+        const content = open.popover ?? open.panel;
+        assert.equal(open.clip.x, content.x + 2);
+        assert.equal(open.scroll.viewport.width, content.width - 4);
         for (const expansion of [0, 0.25, 0.5, 0.75, 1]) {
           const current = layoutArrangementPanel(width, height, 1e6, 12, layersExpansion, expansion);
           assert.equal(current.panel.x + current.panel.width, open.panel.x + open.panel.width);
           const inner = insetAccordionPanel(current.panel);
           assert.equal(current.header.x, inner.x);
           assert.equal(current.header.width, inner.width);
-          if (width < 560) assert.equal(closed.panel.width, closed.panel.height);
+          if (width < 560) {
+            assert.equal(closed.panel.width, closed.panel.height);
+            assert.deepEqual(current.panel, closed.panel);
+            assert.equal(!!current.popover, expansion > 0);
+          }
           else assert.deepEqual(current.header, open.header);
           assert.deepEqual(current.buttons, open.buttons);
           assert.deepEqual(current.scroll, open.scroll);
           assert.equal(current.panel.height, closed.panel.height + (open.panel.height - closed.panel.height) * expansion);
           assert.ok(current.clip.height >= 0);
-          if (current.clip.height > 0) assert.ok(current.clip.y + current.clip.height <= current.panel.y + current.panel.height);
+          const surface = current.popover ?? current.panel;
+          if (current.clip.height > 0) assert.ok(current.clip.y + current.clip.height <= surface.y + surface.height);
           for (const button of current.buttons) {
             const hit = pickArrangementButton(current, { x: button.x + button.width / 2, y: button.y + button.height / 2 });
             assert.equal(hit?.action, fieldFitsClip(button, current.clip) ? button.action : undefined);

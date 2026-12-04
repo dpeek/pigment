@@ -1,5 +1,6 @@
 import './style.css';
-import { EXAMPLE_SCENE_BOUNDS, scene } from './example-scene';
+import { AFTERGLOW_COVER_ID, EXAMPLE_SCENE_BOUNDS, albumPage, scene } from './example-scene';
+import afterglowCoverUrl from './assets/pigment.jpeg';
 import { createLiquidGlassScene } from './liquid-glass-scene';
 import { createRenderer } from './renderer';
 import { createFrameClock } from './core/frame-clock';
@@ -18,7 +19,6 @@ import { uiLayers } from './ui';
 import { createTooltipController } from './ui/tooltip';
 import { createScreenNavigation } from './screen-navigation';
 import { appToolbarFrame, layoutComponentWorkspace, type Screen } from './app-layout';
-import { floatingPanelViewport } from './editor/top-chrome-layout';
 import { isIconId } from './icons';
 import type { IconId } from './icons';
 import { colorTokenIds, themeColor, themeRevision } from './theme';
@@ -85,17 +85,34 @@ async function start(): Promise<void> {
   preference.addEventListener('change', () => motion.setReducedMotion(preference.matches), { signal: events.signal });
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   const glassDemo = params.get('demo') === 'glass';
+  async function uploadImage(assetId: string, blob: Blob, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const bitmap = await createImageBitmap(blob);
+    try {
+      signal.throwIfAborted();
+      renderer.registerImage(assetId, bitmap);
+    } finally {
+      bitmap.close();
+    }
+  }
   const editor = createEditor(canvas, glassDemo
     ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene, {
       motion, clock,
+      async importImage(file, signal) {
+        const assetId = `image-${crypto.randomUUID()}`;
+        await uploadImage(assetId, file, signal);
+        return assetId;
+      },
+      removeImage: renderer.removeImage,
       initialCamera: glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
-      initialCollapsedFrameIds: glassDemo ? undefined : scene.children.filter((node) => node.type === 'frame').map((node) => node.id),
+      initialCollapsedFrameIds: glassDemo ? undefined : albumPage.children.filter((node) => node.type === 'frame').map((node) => node.id),
     });
   const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }), undefined, motion);
   const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }), motion);
-  const components = createComponentsScreen(componentsScreen, (page) => navigate({ screen: 'components', page }), motion);
   const theme = createThemePanel(themeSurface, motion);
   const themeToolbar = createThemeToolbar(themeSurface, theme, motion);
+  const components = createComponentsScreen(componentsScreen, (page) => navigate({ screen: 'components', page }), motion,
+    () => themeToolbar.top);
   let appliedThemeRevision = -1;
   let appliedTypographyRevision = -1;
   let activeScreen: Screen | undefined;
@@ -105,10 +122,22 @@ async function start(): Promise<void> {
     (screen) => navigate(screen === 'components' ? { screen, page: activePage ?? 'button' } : { screen }), motion, () => {
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (activeScreen === 'components') return layoutComponentWorkspace(width, height).toolbarFrame;
-      const inspector = activeScreen === 'icons' && activeIcon && width >= 552 ? floatingPanelViewport(width, height) : undefined;
-      return appToolbarFrame(width, height, inspector);
+      return appToolbarFrame(width, height);
     }, () => navigate({ screen: 'icons' }));
   const tooltips = createTooltipController(window, events.signal, motion);
+
+  let coverRequested = false;
+  async function loadAfterglowCover(): Promise<void> {
+    coverRequested = true;
+    try {
+      const response = await fetch(afterglowCoverUrl, { signal: events.signal });
+      if (!response.ok) throw new Error(`Could not load the Afterglow cover (HTTP ${response.status}).`);
+      await uploadImage(AFTERGLOW_COVER_ID, await response.blob(), events.signal);
+      clock.invalidate();
+    } catch (error) {
+      if (!events.signal.aborted) showError(error);
+    }
+  }
 
   function navigate(route: Route): void {
     switchScreen(route);
@@ -155,7 +184,10 @@ async function start(): Promise<void> {
     componentsScreen.inert = !isComponents;
     catalog.setActive(isCatalog);
     if (isIconEditor) { iconEditor.open(icon); iconEditor.setActive(true); }
-    if (isEditor) editor.setActive(true);
+    if (isEditor) {
+      editor.setActive(true);
+      if (!glassDemo && !coverRequested) void loadAfterglowCover();
+    }
     if (isComponents) components.setActive(true);
     activeScreen = screen;
     activeIcon = isIconEditor ? icon : undefined;

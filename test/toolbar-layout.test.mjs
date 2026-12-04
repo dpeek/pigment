@@ -75,8 +75,9 @@ const tools = ['select', 'rectangle', 'text', 'icon'];
 const actions = (layout) => layout.buttons.map((button) => button.action);
 const center = (bounds) => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
 
-test('mode and selection toolbars stay in opposite bottom corners without overlapping', () => {
-  for (const width of [375, 420, 515, 620, 675, 720, 1280]) {
+test('modes stay in a bottom row and selection actions switch from a column to a row at 560 pixels', () => {
+  for (const width of [375, 420, 515, 559, 560, 620, 675, 720, 1280]) {
+    const compact = width < 560;
     for (const availability of [{}, { hasSelection: true }, allActions]) {
       const current = layoutToolbar(width, 720, availability);
       const [modes, selection] = current.panels;
@@ -84,8 +85,9 @@ test('mode and selection toolbars stay in opposite bottom corners without overla
       assert.equal(modes.x, frame.x);
       assert.ok(Math.abs(selection.x + selection.width - frame.x - frame.width) < 1e-9);
       assert.ok(modes.x + modes.width <= selection.x);
-      assert.equal(modes.y, selection.y);
-      assert.equal(modes.height, selection.height);
+      assert.equal(selection.y + selection.height, frame.y + frame.height);
+      if (compact) assert.equal(modes.height, selection.width);
+      else assert.equal(modes.height, selection.height);
       assert.equal(modes.y + modes.height, frame.y + frame.height);
       assert.deepEqual(actions(current).slice(0, 4), tools);
       assert.ok(selection.x - modes.x - modes.width >= current.iconSize - 1e-9,
@@ -93,16 +95,27 @@ test('mode and selection toolbars stay in opposite bottom corners without overla
       for (let i = 0; i < current.buttons.length; i++) {
         const button = current.buttons[i];
         const panel = i < 4 ? modes : selection;
+        const vertical = compact && panel === selection;
         assert.ok(button.width > 0);
         assert.equal(button.width, button.height);
         assert.ok(current.iconSize < button.width);
-        assert.equal(button.y, current.buttons[0].y);
+        if (compact) assert.equal(button.width, 32, 'ordinary phones fit full-size tools and actions');
         assert.ok(button.x >= panel.x);
         assert.ok(button.x + button.width <= panel.x + panel.width + 1e-9);
         assert.ok(button.y >= panel.y);
         assert.ok(button.y + button.height <= panel.y + panel.height + 1e-9);
-        if (i > 0) assert.ok(button.x >= current.buttons[i - 1].x + current.buttons[i - 1].width);
-        assert.ok(Math.abs(button.y + button.cornerRadius - panel.y - panel.cornerRadius) < 1e-9);
+        if (i !== 0 && i !== 4) {
+          const previous = current.buttons[i - 1];
+          if (vertical) {
+            assert.equal(button.x, previous.x);
+            assert.ok(button.y >= previous.y + previous.height);
+          } else {
+            assert.equal(button.y, previous.y);
+            assert.ok(button.x >= previous.x + previous.width);
+          }
+        }
+        const cross = vertical ? 'x' : 'y';
+        assert.ok(Math.abs(button[cross] + button.cornerRadius - panel[cross] - panel.cornerRadius) < 1e-9);
       }
     }
   }
@@ -138,20 +151,24 @@ test('floating editor panels clear the action toolbars at live sizes and leave t
     for (const padding of [7, 24]) {
       updateMetric('toolbarPadding', padding);
       for (const [width, height] of [[320, 568], [700, 400], [1280, 720]]) {
-        const region = editorPanelViewport(width, height);
         const navigation = layoutScreenNavigation(width, height, layoutEditorTopChrome(width, height).toolbarFrame).bounds;
         const margin = width <= 420 ? 8 : 16;
         assert.deepEqual(appWorkspaceBounds(width, height), { x: 0, y: 0, width, height });
-        assert.equal(region.x + region.width, width - margin);
-        assert.equal(region.width, Math.min(276, width - margin * 2));
-        if (region.x < navigation.x + navigation.width + EDITOR_PANEL_GAP) {
-          assert.ok(region.y >= navigation.y + navigation.height);
-        } else assert.ok(region.y >= margin);
         const zoom = layoutZoomToolbar(width, height).panel;
-        assert.ok(region.y >= zoom.y + zoom.height + EDITOR_PANEL_GAP - 1e-9);
         for (const availability of [{}, allActions]) {
-          for (const panel of layoutToolbar(width, height, availability).panels) {
-            assert.ok(region.y + region.height + EDITOR_PANEL_GAP <= panel.y + 1e-9);
+          const region = editorPanelViewport(width, height, availability);
+          const toolbar = layoutToolbar(width, height, availability);
+          assert.deepEqual(region, toolbar.panelViewport);
+          assert.equal(region.x + region.width, width - margin);
+          assert.equal(region.width, Math.min(276, width - margin * 2));
+          if (region.x < navigation.x + navigation.width + EDITOR_PANEL_GAP) {
+            assert.ok(region.y >= navigation.y + navigation.height);
+          } else assert.ok(region.y >= margin);
+          assert.ok(region.y >= zoom.y + zoom.height + EDITOR_PANEL_GAP - 1e-9);
+          for (const panel of toolbar.panels) {
+            if (region.height && region.x < panel.x + panel.width + EDITOR_PANEL_GAP) {
+              assert.ok(region.y + region.height + EDITOR_PANEL_GAP <= panel.y + 1e-9);
+            }
           }
         }
       }
@@ -171,16 +188,18 @@ test('editor, icon, and component toolbars use their shared frame corners withou
       updateMetric('toolbarPadding', padding);
       for (const [width, height] of [[1280, 720], [704, 805], [556, 400], [390, 720], [320, 240], [1280, 100], [20, 20], [0, 0]]) {
         const editor = layoutEditorTopChrome(width, height);
+        const toolbar = layoutToolbar(width, height, allActions);
         const icon = layoutIconEditor(width, height, { x: 0, y: 0, width: 24, height: 24 }, true);
         const components = layoutComponentWorkspace(width, height);
         const cases = [
-          { frame: editor.toolbarFrame, panels: [editor.panelViewport], bottom: layoutToolbar(width, height, allActions).panels,
-            topRight: layoutZoomToolbar(width, height).panel },
-          { frame: icon.toolbarFrame, panels: [icon.previewPanel.panel, icon.appearancePanel.panel], bottom: icon.toolbar.panels },
-          { frame: components.toolbarFrame, panels: [components.themeViewport], bottom: [layoutThemeToolbar(width, height).panel] },
+          { frame: editor.toolbarFrame, panels: [toolbar.panelViewport], bottom: toolbar.panels,
+            navigation: editor.navigation, topRight: layoutZoomToolbar(width, height).panel },
+          { frame: icon.toolbarFrame, panels: [icon.previewPanel.panel, icon.appearancePanel.panel], bottom: icon.toolbar.panels,
+            navigation: icon.navigation, topRight: icon.zoomToolbar.panel },
+          { frame: components.toolbarFrame, panels: [components.themeViewport], bottom: [layoutThemeToolbar(width, height).panel],
+            navigation: layoutScreenNavigation(width, height, components.toolbarFrame).bounds },
         ];
-        for (const { frame, panels, bottom, topRight } of cases) {
-          const navigation = layoutScreenNavigation(width, height, frame).bounds;
+        for (const { frame, panels, bottom, navigation, topRight } of cases) {
           near(navigation.x, frame.x);
           near(navigation.y, frame.y);
           for (const [index, toolbar] of bottom.entries()) {
@@ -217,7 +236,7 @@ test('both toolbars share the live label scale and shrink together under width c
     assert.equal(wide.iconSize, iconSize);
     assert.ok(wide.buttons.every((button) => button.width === buttonSize && button.height === buttonSize));
 
-    const narrow = layoutToolbar(515, 720, allActions);
+    const narrow = layoutToolbar(560, 720, allActions);
     assert.ok(narrow.iconSize > 0 && narrow.iconSize < iconSize);
     for (const button of narrow.buttons) {
       assert.equal(button.width, button.height);
@@ -228,17 +247,20 @@ test('both toolbars share the live label scale and shrink together under width c
   }
 });
 
-test('tooltips stay above both toolbars and within both viewport edges', () => {
-  for (const width of [180, 320, 515, 1280]) {
+test('toolbar tooltips stay within the viewport, above rows and beside the phone action column', () => {
+  for (const width of [180, 320, 515, 560, 1280]) {
     for (const availability of [{}, allActions]) {
       const current = layoutToolbar(width, 720, availability);
       for (const button of current.buttons) {
-        const panel = current.panels[tools.includes(button.action) ? 0 : 1];
-        const anchor = { ...button, y: panel.y, height: panel.height };
-        const tooltip = renderTooltip({ anchor, label: button.label }, width, 720, () => 142.5, 8.5).rectangles[0];
+        const left = tools.includes(button.action), panel = current.panels[left ? 0 : 1];
+        const vertical = !left && width < 560;
+        const anchor = vertical ? { ...button, x: panel.x, width: panel.width } : { ...button, y: panel.y, height: panel.height };
+        const side = vertical ? 'left' : 'top';
+        const tooltip = renderTooltip({ anchor, side, label: button.label }, width, 720, () => 142.5, 8.5).rectangles[0];
         assert.ok(tooltip.x >= 8);
         assert.ok(tooltip.x + tooltip.width <= width - 8);
-        assert.ok(tooltip.y + tooltip.height <= panel.y);
+        if (!vertical) assert.ok(tooltip.y + tooltip.height <= panel.y);
+        else if (width >= 320) assert.ok(tooltip.x + tooltip.width <= panel.x);
         assert.equal(tooltip.width, Math.min(167, width - 16));
         assert.equal(pickToolbarButton(current, { x: tooltip.x + tooltip.width / 2, y: tooltip.y + 10 }), undefined);
       }
@@ -265,28 +287,31 @@ test('toolbar button hitboxes include spacing and padding while the gap between 
   }
 });
 
-function assertContiguousHits(current, panel, buttons, pick = pickToolbarButton) {
-  assert.equal(buttons[0].hitBounds.x, panel.x);
-  assert.ok(Math.abs(buttons.at(-1).hitBounds.x + buttons.at(-1).hitBounds.width - panel.x - panel.width) < 1e-9);
-  for (let index = 0; index < buttons.length; index++) {
-    const button = buttons[index], hit = button.hitBounds;
-    assert.equal(hit.y, panel.y);
-    assert.equal(hit.height, panel.height);
-    assert.ok(hit.width >= button.width - 1e-9);
-    assert.ok(hit.x <= button.x + 1e-9 && hit.x + hit.width >= button.x + button.width - 1e-9);
-    assert.equal(pick(current, { x: center(hit).x, y: panel.y }), button, 'top padding is part of the hitbox');
-    assert.equal(pick(current, { x: center(hit).x, y: panel.y + panel.height - 0.001 }), button,
-      'bottom padding is part of the hitbox');
+function assertContiguousHits(current, panel, buttons, pick = pickToolbarButton, vertical = false) {
+  const [along, length, across, breadth] = vertical ? ['y', 'height', 'x', 'width'] : ['x', 'width', 'y', 'height'];
+  const point = (a, b) => ({ [along]: a, [across]: b });
+  const last = buttons.at(-1).hitBounds;
+  assert.equal(buttons[0].hitBounds[along], panel[along]);
+  assert.ok(Math.abs(last[along] + last[length] - panel[along] - panel[length]) < 1e-9);
+  for (const [index, button] of buttons.entries()) {
+    const hit = button.hitBounds;
+    assert.equal(hit[across], panel[across]);
+    assert.equal(hit[breadth], panel[breadth]);
+    assert.ok(hit[along] <= button[along] + 1e-9);
+    assert.ok(hit[along] + hit[length] >= button[along] + button[length] - 1e-9);
+    assert.equal(pick(current, point(center(hit)[along], panel[across])), button, 'hitbox covers the near edge padding');
+    assert.equal(pick(current, point(center(hit)[along], panel[across] + panel[breadth] - 0.001)), button,
+      'hitbox covers the far edge padding');
     if (index === 0) continue;
     const previous = buttons[index - 1];
-    const boundary = (previous.x + previous.width + button.x) / 2;
-    assert.equal(hit.x, boundary, 'the visual gap is divided at its midpoint');
-    assert.ok(Math.abs(previous.hitBounds.x + previous.hitBounds.width - hit.x) < 1e-9);
-    const epsilon = Math.min(0.001, previous.width / 100, button.width / 100);
-    assert.equal(pick(current, { x: boundary - epsilon, y: center(hit).y }), previous);
-    assert.equal(pick(current, { x: boundary, y: center(hit).y }), button,
+    const boundary = (previous[along] + previous[length] + button[along]) / 2;
+    assert.equal(hit[along], boundary, 'the visual gap is divided at its midpoint');
+    assert.ok(Math.abs(previous.hitBounds[along] + previous.hitBounds[length] - boundary) < 1e-9);
+    const epsilon = Math.min(0.001, previous[length] / 100, button[length] / 100);
+    assert.equal(pick(current, point(boundary - epsilon, center(hit)[across])), previous);
+    assert.equal(pick(current, point(boundary, center(hit)[across])), button,
       'touching hitboxes have one owner at their shared boundary');
-    assert.equal(pick(current, { x: boundary + epsilon, y: center(hit).y }), button);
+    assert.equal(pick(current, point(boundary + epsilon, center(hit)[across])), button);
   }
   assert.equal(pick(current, { x: panel.x - 0.001, y: center(panel).y }), undefined);
   assert.equal(pick(current, { x: panel.x + panel.width, y: center(panel).y }), undefined);
@@ -294,7 +319,7 @@ function assertContiguousHits(current, panel, buttons, pick = pickToolbarButton)
   assert.equal(pick(current, { x: center(panel).x, y: panel.y + panel.height }), undefined);
 }
 
-test('each split toolbar has contiguous full-height hitboxes at ordinary and action-group gaps', (t) => {
+test('split toolbar rows and columns have contiguous hitboxes across buttons and action groups', (t) => {
   t.after(resetTypography);
   t.after(resetMetrics);
   for (const baseSize of [14, 28]) {
@@ -306,7 +331,7 @@ test('each split toolbar has contiguous full-height hitboxes at ordinary and act
           const current = layoutToolbar(width, 720, availability);
           if (current.panels[0].width === 0 || current.panels[0].height === 0) continue;
           assertContiguousHits(current, current.panels[0], current.buttons.slice(0, 4));
-          assertContiguousHits(current, current.panels[1], current.buttons.slice(4));
+          assertContiguousHits(current, current.panels[1], current.buttons.slice(4), pickToolbarButton, width < 560);
           const [left, right] = current.panels;
           const gapPoint = { x: (left.x + left.width + right.x) / 2, y: center(left).y };
           assert.equal(pickToolbarButton(current, gapPoint), undefined, 'hitboxes never bridge the canvas between panels');

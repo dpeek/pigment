@@ -2,7 +2,8 @@ import {
   IDENTITY, compose, invert, rotation, scaling, transformPoint, translation,
 } from '../core/geometry.ts';
 import type { Point } from '../core/geometry.ts';
-import type { Paint } from '../core/paint.ts';
+import { roundedRectDistance } from '../core/shapes.ts';
+import type { LinearGradientPaint } from '../core/paint.ts';
 import type { RectNode, SceneNode } from '../scene.ts';
 import { layoutText, sizeTextNode } from '../text-layout.ts';
 
@@ -169,7 +170,7 @@ export function pickResizeEdge(node: SceneNode, scenePoint: Point, screenScale =
   return nearestDistance <= EDGE_HIT_RADIUS ? nearest : undefined;
 }
 
-/** Hit the full transformed rectangle bounds, independent of its visible paint. */
+/** Pick logical bounds; an enabled frame clip also limits the frame's own hit area. */
 export function hitTestNode(node: SceneNode, scenePoint: Point): boolean {
   if (!(node.width > 0 && node.height > 0)
     || !Number.isFinite(scenePoint.x) || !Number.isFinite(scenePoint.y)) return false;
@@ -182,6 +183,9 @@ export function hitTestNode(node: SceneNode, scenePoint: Point): boolean {
   );
   if (!Number.isFinite(tolerance)) return false;
   const x = local.x - node.x, y = local.y - node.y;
+  if (node.type === 'frame' && node.clipContent) {
+    return roundedRectDistance({ x, y }, node.width, node.height, node.cornerRadius) <= tolerance;
+  }
   if (x >= -tolerance && x <= node.width + tolerance && y >= -tolerance && y <= node.height + tolerance) return true;
   if (node.type !== 'text' || node.fillEnabled === false) return false;
   return layoutText(node).runs.some(({ ink }) => x >= ink.x && x <= ink.x + ink.width && y >= ink.y && y <= ink.y + ink.height);
@@ -190,7 +194,13 @@ export function hitTestNode(node: SceneNode, scenePoint: Point): boolean {
 /** Later scene children paint on top and get the first opportunity to be selected. */
 export function pickNode(nodes: readonly SceneNode[], point: Point): SceneNode | undefined {
   for (let index = nodes.length - 1; index >= 0; index--) {
-    if (hitTestNode(nodes[index], point)) return nodes[index];
+    const node = nodes[index];
+    if (hitTestNode(node, point)) return node;
+    if (node.type === 'frame' && !node.clipContent) {
+      // Unclipped children can make their frame selectable beyond its bounds.
+      const inverse = invert(node.transform ?? IDENTITY);
+      if (inverse && pickNode(node.children, transformPoint(inverse, point))) return node;
+    }
   }
   return undefined;
 }
@@ -247,8 +257,7 @@ export function scaleNode(
 }
 
 /** The editor keeps gradient endpoints at the same proportional shape positions. */
-function resizePaint(paint: Paint, sx: number, sy: number): Paint {
-  if (paint.type !== 'linear-gradient') return paint;
+function resizeGradient(paint: LinearGradientPaint, sx: number, sy: number): LinearGradientPaint {
   return {
     ...paint,
     start: { x: paint.start.x * sx, y: paint.start.y * sy },
@@ -274,12 +283,12 @@ export function resizeNodeGeometry(node: SceneNode, width: number, height: numbe
   const sy = height / node.height;
   if (!Number.isFinite(sx) || !Number.isFinite(sy)) return node;
   const resized: RectNode = { ...node, width, height };
-  if (node.fill) resized.fill = resizePaint(node.fill, sx, sy);
+  if (node.fill?.type === 'linear-gradient') resized.fill = resizeGradient(node.fill, sx, sy);
   if (node.stroke?.paint.type === 'linear-gradient') {
-    resized.stroke = { ...node.stroke, paint: resizePaint(node.stroke.paint, sx, sy) };
+    resized.stroke = { ...node.stroke, paint: resizeGradient(node.stroke.paint, sx, sy) };
   }
-  if (node.fillAlternate) resized.fillAlternate = resizePaint(node.fillAlternate, sx, sy);
-  if (node.strokeAlternate) resized.strokeAlternate = resizePaint(node.strokeAlternate, sx, sy);
+  if (node.fillAlternate?.type === 'linear-gradient') resized.fillAlternate = resizeGradient(node.fillAlternate, sx, sy);
+  if (node.strokeAlternate?.type === 'linear-gradient') resized.strokeAlternate = resizeGradient(node.strokeAlternate, sx, sy);
   return resized;
 }
 

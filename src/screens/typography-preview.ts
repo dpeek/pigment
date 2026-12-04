@@ -1,3 +1,4 @@
+import { componentPreviewContent } from '../app-layout.ts';
 import type { Rect } from '../core/geometry.ts';
 import { fontFamilies } from '../font.ts';
 import { fontMetricsRevision, measureFontBox } from '../text-metrics.ts';
@@ -47,20 +48,14 @@ function wrap(parts: readonly string[], separator: string, width: number, font: 
 function measurePreview(width: number) {
   const labels: TextLabel[] = [];
   const rectangles: UiRect[] = [];
-  const margin = Math.min(width / 4, width < 480 ? 16 : 28);
-  const cardWidth = Math.min(960, width - margin * 2);
-  const left = (width - cardWidth) / 2;
+  const { margin, width: cardWidth, left } = componentPreviewContent({ x: 0, width });
   const padding = Math.min(16, cardWidth / 6);
   const innerWidth = cardWidth - padding * 2;
   const x = left + padding;
   const muted = themeColor('text-muted'), text = themeColor('text');
-  const { font: headingFont } = resolveTextStyle('title');
   const { font: inspectorLabelFont } = inspectorLabelStyle;
-  const headingCap = measureFontBox(headingFont).capHeight;
   const chromeCap = measureFontBox(inspectorLabelFont).capHeight;
-  const heading = fitLabel('Typography', cardWidth, headingFont);
-  if (heading) labels.push({ text: heading, font: headingFont, x: left, y: margin + headingCap / 2, color: text });
-  let y = margin + headingCap + 24;
+  let y = margin;
 
   for (const { role, name, sample } of typographySpecimens) {
     const top = y;

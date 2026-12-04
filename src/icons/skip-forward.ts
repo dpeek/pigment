@@ -1,10 +1,10 @@
-import { close, cubic, line, move, strokeIcon } from './path-helpers.ts';
+import { close, cubic, fillIcon, line, move, roundedRect } from './path-helpers.ts';
 
 /** Lucide skip-forward (ISC): https://lucide.dev/icons/skip-forward. See LICENSE.
  * SVG arcs are converted to cubic spans of at most 90 degrees.
  */
-export const skipForwardGraphic = strokeIcon(
-  [move(21, 4), line(21, 20)],
+export const skipForwardGraphic = fillIcon(
+  roundedRect(19.5, 3, 3, 18, 1.5),
   [
     move(6.029, 4.285),
     cubic(5.411135947, 3.914277409, 4.64161937, 3.904568018, 4.014598305, 4.259583246),

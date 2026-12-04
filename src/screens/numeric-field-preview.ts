@@ -1,6 +1,6 @@
 import type { Motion } from '../core/motion.ts';
 import { intersectRects, type Rect } from '../core/geometry.ts';
-import { fontMetricsRevision, measureFontBox } from '../text-metrics.ts';
+import { fontMetricsRevision } from '../text-metrics.ts';
 import { themeColor, themeRevision } from '../theme.ts';
 import { uiLayers, type UiLayer } from '../ui.ts';
 import { metricsRevision } from '../ui/metrics.ts';
@@ -9,7 +9,7 @@ import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import { scrollToReveal } from '../ui/scroll-container.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
 import { fitLabel, measureText } from '../ui/text.ts';
-import { inspectorLabelStyle, resolveTextStyle, typographyRevision } from '../ui/typography.ts';
+import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { dimensions, labels, layoutNumericFieldPreview, values } from './numeric-field-preview-layout.ts';
 import type { Dimension, NumericFieldPreviewLayout } from './numeric-field-preview-layout.ts';
@@ -34,8 +34,8 @@ function describeMatrix(table: HTMLTableElement, matrix: NumericFieldPreviewLayo
   }
 }
 
-function drawMatrix(matrix: NumericFieldPreviewLayout, titleFont: string) {
-  const grid = renderComparisonGrid(matrix, 'Numeric Field', dimensions[matrix.rows], titleFont);
+function drawMatrix(matrix: NumericFieldPreviewLayout) {
+  const grid = renderComparisonGrid(matrix, 'numeric-field', dimensions[matrix.rows]);
   const fields: UiLayer[] = [];
   for (const cell of matrix.cells) {
     if (!intersectRects(cell.bounds, matrix.bodyClip)) continue;
@@ -60,9 +60,8 @@ function drawMatrix(matrix: NumericFieldPreviewLayout, titleFont: string) {
 }
 
 function measure() {
-  const titleFont = resolveTextStyle('title').font;
   const labelWidth = (dimension: Dimension) => Math.max(...values[dimension].map((id) => measureText(labels[id], inspectorLabelStyle.font)));
-  return { titleFont, titleHeight: measureFontBox(titleFont).capHeight, selectHeight: resolveSelectSize(inspectorLabelStyle).height,
+  return { selectHeight: resolveSelectSize(inspectorLabelStyle).height,
     labelWidths: { state: labelWidth('state'), format: labelWidth('format') } };
 }
 
@@ -131,7 +130,7 @@ export function createNumericFieldPreview(surface: HTMLElement, viewportBounds: 
     get overlay() {
       const current = currentLayout(), theme = themeRevision();
       if (!drawing || drawing.matrix !== current || drawing.theme !== theme) {
-        drawing = { matrix: current, theme, overlay: drawMatrix(current, measurements.titleFont) };
+        drawing = { matrix: current, theme, overlay: drawMatrix(current) };
       }
       return { ...drawing.overlay, layers: [...drawing.overlay.layers, ...selects.layers] };
     },

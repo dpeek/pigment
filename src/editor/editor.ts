@@ -24,7 +24,7 @@ import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
 import { getNodeProperty, isValidPropertyValue, setNodeProperty } from './properties';
 import type { NodeProperty, PropertyValue } from './properties';
-import { isValidAppearanceChange, setAppearance, setBackgroundPaint } from './appearance';
+import { isPaintEnabled, isValidAppearanceChange, setAppearance, setBackgroundPaint } from './appearance';
 import type { AppearanceChange } from './appearance';
 import type { PaintPickerChange } from '../ui/color-picker';
 import { getSelectionBounds, selectNodesInMarquee } from './selection';
@@ -48,7 +48,7 @@ type MarqueeGesture = {
 };
 type PropertyEdit = { id: number; before: Snapshot } & (
   { kind: 'geometry'; property: NodeProperty; original: SceneNode }
-  | { kind: 'appearance'; original: SceneNode }
+  | { kind: 'appearance'; original: SceneNode; imageImport?: AbortController }
   | { kind: 'background' }
 );
 type Gesture = {
@@ -80,6 +80,10 @@ export type EditorOptions = {
   clock?: FrameClock;
   initialCamera?: Camera;
   initialCollapsedFrameIds?: readonly string[];
+  /** Register a fresh asset ID. Accepted IDs stay available to the document and its history. */
+  importImage?(file: File, signal: AbortSignal): Promise<string>;
+  /** Discard an upload that finished after its edit was superseded. */
+  removeImage?(assetId: string): void;
 };
 
 function refreshNodeBounds(node: SceneNode): SceneNode {
@@ -117,9 +121,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   const view = createEditorView({
     select, selectLayers, renameLayer, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
-    beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, endPropertyEdit,
+    beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, importFillImage, endPropertyEdit,
     beginBackgroundEdit, previewBackgroundEdit,
-    previewText, endTextEdit, setTextSizing, setFontFamily, setIcon,
+    previewText, endTextEdit, setTextSizing, setFrameClipContent, setFontFamily, setIcon,
   }, options);
   const { surface } = view;
 
@@ -161,16 +165,14 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     scopeId = chains[0].find((parentId) => chains.every((chain) => chain.includes(parentId))) ?? null;
   }
 
-  function canvasNodes(): SceneNode[] {
-    return resolveScene(scene).filter((entry) => entry.parentId === scopeId).map((entry) => entry.world);
+  function canvasEntries() {
+    return resolveScene(scene).filter((entry) => entry.parentId === scopeId);
   }
 
   function pickCanvasNode(point: Point): SceneNode | undefined {
-    const entries = resolveScene(scene);
-    // Unclipped descendants can extend beyond their frame's fixed bounds.
-    const hit = (node: SceneNode): boolean => hitTestNode(node, point)
-      || (node.type === 'frame' && entries.some((entry) => entry.parentId === node.id && hit(entry.world)));
-    return canvasNodes().reverse().find(hit);
+    const entries = canvasEntries();
+    if (!entries[0]?.clipFrames.every((frame) => hitTestNode(frame, point))) return undefined;
+    return pickNode(entries.map((entry) => entry.world), point);
   }
 
   function activePointer(): number | undefined {
@@ -264,7 +266,11 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       .some((key) => Math.abs(original[key] - current[key]) > 1e-9)
       || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const).some((key) => Math.abs(a[key] - b[key]) > 1e-9)
     ) return true;
-    if (original.type === 'frame' || current.type === 'frame') return original.type !== current.type;
+    if (original.type === 'frame' || current.type === 'frame') {
+      return original.type !== 'frame' || current.type !== 'frame'
+        || (original.cornerRadius ?? 0) !== (current.cornerRadius ?? 0)
+        || !!original.clipContent !== !!current.clipContent;
+    }
     if (JSON.stringify(original.fill) !== JSON.stringify(current.fill)
       || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
     if (original.type === 'icon' || current.type === 'icon') {
@@ -325,6 +331,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (node?.type !== 'text' || (node.sizing ?? 'auto-width') === sizing) return;
     record(snapshot());
     replaceNode(sizeTextNode({ ...node, sizing }));
+    publish();
+  }
+
+  function setFrameClipContent(enabled: boolean): void {
+    if (!active || tool !== 'select' || gesture || pan || marquee) return;
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (node?.type !== 'frame' || (node.clipContent ?? false) === enabled) return;
+    record(snapshot());
+    replaceNode({ ...node, clipContent: enabled });
     publish();
   }
 
@@ -444,13 +460,46 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   function previewAppearanceEdit(change: AppearanceChange): void {
     if (!active) return;
     if (propertyEdit?.kind !== 'appearance' || !isValidAppearanceChange(change)) return;
+    propertyEdit.imageImport?.abort();
     // A paint editor can change both stops and modes in one session. Compose those
     // changes, while numeric drafts keep their original opacity ratios and values.
-    const base = change.kind === 'color' || change.kind === 'paintMode'
-      ? worldNode(propertyEdit!.original.id) : propertyEdit.original;
+    const base = change.kind === 'color' || change.kind === 'paintMode' || change.kind === 'imageSource'
+      ? worldNode(propertyEdit.original.id) : propertyEdit.original;
     if (!base) return;
     replaceNode(setAppearance(base, change));
     publish();
+  }
+
+  async function importFillImage(file: File, sessionId: number, chooserSignal?: AbortSignal): Promise<boolean> {
+    const edit = propertyEdit;
+    const node = selectedNode();
+    if (!active || chooserSignal?.aborted || edit?.kind !== 'appearance' || edit.id !== sessionId
+      || node?.type !== 'rect' || node.id !== edit.original.id || !isPaintEnabled(node, 'fill')) return false;
+    edit.imageImport?.abort();
+    const request = new AbortController();
+    edit.imageImport = request;
+    const signal = chooserSignal ? AbortSignal.any([request.signal, chooserSignal]) : request.signal;
+    try {
+      if (!options.importImage) throw new Error('Image import is unavailable.');
+      const assetId = await options.importImage(file, signal);
+      const current = selectedNode();
+      if (signal.aborted || current?.type !== 'rect' || current.id !== node.id || !isPaintEnabled(current, 'fill')) {
+        options.removeImage?.(assetId);
+        return false;
+      }
+      // Apply to the current appearance so any other previews in this transaction
+      // are preserved. Commit before publishing UI that closes the picker.
+      edit.imageImport = undefined;
+      replaceNode(setAppearance(current, { kind: 'imageSource', target: 'fill', assetId }));
+      endPropertyEdit(true);
+      return true;
+    } catch (error) {
+      if (signal.aborted) return false;
+      options.clock?.invalidate();
+      throw error;
+    } finally {
+      if (edit.imageImport === request) edit.imageImport = undefined;
+    }
   }
 
   function beginBackgroundEdit(): number | null {
@@ -474,6 +523,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   function endPropertyEdit(commit: boolean): void {
     const finished = propertyEdit;
     if (!finished) return;
+    if (finished.kind === 'appearance') finished.imageImport?.abort();
     propertyEdit = null;
     let changed: boolean;
     if (finished.kind === 'background') {
@@ -803,7 +853,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       ...screenToWorld(camera, { x: 0, y: 0 }),
       width: canvas.clientWidth / camera.zoom, height: canvas.clientHeight / camera.zoom,
     };
-    const targets = canvasNodes().filter((node) => !movingIds.has(node.id))
+    const targets = canvasEntries().map((entry) => entry.world).filter((node) => !movingIds.has(node.id))
       .flatMap((node) => {
         const bounds = getSelectionBounds([node]);
         return bounds && intersectRects(bounds, viewport) ? [bounds] : [];
@@ -907,7 +957,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     marquee.current = screenToWorld(camera, hoverPoint);
     marquee.dragged ||= Math.hypot(marquee.current.x - marquee.start.x, marquee.current.y - marquee.start.y) * camera.zoom >= 3;
     if (marquee.dragged) {
-      const hits = selectNodesInMarquee(canvasNodes(), getDrawBounds(marquee.start, marquee.current));
+      const entries = canvasEntries();
+      const hits = selectNodesInMarquee(entries.map((entry) => entry.world), getDrawBounds(marquee.start, marquee.current),
+        entries[0]?.clipFrames, camera.zoom);
       const ids = new Set(marquee.additive ? [...marquee.selectedIds, ...hits] : hits);
       selectedIds = resolveScene(scene).filter(({ node }) => ids.has(node.id)).map(({ node }) => node.id);
     }
@@ -1053,7 +1105,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (node?.type === 'frame') {
       event.preventDefault();
       scopeId = node.id;
-      const child = pickNode(canvasNodes(), worldPoint);
+      const child = pickCanvasNode(worldPoint);
       selectedIds = child ? [child.id] : [];
       publish();
       return;
@@ -1169,8 +1221,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (event.isComposing || event.defaultPrevented) return;
     const target = event.target;
     if (target instanceof Element && target.closest('#theme-panel,[data-theme-panel]')) return;
-    if (target instanceof HTMLElement
-      && (target.isContentEditable || target.closest('input, textarea'))) return;
+    const field = target instanceof Element ? target.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea') : null;
+    if ((target instanceof HTMLElement && target.isContentEditable) || (field && field.type !== 'checkbox')) return;
     if (view.isLayerDragging) {
       // The list owns the pointer until drop or cancellation; document keys cannot
       // change the source stack underneath its insertion preview.
@@ -1189,8 +1241,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       redo();
       return;
     }
-    // Undo/redo remain document edits; other keys belong to the focused select.
-    if (target instanceof Element && target.closest('select,[role="combobox"],[role="listbox"]')) return;
+    // Undo/redo remain document edits; other keys belong to the focused control.
+    if (field || (target instanceof Element && target.closest('select,[role="combobox"],[role="listbox"]'))) return;
     if ((event.metaKey || event.ctrlKey) && !event.altKey) {
       // Shift produces braces on common layouts; code retains the bracket key.
       const backward = event.key === '[' || event.key === '{' || event.code === 'BracketLeft';

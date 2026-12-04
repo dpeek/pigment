@@ -42,3 +42,10 @@ export function strokeIcon(...paths: Path[]): VectorGraphic {
     shapes: paths.map((path) => ({ path, stroke: { width: 2, cap: 'round', join: 'round' } })),
   };
 }
+
+export function fillIcon(...paths: Path[]): VectorGraphic {
+  return {
+    viewBox: { x: 0, y: 0, width: 24, height: 24 },
+    shapes: paths.map((path) => ({ path, fill: 'nonzero' })),
+  };
+}

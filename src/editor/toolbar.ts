@@ -3,6 +3,8 @@ import type { Motion } from '../core/motion';
 import type { EditorActions, EditorViewState } from './view';
 import { isEditorTool, layoutToolbar, toolbarActionAvailable, toolbarIcon, toolbarTooltip } from './toolbar-layout';
 import type { ToolbarAction } from './toolbar-layout';
+import { metricsRevision } from '../ui/metrics';
+import { typographyRevision } from '../ui/typography';
 import { isOrderingAction, LAYER_ORDER_ACTIONS } from './ordering';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
@@ -18,6 +20,17 @@ const BUTTON_IDS: Record<ToolbarAction, string> = {
 export function createToolbar(surface: SVGSVGElement, actions: EditorActions, motion?: Motion) {
   let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false,
     selectionCount: 0, tool: 'select', gesture: null };
+  let cached: ReturnType<typeof layoutToolbar> | undefined;
+  let layoutKey = '';
+  function layout() {
+    const { clientWidth, clientHeight } = surface;
+    const key = `${clientWidth},${clientHeight},${metricsRevision()},${typographyRevision()}`;
+    if (!cached || layoutKey !== key) {
+      cached = layoutToolbar(clientWidth, clientHeight, state);
+      layoutKey = key;
+    }
+    return cached;
+  }
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const buttons = new Map((Object.keys(BUTTON_IDS) as ToolbarAction[]).map((action) =>
     [action, document.getElementById(BUTTON_IDS[action]) as HTMLButtonElement]));
@@ -29,7 +42,8 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions, mo
   }
   const toolbar = createActionToolbar(surface, {
     id: 'ui-toolbar', buttons, defaultAction: 'select', motion,
-    layout: () => layoutToolbar(surface.clientWidth, surface.clientHeight, state),
+    semanticGroups: [document.getElementById('editor-toolbar')!, document.getElementById('editor-selection-toolbar')!],
+    layout,
     activate(action) {
       if (isEditorTool(action)) actions.setTool(action);
       else if (isOrderingAction(action)) actions.order(action);
@@ -38,7 +52,9 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions, mo
     },
   });
   return {
+    layout,
     update(next: EditorViewState, blocked = false) {
+      cached = undefined;
       state = next;
       toolbar.update([...buttons.keys()].map((action) => ({
         action, icon: toolbarIcon(action), ...toolbarTooltip(action, apple),

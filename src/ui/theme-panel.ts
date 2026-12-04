@@ -11,19 +11,18 @@ import type { MetricId, MetricsSnapshot } from './metrics.ts';
 import { defaultTypographySettings, fontForRole, inspectorLabelStyle, resetTypography, restoreTypography, snapshotTypography, typographyBaseRange, typographyFamilyOptions, typographySettings, updateTypography } from './typography.ts';
 import type { TypographySettings } from './typography.ts';
 import { createPaintPicker } from './color-picker.ts';
-import { layoutColorPicker } from './color-picker-layout.ts';
+import { layoutComponentWorkspace } from '../app-layout.ts';
 import { createNumericField } from './numeric-field.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { createSelect } from './select.ts';
 import { scrollToReveal } from './scroll-container.ts';
 import { resolveSelectSize } from './select-layout.ts';
 import { createInteractionFills } from './interaction-fill.ts';
-import { renderButton } from './button.ts';
 import { focusRing } from './focus-ring.ts';
 import { createAccordion } from './accordion.ts';
-import { ACCORDION_CONTENT_RADIUS } from './accordion-layout.ts';
-import { layoutFamilyField, layoutIntervalOptions, layoutThemePanel, themeSections } from './theme-panel-layout.ts';
-import type { ThemeAction } from './theme-toolbar-layout.ts';
+import { ACCORDION_CONTENT_RADIUS, isCompactAccordionViewport } from './accordion-layout.ts';
+import { layoutTypographySelect, layoutThemePanel, themeSections } from './theme-panel-layout.ts';
+import { layoutThemeToolbar, type ThemeAction } from './theme-toolbar-layout.ts';
 import type { ThemeSection } from './theme-panel-layout.ts';
 import { saveThemeOverrides } from './theme-overrides.ts';
 import { fitLabel } from './text.ts';
@@ -34,14 +33,14 @@ const sectionIds = Object.keys(themeSections) as ThemeSection[];
 const sectionIcons = { colors: 'colors', spacing: 'distribute-x', typography: 'case-sensitive' } as const;
 const colorHeights = colorTokenIds.map(() => 36);
 const spacingHeights = metricDefinitions.map(() => 32);
-const intervals = { standard: 'Standard', subtle: 'Subtle' } as const;
-const intervalIds = Object.keys(intervals) as TypographySettings['interval'][];
-const familyRows = [
-  { key: 'bodyFamily', id: 'body-family', label: 'Body' },
-  { key: 'headingFamily', id: 'heading-family', label: 'Heading' },
-  { key: 'monoFamily', id: 'mono-family', label: 'Mono' },
+const typographySelectRows = [
+  { key: 'bodyFamily', id: 'body-family', label: 'Body', accessibleLabel: 'Body font', options: typographyFamilyOptions.bodyFamily },
+  { key: 'headingFamily', id: 'heading-family', label: 'Heading', accessibleLabel: 'Heading font', options: typographyFamilyOptions.headingFamily },
+  { key: 'monoFamily', id: 'mono-family', label: 'Mono', accessibleLabel: 'Mono font', options: typographyFamilyOptions.monoFamily },
+  { key: 'interval', id: 'scale', label: 'Scale', accessibleLabel: 'Scale', options: [
+    { value: 'standard', label: 'Standard' }, { value: 'subtle', label: 'Subtle' },
+  ] },
 ] as const;
-const intervalRow = 1 + familyRows.length;
 const snapshot = (): Snapshot => ({ colors: snapshotTheme(), metrics: snapshotMetrics(), typography: snapshotTypography() });
 const restore = (value: Snapshot) => { restoreTheme(value.colors); restoreMetrics(value.metrics); restoreTypography(value.typography); };
 const equal = (a: Snapshot, b: Snapshot) => JSON.stringify(a) === JSON.stringify(b);
@@ -49,7 +48,6 @@ const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
 /** Floating theme accordions and their popups intercept only their own surfaces. */
 export function createThemePanel(surface: HTMLElement, motion?: Motion) {
-  const fills = createInteractionFills(motion);
   const colorFills = createInteractionFills(motion);
   const events = new AbortController();
   let opened = false;
@@ -66,7 +64,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   const popupHit = document.createElement('div');
   const rowControls = document.createElement('div');
   const rowContent = document.createElement('div');
-  popupHit.style.cssText = 'position:absolute;pointer-events:auto;z-index:1';
+  popupHit.style.cssText = 'position:absolute;pointer-events:auto;z-index:2';
+  const sectionPopupHit = document.createElement('div');
+  sectionPopupHit.style.cssText = 'position:absolute;pointer-events:auto';
+  sectionPopupHit.setAttribute('aria-hidden', 'true');
+  sectionPopupHit.hidden = true;
   rowControls.style.cssText = 'position:absolute;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;touch-action:pan-y;pointer-events:none';
   rowControls.tabIndex = -1;
   rowContent.style.position = 'relative';
@@ -77,7 +79,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   rowControls.append(rowContent);
   rowControls.addEventListener('scroll', refresh, { signal: events.signal });
   popupHit.hidden = true;
-  surface.append(rowControls, popupHit);
+  surface.append(rowControls, sectionPopupHit, popupHit);
   const panelHits = new Map(sectionIds.map((key) => {
     const hit = document.createElement('div');
     hit.style.cssText = 'position:absolute;pointer-events:auto';
@@ -96,20 +98,34 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   const section = (key: ThemeSection) => createAccordion(rowContent, {
     id: `theme-${key}`, label: themeSections[key], icon: sectionIcons[key], labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
     shadow: 'panel', viewportWidth: () => surface.clientWidth,
+    ownsPopoverEvent(event): boolean {
+      const nested = picker.isOpen || typographySelects.some(({ select }) => select.isOpen);
+      return event.type === 'keydown' ? nested || editing?.kind === 'field'
+        : nested && (event.target === popupHit || event.target instanceof Element && !!event.target.closest('#theme-color-picker'));
+    },
     onChange() { finishEditing(); refresh(); },
   });
   const sections = { colors: section('colors'), spacing: section('spacing'), typography: section('typography') };
-
-  for (const key of sectionIds) sections[key].content.style.cssText = 'position:absolute;overflow:clip;pointer-events:none';
+  let compactContent = false;
+  const extents = new Map(sectionIds.map((key) => {
+    const content = sections[key].content;
+    content.style.cssText = 'position:absolute;overflow:clip;pointer-events:none';
+    const extent = document.createElement('div');
+    content.append(extent);
+    content.addEventListener('scroll', refresh, { signal: events.signal });
+    return [key, extent] as const;
+  }));
 
   function currentLayout() {
     const expansion = { colors: sections.colors.expansion, spacing: sections.spacing.expansion, typography: sections.typography.expansion };
-    const familyRowHeight = resolveSelectSize(inspectorLabelStyle).height;
+    const selectHeight = resolveSelectSize(inspectorLabelStyle).height;
     return layoutThemePanel(surface.clientWidth, surface.clientHeight, {
       colors: sections.colors.expanded || expansion.colors > 0 ? colorHeights : [],
       spacing: sections.spacing.expanded || expansion.spacing > 0 ? spacingHeights : [],
-      typography: sections.typography.expanded || expansion.typography > 0 ? [32, ...familyRows.map(() => familyRowHeight), 24, 32] : [],
-    }, rowControls.scrollTop, expansion);
+      typography: sections.typography.expanded || expansion.typography > 0 ? [32, ...typographySelectRows.map(() => selectHeight)] : [],
+    }, rowControls.scrollTop, expansion, {
+      colors: sections.colors.content.scrollTop, spacing: sections.spacing.content.scrollTop, typography: sections.typography.content.scrollTop,
+    });
   }
   function canPerform(action: ThemeAction): boolean {
     if (!opened) return false;
@@ -135,6 +151,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   }
   const picker = createPaintPicker(surface, {
     idPrefix: 'theme-color-picker', solidOnly: true, motion,
+    toolbarBounds() {
+      const { clientWidth: width, clientHeight: height } = surface;
+      if (isCompactAccordionViewport(width)) return { top: layoutComponentWorkspace(width, height).navigationViewport.y,
+        bottomPanels: [layoutThemeToolbar(width, height).panel] };
+    },
     change(change): Paint {
       if (editing?.kind === 'color' && change.kind === 'color') updateThemeColor(editing.id, { ...change.color });
       return { type: 'solid', color: { ...themeColor(editing?.kind === 'color' ? editing.id : 'surface') } };
@@ -143,7 +164,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   document.getElementById('theme-color-picker')!.dataset.themePanel = 'true';
 
   function finishEditing(): void {
-    for (const { select } of familyControls) select.close();
+    for (const { select } of typographySelects) select.close();
     finishColor(true);
     for (const field of fields.values()) field.finish(true);
   }
@@ -192,10 +213,18 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     return result;
   }
   function revealRow(section: ThemeSection, index: number): void {
-    const { sections, scroll } = currentLayout();
-    const row = sections[section].rows[index]?.bounds;
+    const current = currentLayout();
+    const { rows, bodyScroll } = current.sections[section];
+    const row = rows[index]?.bounds;
     if (!row) return;
+    if (bodyScroll) {
+      const { offset, viewport } = bodyScroll;
+      sections[section].content.scrollTop = scrollToReveal(offset, row.y - viewport.y + offset, row.height, viewport.height);
+      refresh();
+      return;
+    }
     // A spacing draft can grow the accordion headers above its own row.
+    const { scroll } = current;
     setBounds(rowControls, scroll.viewport);
     rowContent.style.height = `${scroll.contentHeight}px`;
     rowControls.scrollTop = scrollToReveal(scroll.offset, row.y - scroll.viewport.y + scroll.offset, row.height, scroll.viewport.height);
@@ -246,10 +275,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     input.dataset.themePanel = 'true';
   }
 
-  const familyControls = familyRows.map(({ key, id, label }, index) => {
+  const typographySelects = typographySelectRows.map(({ key, id, label, accessibleLabel, options }, index) => {
     const row = 1 + index;
-    const select = createSelect(surface, {
-      id: `theme-${id}`, label: `${label} font`, options: typographyFamilyOptions[key], motion, labelStyle: inspectorLabelStyle, semanticParent: sections.typography.content,
+    const select = createSelect<TypographySettings[typeof key]>(surface, {
+      id: `theme-${id}`, label: accessibleLabel, options, motion, labelStyle: inspectorLabelStyle, semanticParent: sections.typography.content,
       cornerRadius: ACCORDION_CONTENT_RADIUS,
       onOpen: finishEditing,
       onChange(value) {
@@ -259,73 +288,73 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     select.trigger.addEventListener('focus', () => revealRow('typography', row), { signal: events.signal });
     return { key, label, row, select };
   });
-  const intervalGroup = document.createElement('div');
-  intervalGroup.setAttribute('role', 'group'); intervalGroup.setAttribute('aria-label', 'Scale interval');
-  sections.typography.content.append(intervalGroup);
-  for (const interval of intervalIds) {
-    const element = button(`interval-${interval}`, intervals[interval], () => {
-      if (!opened || !sections.typography.expanded) return;
-      finishEditing();
-      const before = snapshot(); updateTypography({ interval }); record(before); refresh();
-    }, intervalGroup);
-    element.addEventListener('focus', () => revealRow('typography', intervalRow + 1), { signal: events.signal });
-  }
   function refresh() {
     const current = currentLayout();
     const { colors, spacing, typography } = current.sections;
     const viewport = current.scroll.viewport;
-    if (!opened || !sections.typography.expanded) fills.clear();
     if (!opened || !sections.colors.expanded) colorFills.clear();
     // The browser scrolls hit areas; GPU rows use the same scrollTop in currentLayout.
     const headerBounds = (row: Rect) => ({ ...row, x: row.x - viewport.x, y: row.y - viewport.y + current.scroll.offset });
-    const contentBounds = (row: Rect, body: Rect) => ({ ...row, x: row.x - body.x, y: row.y - body.y });
+    const contentBounds = (row: Rect, section: typeof colors) => ({ ...row, x: row.x - section.body.x,
+      y: row.y - section.body.y + (section.bodyScroll?.offset ?? 0) });
     setBounds(rowControls, viewport);
     scrollbarHit.hidden = !current.scroll.track;
     if (current.scroll.track) setBounds(scrollbarHit, headerBounds(current.scroll.track));
     rowContent.style.height = `${current.scroll.contentHeight}px`;
     if (rowControls.scrollTop !== current.scroll.offset) rowControls.scrollTop = current.scroll.offset;
     surface.dataset.scrollOffset = String(current.scroll.offset);
-    for (const key of sectionIds) {
-      const { header, body, panel } = current.sections[key];
-      setBounds(panelHits.get(key)!, headerBounds(panel));
-      sections[key].update(opened ? header : undefined, headerBounds(header), viewport, panel);
-      setBounds(sections[key].content, headerBounds(body));
-    }
-    for (const { key, row, select } of familyControls) {
-      const bounds = opened && typography.rows[row] ? layoutFamilyField(typography.rows[row].bounds) : undefined;
-      select.update(typographySettings[key], bounds);
-      if (bounds && select.isOpen && (bounds.y + bounds.height <= viewport.y || bounds.y >= viewport.y + viewport.height)) select.close();
-    }
-    if (sections.typography.expanded) {
-      const options = layoutIntervalOptions(typography.rows[intervalRow + 1].bounds);
-      for (const interval of intervalIds) {
-        const element = nativeButtons.get(`interval-${interval}`)!;
-        setBounds(element, contentBounds(options[interval], typography.body));
-        element.setAttribute('aria-pressed', String(interval === typographySettings.interval));
+    if (compactContent !== current.compact) {
+      compactContent = current.compact;
+      for (const key of sectionIds) {
+        const content = sections[key].content;
+        (compactContent ? surface : rowContent).append(content);
+        content.style.cssText = compactContent
+          ? 'position:absolute;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-y;pointer-events:auto'
+          : 'position:absolute;overflow:clip;pointer-events:none';
+        content.scrollTop = 0;
       }
+    }
+    sectionPopupHit.hidden = true;
+    for (const key of sectionIds) {
+      const { header, body, panel, popover, bodyScroll } = current.sections[key];
+      setBounds(panelHits.get(key)!, headerBounds(panel));
+      sections[key].update(opened ? header : undefined, headerBounds(header), viewport, panel, popover);
+      const content = sections[key].content;
+      setBounds(content, current.compact ? body : headerBounds(body));
+      if (popover && opened) {
+        sectionPopupHit.hidden = false;
+        setBounds(sectionPopupHit, popover);
+      }
+      extents.get(key)!.style.height = `${bodyScroll?.contentHeight ?? 0}px`;
+      if (bodyScroll && bodyScroll.offset !== content.scrollTop) content.scrollTop = bodyScroll.offset;
+    }
+    for (const { key, row, select } of typographySelects) {
+      const bounds = opened && typography.rows[row] ? layoutTypographySelect(typography.rows[row].bounds) : undefined;
+      select.update(typographySettings[key], bounds);
+      if (bounds && select.isOpen && !intersectRects(bounds, typography.clip)) select.close();
     }
     if (sections.colors.expanded) for (let index = 0; index < colorTokenIds.length; index++) {
       const id = colorTokenIds[index], color = themeColor(id), row = colors.rows[index].bounds;
       const element = nativeButtons.get(`color-${id}`)!;
-      setBounds(element, contentBounds(row, colors.body));
+      setBounds(element, contentBounds(row, colors));
       element.setAttribute('aria-label', `Edit ${id}, ${colorToHex(color)}, ${Math.round(color.a * 100)} percent opacity`);
       element.setAttribute('aria-expanded', String(editing?.kind === 'color' && editing.id === id));
     }
     for (let index = 0; index < metricDefinitions.length; index++) {
       const id = metricDefinitions[index].id;
-      fields.get(id)!.update(uiMetrics[id], spacing.rows[index]?.field, viewport, !opened || !spacing.rows[index],
+      fields.get(id)!.update(uiMetrics[id], spacing.rows[index]?.field, current.compact ? spacing.clip : viewport, !opened || !spacing.rows[index],
         opened && spacing.rows[index] ? id : undefined);
     }
-    fields.get('baseSize')!.update(typographySettings.baseSize, typography.rows[0]?.field, viewport, !opened || !typography.rows[0],
+    fields.get('baseSize')!.update(typographySettings.baseSize, typography.rows[0]?.field, current.compact ? typography.clip : viewport, !opened || !typography.rows[0],
       opened && typography.rows[0] ? 'baseSize' : undefined);
-    const familyPopup = familyControls.find(({ select }) => select.isOpen)?.select.popupBounds;
-    popupHit.hidden = !picker.isOpen && !familyPopup;
-    if (familyPopup) setBounds(popupHit, familyPopup);
+    const selectPopup = typographySelects.find(({ select }) => select.isOpen)?.select.popupBounds;
+    popupHit.hidden = !picker.isOpen && !selectPopup;
+    if (selectPopup) setBounds(popupHit, selectPopup);
     if (editing?.kind === 'color') {
       const anchor = colors.rows[colorTokenIds.indexOf(editing.id)]?.bounds;
       if (anchor) {
         picker.reposition(anchor);
-        setBounds(popupHit, layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, 'solid', { solidOnly: true }).panel);
+        setBounds(popupHit, picker.popupBounds!);
       } else finishColor(true);
     }
     return current;
@@ -343,7 +372,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     if (event.target instanceof Element && event.target.closest('input')) return;
     if (picker.handlePointer(event)) {
       clearFieldHover();
-      for (const { select } of familyControls) select.clearHover();
+      for (const { select } of typographySelects) select.clearHover();
       // Touch can hit-test its click after Done removes the popup on pointerup.
       if (event.type === 'pointerup' && event.pointerType === 'touch' && !picker.isOpen) consumeDismissClick = true;
       refresh(); return;
@@ -352,10 +381,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     const at = point(event);
     const layout = currentLayout();
     if (sections.typography.expanded) {
-      const owner = familyControls.find(({ select }) => select.pointerId !== undefined || select.hitPopup(at));
+      const owner = typographySelects.find(({ select }) => select.pointerId !== undefined || select.hitPopup(at));
       const field = owner ?? (containsFieldPoint(layout.sections.typography.clip, at)
-        ? familyControls.find(({ select }) => select.hit(at)) : undefined);
-      for (const item of familyControls) if (item !== field) item.select.clearHover();
+        ? typographySelects.find(({ select }) => select.hit(at)) : undefined);
+      for (const item of typographySelects) if (item !== field) item.select.clearHover();
       if (field && field.select.handlePointer(event)) {
         clearFieldHover();
         if (event.type === 'pointerup' && event.pointerType === 'touch') consumeDismissClick = true;
@@ -381,7 +410,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const) surface.addEventListener(type, pointer, { signal: events.signal });
   surface.addEventListener('pointerleave', () => {
     hover = undefined; picker.clearHover();
-    for (const { select } of familyControls) select.clearHover();
+    for (const { select } of typographySelects) select.clearHover();
     clearFieldHover();
   }, { signal: events.signal });
   window.addEventListener('pointerdown', (event) => {
@@ -398,14 +427,19 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   surface.addEventListener('wheel', (event) => {
     if (!opened) return;
     event.preventDefault(); event.stopPropagation();
-    for (const { select } of familyControls) if (select.handleWheel(event)) return;
+    for (const { select } of typographySelects) if (select.handleWheel(event)) return;
     if (picker.isOpen || editing || event.ctrlKey || event.metaKey) return;
     const current = currentLayout();
-    rowControls.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? current.scroll.viewport.height : 1);
+    const key = sectionIds.find((key) => current.sections[key].popover && event.target instanceof Element &&
+      (sections[key].content.contains(event.target) || event.target === sectionPopupHit));
+    const scroller = key ? sections[key].content : rowControls;
+    const viewport = key ? current.sections[key].body : current.scroll.viewport;
+    scroller.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1);
     refresh();
   }, { signal: events.signal, passive: false });
   function keydown(event: KeyboardEvent): void {
     if (!opened || !owned(event.target)) return;
+    if (event.key === 'Escape' && compactContent && !editing && !typographySelects.some(({ select }) => select.isOpen)) return;
     event.stopPropagation();
     if (event.defaultPrevented || event.isComposing || picker.isOpen) return;
     if (event.target instanceof Element && event.target.closest('input,textarea')) return;
@@ -416,9 +450,12 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       event.preventDefault(); perform(event.key.toLowerCase() === 'y' || event.shiftKey ? 'redo' : 'undo');
     } else if (['PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault(); const current = currentLayout();
-      if (event.key === 'Home') rowControls.scrollTop = 0;
-      else if (event.key === 'End') rowControls.scrollTop = current.scroll.maximum;
-      else rowControls.scrollTop += (event.key === 'PageUp' ? -1 : 1) * current.scroll.viewport.height;
+      const key = sectionIds.find((key) => current.sections[key].popover);
+      const scroll = key ? current.sections[key].bodyScroll! : current.scroll;
+      const scroller = key ? sections[key].content : rowControls;
+      if (event.key === 'Home') scroller.scrollTop = 0;
+      else if (event.key === 'End') scroller.scrollTop = scroll.maximum;
+      else scroller.scrollTop += (event.key === 'PageUp' ? -1 : 1) * scroll.viewport.height;
       refresh();
     }
   }
@@ -433,12 +470,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     get occluders(): readonly Rect[] {
       if (!opened) return [];
       const current = currentLayout();
-      const anchor = editing?.kind === 'color' ? current.sections.colors.rows[colorTokenIds.indexOf(editing.id)]?.bounds : undefined;
-      const popup = anchor ? layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, 'solid', { solidOnly: true }).panel
-        : familyControls.find(({ select }) => select.isOpen)?.select.popupBounds;
+      const popup = picker.popupBounds ?? typographySelects.find(({ select }) => select.isOpen)?.select.popupBounds;
       const panels = sectionIds.flatMap((key) => {
         const visible = intersectRects(current.sections[key].panel, current.scroll.viewport);
-        return visible ? [visible] : [];
+        const popover = current.sections[key].popover;
+        return [...visible ? [visible] : [], ...popover ? [popover] : []];
       });
       return popup ? [...panels, popup] : panels;
     },
@@ -457,6 +493,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         layers.push(...(expanded && clip === current.scroll.viewport ? field : clipUiLayers(field, clip, expanded)));
       }
       for (const key of sectionIds) {
+        if (current.sections[key].popover) {
+          layers.push(sections[key].layer);
+          continue;
+        }
         const clip = intersectRects(current.sections[key].panel, current.scroll.viewport);
         if (clip) {
           const { rectangles, ...content } = sections[key].layer;
@@ -490,40 +530,32 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         drawField(definition.id, 'spacing');
       }
       if (typography.body.height > 0) {
-        const base = typography.rows[0], interval = typography.rows[intervalRow], choices = typography.rows[intervalRow + 1];
+        const base = typography.rows[0];
         const font = fontForRole('body', 12);
         typeRows.labels.push({ text: fitLabel('Base font size', base.field.row.x - base.label.x - 4, font), font,
-          x: base.label.x, y: base.label.y + base.label.height / 2, color: themeColor('text') },
-          { text: fitLabel('Scale interval', interval.label.width, font), font,
-            x: interval.label.x, y: interval.label.y + interval.label.height / 2, color: themeColor('text') });
+          x: base.label.x, y: base.label.y + base.label.height / 2, color: themeColor('text') });
         drawField('baseSize', 'typography');
-        for (const { row, label, select } of familyControls) {
-          const { bounds, label: labelBounds } = typography.rows[row], field = layoutFamilyField(bounds);
+        for (const { row, label, select } of typographySelects) {
+          const { bounds, label: labelBounds } = typography.rows[row], field = layoutTypographySelect(bounds);
           typeRows.labels.push({ text: fitLabel(label, field.x - labelBounds.x - 4, font), font,
             x: labelBounds.x, y: labelBounds.y + labelBounds.height / 2, color: themeColor('text') });
           layers.push(...select.fieldLayers({}, typography.clip));
-        }
-        const options = layoutIntervalOptions(choices.bounds);
-        for (const key of intervalIds) {
-          const element = nativeButtons.get(`interval-${key}`)!;
-          const visible = sections.typography.expanded && intersectRects(options[key], typography.clip);
-          if (!visible) fills.clear(element.id);
-          const option = renderButton({
-            id: element.id, bounds: options[key], text: intervals[key], labelStyle: inspectorLabelStyle, motion: visible ? fills : undefined,
-            cornerRadius: ACCORDION_CONTENT_RADIUS,
-          }, { ...state(`interval-${key}`), pressed: element.matches(':active'), selected: key === typographySettings.interval });
-          typeRows.rectangles.push(...option.rectangles); typeRows.labels.push(...option.labels);
         }
       }
       const thumb = current.scroll.thumb;
       if (thumb) layers.push({ rectangles: [{ type: 'rect', id: 'theme-scrollbar', ...thumb, cornerRadius: 2, fill: { type: 'solid', color: themeColor('border') } }],
         icons: [], labels: [], clip: current.scroll.viewport });
-      const menu = familyControls.find(({ select }) => select.isOpen)?.select.popupLayers ?? [];
+      for (const key of sectionIds) {
+        const scroll = current.sections[key].bodyScroll;
+        if (scroll?.thumb) layers.push({ rectangles: [{ type: 'rect', id: `theme-${key}-scrollbar`, ...scroll.thumb,
+          cornerRadius: 2, fill: { type: 'solid', color: themeColor('border') } }], icons: [], labels: [], clip: scroll.viewport });
+      }
+      const menu = typographySelects.find(({ select }) => select.isOpen)?.select.popupLayers ?? [];
       return { rectangles: [], labels: [], icons: [], layers: [...layers, ...menu, ...uiLayers(picker.overlay)] };
     },
     destroy(): void {
       setActive(false); events.abort(); picker.destroy();
-      for (const { select } of familyControls) select.destroy();
+      for (const { select } of typographySelects) select.destroy();
       for (const field of fields.values()) field.destroy();
       for (const key of sectionIds) sections[key].destroy();
       surface.replaceChildren();

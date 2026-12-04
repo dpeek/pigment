@@ -1,6 +1,6 @@
 import type { Affine2D, Rect } from './core/geometry';
 import type { Color } from './core/color';
-import type { Paint, SolidPaint } from './core/paint';
+import type { Paint, RectFill, SolidPaint } from './core/paint';
 import type { Stroke } from './core/stroke';
 import type { IconId } from './icons/index.ts';
 import type { FontFamilyId } from './font.ts';
@@ -32,9 +32,9 @@ export type RectNode = NodeBounds & {
   /** Local CSS pixels; defaults to 0 and clamps to half the shorter side. */
   cornerRadius?: number;
   /** Omit for an outline without a fill. */
-  fill?: Paint;
+  fill?: RectFill;
   /** Last inactive paint; switching back restores its settings. */
-  fillAlternate?: Paint;
+  fillAlternate?: RectFill;
   /** False hides the fill while retaining its paint for later re-enabling. */
   fillEnabled?: boolean;
   /** Inset border, painted over the fill. */
@@ -77,10 +77,14 @@ export type IconNode = NodeBounds & {
 /**
  * Transparent, fixed bounds around a subtree. Children inherit only the frame's
  * transform: changing its x/y/width/height resizes the bounds without moving or
- * scaling their contents. Frames do not clip overflowing children.
+ * scaling their contents.
  */
 export type FrameNode = NodeBounds & {
   type: 'frame';
+  /** Clip descendants to the frame outline. Defaults to false. */
+  clipContent?: boolean;
+  /** Radius of the clip in local CSS pixels. Defaults to 0. */
+  cornerRadius?: number;
   /** Painter's order within this frame. */
   children: SceneNode[];
 };

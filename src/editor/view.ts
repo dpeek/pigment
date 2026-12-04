@@ -48,6 +48,7 @@ export type EditorActions = {
   previewText(text: string): void;
   endTextEdit(commit: boolean): void;
   setTextSizing(sizing: TextSizing): void;
+  setFrameClipContent(enabled: boolean): void;
   setFontFamily(family: FontFamilyId): void;
   setIcon(iconId: IconId): void;
   beginPropertyEdit(property: NodeProperty): boolean;
@@ -55,6 +56,7 @@ export type EditorActions = {
   endPropertyEdit(commit: boolean): void;
   beginAppearanceEdit(): number | null;
   previewAppearanceEdit(change: AppearanceChange): void;
+  importFillImage(file: File, sessionId: number, signal?: AbortSignal): Promise<boolean>;
   beginBackgroundEdit(): number | null;
   previewBackgroundEdit(change: PaintPickerChange): void;
 };
@@ -116,11 +118,11 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   const layers = createLayersPanel(surface, actions, options, (dragging) => {
     if (toolbarState) toolbar.update(toolbarState, dragging);
     zoomToolbar.update(zoom, dragging || toolbarState?.gesture !== null);
-  });
+  }, toolbar.layout);
   const layerCount = () => layers.visibleRowCount;
   const layersExpansion = () => layers.expansion;
-  const properties = createPropertiesInspector(surface, actions, layerCount, layersExpansion, options.motion);
-  const arrangement = createArrangementPanel(surface, actions, layerCount, layersExpansion, options.motion);
+  const properties = createPropertiesInspector(surface, actions, layerCount, layersExpansion, options.motion, toolbar.layout);
+  const arrangement = createArrangementPanel(surface, actions, layerCount, layersExpansion, options.motion, toolbar.layout);
   const controls = [toolbar, zoomToolbar, properties, arrangement, layers];
   const events = new AbortController();
   const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!];
@@ -256,7 +258,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     const height = surface.clientHeight;
     const occluders = [...external, ...uiLayers(overlay).flatMap((layer) => layer.rectangles)
       .filter((rect) => ['ui-toolbar', 'ui-toolbar-secondary', 'ui-zoom-toolbar', 'ui-layers-panel', 'ui-properties-panel', 'ui-color-picker', 'ui-arrangement-panel'].includes(rect.id)
-        || rect.id.endsWith('-select-popup'))];
+        || rect.id.endsWith('-trigger-popover') || rect.id.endsWith('-select-popup'))];
     const radius = (rect: Rect) => 'cornerRadius' in rect && typeof rect.cornerRadius === 'number' ? rect.cornerRadius : 0;
     const size = `${width},${height};${occluders.map((rect) => `${rect.x},${rect.y},${rect.width},${rect.height},${radius(rect)}`).join(';')}`;
     if (size === clipSize) return;
@@ -344,7 +346,8 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       zoomToolbar.update(zoom, controlState.gesture !== null || layers.isDragging);
       layers.update(scene, selectedIds, controlState);
       arrangement.update(controlState);
-      const nodes = selectionRoots(scene, selectedIds).map(({ world }) => world);
+      const selectedEntries = selectionRoots(scene, selectedIds);
+      const nodes = selectedEntries.map(({ world }) => world);
       const liveIds = new Set(nodes.map((candidate) => candidate.id));
       const node = nodes.length === 1 ? nodes[0] : undefined;
       surface.dataset.selectedId = node?.id ?? '';
@@ -362,8 +365,9 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       propertyEditId = state.propertyEditId;
       updateProperties();
       if (node?.type === 'text' && node.id === state.editingTextId) {
-        if (textInput) textInput.position(node, camera);
-        else textInput = openTextInput(surface, node, camera, actions.previewText, actions.endTextEdit);
+        const clips = selectedEntries[0].clipFrames;
+        if (textInput) textInput.position(node, camera, clips);
+        else textInput = openTextInput(surface, node, camera, clips, actions.previewText, actions.endTextEdit);
       } else if (textInput) {
         textInput.close();
         textInput = undefined;

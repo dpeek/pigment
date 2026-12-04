@@ -14,7 +14,7 @@ class ElementStub extends EventTarget {
     super(); this.tagName = tagName; this.style = { setProperty(name, value) { this[name] = value; } }; this.dataset = {}; this.children = [];
     this.attributes = new Map(); this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800; this.scrollTop = 0;
   }
-  append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  append(...children) { for (const child of children) { child.remove(); child.parent = this; this.children.push(child); } }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
   setAttribute(name, value) { this.attributes.set(name, value); }
@@ -83,31 +83,27 @@ function setup(t, motion) {
   return { panel, surface, element, click, draft, key, pointer, baseline };
 }
 
-test('hover colors animate on visible interval choices and release when clipped', (t) => {
+test('the Scale select animates its hover fill and releases it when clipped', (t) => {
   let requests = 0;
   const motion = createMotion(() => requests++, () => 0);
-  const { panel, surface, element, click } = setup(t, motion);
+  const { panel, surface, pointer } = setup(t, motion);
   surface.clientHeight = 1400;
-  const choice = element('theme-interval-subtle');
-  const background = () => panel.overlay.layers.flatMap((layer) => layer.rectangles)
-    .find((rect) => rect.id === choice.id).fill.color;
-  assert.deepEqual(background(), themeColor('surface'));
-  choice.dispatchEvent(new Event('pointerenter'));
-  assert.deepEqual(background(), themeColor('surface'));
+  const field = () => panel.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'theme-scale');
+  const bounds = field(), rest = themeColor('field-background');
+  assert.deepEqual(bounds.fill.color, rest);
+  pointer(surface, 'pointermove', bounds.x + 10, bounds.y + 10);
+  assert.deepEqual(field().fill.color, rest);
   motion.sample(30);
-  assert.ok(background().r > themeColor('surface').r && background().r < themeColor('hover').r);
-  choice.dispatchEvent(new Event('pointerleave'));
-  background();
+  assert.ok(field().fill.color.r > rest.r && field().fill.color.r < themeColor('hover').r);
+  pointer(surface, 'pointermove', 0, 0);
+  field();
   surface.clientHeight = 400;
-  background();
+  assert.equal(field(), undefined);
   const afterClip = requests;
   motion.sample(40);
   assert.equal(requests, afterClip);
   surface.clientHeight = 1400;
-  assert.deepEqual(background(), themeColor('surface'));
-  click(choice.id);
-  assert.equal(choice.attributes.get('aria-pressed'), 'true');
-  assert.deepEqual(background(), themeColor('accent'));
+  assert.deepEqual(field().fill.color, rest);
 });
 
 test('theme sections reveal full-size fields and move the following header and its hit area together', (t) => {
@@ -326,12 +322,12 @@ test('theme controls retain the editor panel inset while standalone labels stay 
     assert.equal(right(rect('theme-metric-controlRadius')), right(spacing));
     const bottom = (bounds) => bounds.y + bounds.height;
     assert.equal(bottom(rect('theme-metric-toolbarRadius')), bottom(rect('theme-spacing')) - 2);
-    assert.equal(bottom(rect('theme-interval-standard')), bottom(rect('theme-typography')) - 2);
-    for (const name of ['Base font size', 'Body', 'Scale interval']) assert.equal(label(name).x, typography.x + 8);
-    for (const id of ['theme-base-size', 'theme-body-family', 'theme-interval-subtle']) {
+    assert.equal(bottom(rect('theme-scale')), bottom(rect('theme-typography')) - 2);
+    for (const name of ['Base font size', 'Body', 'Scale']) assert.equal(label(name).x, typography.x + 8);
+    for (const id of ['theme-base-size', 'theme-body-family', 'theme-scale']) {
       assert.equal(right(rect(id)), right(typography));
     }
-    assert.equal(rect('theme-interval-standard').x, typography.x);
+    assert.equal(rect('theme-scale').x, rect('theme-body-family').x);
     const colorRow = rect('theme-color-row-surface');
     assert.equal(colorRow.x, colors.x);
     assert.equal(right(colorRow), right(colors));
@@ -360,9 +356,14 @@ test('typography previews live, cancels invalid edits and shares undoable theme 
   assert.deepEqual(snapshotTypography(), baseline.typography);
   key(input, 'Escape');
   input.focus(); draft(input.id, 28); key(input, 'Enter');
-  click('theme-interval-subtle');
-  assert.equal(element('theme-interval-subtle').attributes.get('aria-pressed'), 'true');
-  assert.equal(element('theme-interval-standard').attributes.get('aria-pressed'), 'false');
+  const scale = element('theme-scale');
+  assert.equal(scale.attributes.get('role'), 'combobox');
+  assert.equal(scale.attributes.get('aria-label'), 'Scale');
+  assert.equal(scale.textContent, 'Standard');
+  scale.focus(); key(window, 'End'); key(window, 'Enter');
+  assert.equal(scale.textContent, 'Subtle');
+  assert.equal(element('theme-scale-option-1').attributes.get('aria-selected'), 'true');
+  assert.equal(element('theme-scale-option-0').attributes.get('aria-selected'), 'false');
   const changedTypography = { ...baseline.typography, baseSize: 28, interval: 'subtle' };
   assert.deepEqual(snapshotTypography(), changedTypography);
   const labels = () => panel.overlay.layers.flatMap((layer) => layer.labels);
@@ -384,6 +385,28 @@ test('typography previews live, cancels invalid edits and shares undoable theme 
   click('theme-typography');
   assert.equal(input.hidden, true);
   assert.equal(element('theme-typography-content').hidden, true);
+});
+
+test('the Scale menu in the compact Typography popover accepts pointer selection and closes on Escape', (t) => {
+  const { panel, surface, element, click, key, pointer } = setup(t);
+  surface.clientWidth = 390; surface.clientHeight = 350;
+  const rect = (id) => panel.overlay.layers.flatMap((layer) => layer.rectangles).find((item) => item.id === id);
+  const tap = (id) => {
+    const { x, y, width, height } = rect(id);
+    pointer(surface, 'pointerdown', x + width / 2, y + height / 2);
+    pointer(surface, 'pointerup', x + width / 2, y + height / 2);
+  };
+  void panel.overlay;
+  click('theme-typography');
+  const scale = element('theme-scale');
+  scale.focus(); key(window, 'End'); key(window, 'Escape');
+  assert.equal(scale.value, 'standard');
+  assert.equal(scale.attributes.get('aria-expanded'), 'false');
+  assert.equal(element('theme-typography').attributes.get('aria-expanded'), 'true');
+  tap('theme-scale'); tap('theme-scale-row-1');
+  assert.equal(typographySettings.interval, 'subtle');
+  assert.equal(scale.attributes.get('aria-expanded'), 'false');
+  assert.equal(element('theme-typography-content').hidden, false);
 });
 
 test('family selectors commit by keyboard and share full theme undo, redo and reset', (t) => {
@@ -417,8 +440,7 @@ test('family selectors commit by keyboard and share full theme undo, redo and re
 
 test('focusing an offscreen family reveals it and places the menu above a short inspector', (t) => {
   const { panel, surface, element, click, pointer } = setup(t);
-  surface.clientWidth = 390; surface.clientHeight = 640;
-  click('theme-typography');
+  surface.clientWidth = 640; surface.clientHeight = 480;
   const mono = element('theme-mono-family');
   mono.focus(); click(mono.id);
   assert.ok(Number(surface.dataset.scrollOffset) > 0);
@@ -508,7 +530,7 @@ test('floating panels leave the canvas visible around their surfaces and stay an
   assert.equal(wheel.defaultPrevented, true);
 });
 
-test('compact theme sections start as right-aligned icon buttons and reveal full-width color rows', (t) => {
+test('compact theme sections keep the icon rail fixed and show color rows in an adjacent popover', (t) => {
   let now = 0;
   const motion = createMotion(() => {}, () => now);
   const { panel, surface, element, click } = setup(t, motion);
@@ -525,22 +547,31 @@ test('compact theme sections start as right-aligned icon buttons and reveal full
     assert.equal(layer(`theme-${id}-header`).icons.length, 1);
   }
   const closed = rect('theme-colors');
+  const lastTrigger = rect('theme-typography');
+  assert.deepEqual(
+    ['left', 'top', 'width', 'height'].map((key) => parseFloat(viewport.style[key])),
+    [closed.x, closed.y, closed.width, lastTrigger.y + lastTrigger.height - closed.y],
+    'the native scroll viewport occupies only the three theme triggers',
+  );
   assert.equal(parseFloat(trigger.style.left) + parseFloat(viewport.style.left), closed.x + 2);
   assert.equal(parseFloat(trigger.style.width), closed.width - 4);
   click(trigger.id);
   motion.sample(now = 50);
-  const middle = rect(trigger.id), rowId = 'theme-color-row-surface';
-  const row = rect(rowId), clip = layer(rowId).clip;
-  assert.ok(middle.width > closed.width && middle.width < 276);
-  assert.equal(middle.x + middle.width, 382);
-  assert.equal(row.width, 272);
-  assert.ok(row.x < clip.x && clip.x === middle.x + 2);
-  const body = element('theme-colors-content');
-  assert.equal(parseFloat(body.style.width), clip.width);
-  assert.equal(parseFloat(body.style.left) + parseFloat(viewport.style.left) + parseFloat(element('theme-color-surface').style.left), row.x);
-  motion.sample(now = 140);
-  assert.equal(rect(trigger.id).width, 276);
-  assert.deepEqual(rect(rowId), row);
+  assert.deepEqual(rect(trigger.id), closed);
+  const popup = rect(trigger.id + '-popover'), rowId = 'theme-color-row-surface';
+  assert.ok(popup.x + popup.width <= closed.x - 8);
+  const clip = layer(rowId).clip, row = rect(rowId), body = element('theme-colors-content');
+  assert.equal(row.x, popup.x + 2);
+  assert.equal(clip.x, row.x);
+  assert.equal(parseFloat(body.style.left) + parseFloat(element('theme-color-surface').style.left), row.x);
+  assert.ok(body.parent === surface, 'the popup rows are outside the rail’s native scroll viewport');
+  click('theme-color-surface');
+  assert.equal(element('theme-color-picker').hidden, false);
+  click('theme-spacing');
+  assert.equal(trigger.attributes.get('aria-expanded'), 'false');
+  assert.equal(element('theme-color-picker').hidden, true);
+  assert.equal(layer(trigger.id + '-popover'), undefined);
+  assert.ok(rect('theme-spacing-popover'));
 });
 
 test('activating the sidebar never steals keyboard focus and deactivation releases a numeric scrub', (t) => {
@@ -560,47 +591,25 @@ test('activating the sidebar never steals keyboard focus and deactivation releas
   assert.equal(input.hidden, true);
 });
 
-test('native scrolling includes the first and last panel padding, moves GPU rows once and preserves position after collapse', (t) => {
+test('a short theme popover scrolls its body without moving the trigger rail', (t) => {
   const { panel, surface, element, click, key } = setup(t);
-  surface.clientWidth = 390; surface.clientHeight = 640;
-  for (const section of ['colors', 'spacing', 'typography']) click(`theme-${section}`);
-  const first = element('theme-color-canvas-background');
-  const viewport = first.parent.parent.parent;
-  const paintedRow = () => panel.overlay.layers.flatMap((layer) => layer.rectangles)
-    .find((rect) => rect.id === 'theme-color-row-canvas-background');
-  const top = paintedRow().y, contentTop = first.style.top;
-  const native = { x: parseFloat(viewport.style.left), y: parseFloat(viewport.style.top),
-    width: parseFloat(viewport.style.width), height: parseFloat(viewport.style.height) };
-  assert.ok(native.y > 0, 'a compact layout keeps the scroll viewport in its allocated bottom pane');
-  assert.equal(native.y + native.height, surface.clientHeight);
-  assert.equal(native.x + native.width, surface.clientWidth);
-  const layers = panel.overlay.layers;
-  const firstPanelLayer = layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'theme-colors'));
-  const firstPanel = firstPanelLayer.rectangles.find((rect) => rect.id === 'theme-colors');
-  assert.equal(firstPanel.y - native.y, 8);
-  assert.equal(surface.clientWidth - firstPanel.x - firstPanel.width, 8);
-  assert.equal(parseFloat(element('theme-colors').style.width), firstPanel.width - 4);
-  assert.equal(parseFloat(first.style.width), paintedRow().width, 'native row hit areas and GPU rows share the wider panel content');
-  assert.equal(firstPanelLayer.clip.y, native.y);
-  assert.equal(firstPanelLayer.clip.height, native.height);
-  assert.deepEqual(layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'theme-color-row-canvas-background')).clip, native);
+  surface.clientWidth = 390; surface.clientHeight = 330;
+  void panel.overlay;
+  click('theme-colors');
+  const rect = (id) => panel.overlay.layers.flatMap((layer) => layer.rectangles).find((row) => row.id === id);
+  const body = element('theme-colors-content');
+  const header = rect('theme-colors'), next = rect('theme-spacing');
+  const top = rect('theme-color-row-canvas-background').y;
   key(surface, 'End');
-  const lastPanel = panel.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'theme-typography');
-  assert.equal(viewport.scrollTop, parseFloat(viewport.children[0].style.height) - native.height);
-  assert.equal(native.y + native.height - lastPanel.y - lastPanel.height, 8, 'the last panel can scroll fully into view with bottom padding');
-  assert.equal(parseFloat(element('theme-typography').style.top) + native.y - viewport.scrollTop, lastPanel.y + 2,
-    'the native trigger and GPU panel share the same content offset at maximum scroll');
+  assert.ok(body.scrollTop > 0);
+  assert.deepEqual(rect('theme-colors'), header);
+  assert.deepEqual(rect('theme-spacing'), next);
+  assert.equal(rect('theme-color-row-canvas-background').y, top - body.scrollTop);
+  const last = rect('theme-color-row-border');
+  assert.equal(last.y + last.height, parseFloat(body.style.top) + parseFloat(body.style.height));
   key(surface, 'Home');
-  assert.equal(paintedRow().y, top);
-  viewport.scrollTop = 64;
-  viewport.dispatchEvent(new Event('scroll'));
-  assert.equal(surface.dataset.scrollOffset, '64');
-  assert.equal(paintedRow().y, top - 64);
-  assert.equal(first.style.top, contentTop);
-  assert.equal(element('theme-color-picker').hidden, true);
-  click('theme-typography');
-  assert.equal(viewport.scrollTop, 64);
-  assert.equal(element('theme-base-size').hidden, true);
+  assert.equal(body.scrollTop, 0);
+  assert.equal(rect('theme-color-row-canvas-background').y, top);
 });
 
 test('a touch that dismisses the picker consumes its synthesized click', (t) => {
@@ -643,9 +652,7 @@ test('all three sections open independently and collapsing a section finishes it
 
 test('growing the control padding keeps the active spacing row revealed through commit', (t) => {
   const { panel, surface, element, click, draft, key } = setup(t);
-  surface.clientWidth = 390; surface.clientHeight = 640;
-  click('theme-colors');
-  click('theme-spacing');
+  surface.clientWidth = 640; surface.clientHeight = 480;
   const input = element('theme-metric-controlPaddingYEm');
   input.focus();
   const before = Number(surface.dataset.scrollOffset);

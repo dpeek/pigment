@@ -1,5 +1,6 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import { comparisonPage, layoutComparisonControls, layoutComparisonGrid, layoutSpecimen } from './comparison-grid-layout.ts';
+import { componentPreviewContent } from '../app-layout.ts';
+import { layoutComparisonControls, layoutComparisonGrid, layoutSpecimen } from './comparison-grid-layout.ts';
 
 export const dimensions = { state: 'State', format: 'Format' } as const;
 export type Dimension = keyof typeof dimensions;
@@ -15,14 +16,13 @@ export const values = { state: states, format: formats };
 const specimen = { width: 90, height: 32 }; // Match a numeric field in the theme panel.
 
 type Measurements = {
-  titleHeight: number;
   selectHeight: number;
   labelWidths: Record<Dimension, number>;
 };
 
 export function layoutNumericFieldPreview(viewport: Rect, offset: Point, columns: Dimension, measured: Measurements) {
   const rows = columns === 'state' ? 'format' : 'state';
-  const page = comparisonPage(viewport, measured.titleHeight);
+  const page = componentPreviewContent(viewport);
   const fields = layoutComparisonControls(page, measured.selectHeight, 2);
   const controls = (['columns', 'rows'] as const).map((axis, index) => ({
     axis, value: axis === 'columns' ? columns : rows, ...fields[index],

@@ -45,7 +45,7 @@ const descendants = (element) => element.children.flatMap((child) => [child, ...
 const event = (type, data = {}) => Object.assign(new Event(type, { cancelable: true }), data);
 const key = (key) => window.dispatchEvent(event('keydown', { key }));
 
-function setup(t, onPageChange, motion) {
+function setup(t, onPageChange, motion, historyToolbarTop) {
   setMaxListeners(1000);
   const globals = { Element: ElementStub, window: new EventTarget(), document: { createElement: (tag) => new ElementStub(tag) },
     OffscreenCanvas: class { getContext() { return { measureText(text) {
@@ -58,7 +58,7 @@ function setup(t, onPageChange, motion) {
   const metrics = snapshotMetrics();
   const typography = snapshotTypography();
   const surface = new ElementStub();
-  const screen = createComponentsScreen(surface, onPageChange, motion);
+  const screen = createComponentsScreen(surface, onPageChange, motion, historyToolbarTop);
   screen.setActive(true);
   const find = (id) => descendants(surface).find((element) => element.id === id);
   const axis = (name, value) => {
@@ -95,7 +95,7 @@ function pressAndRelease(surface, point, pointerType = 'mouse', pointerId = 2) {
 
 test('the default matrix exposes a semantic table of static medium buttons with the matching painted states', (t) => {
   const { screen, surface } = setup(t);
-  const comboboxes = named(surface, 'button').filter((item) => item.getAttribute('role') === 'combobox');
+  const comboboxes = named(surface, 'button').filter((item) => item.id?.startsWith('button-axis-') && item.getAttribute('role') === 'combobox');
   assert.deepEqual(comboboxes.map((select) => [select.getAttribute('aria-label'), select.value]),
     [['Columns', 'variant'], ['Rows', 'state']]);
   for (const trigger of comboboxes) {
@@ -253,7 +253,7 @@ test('all sizes remeasure with live typography and padding and retain the theme 
 test('page switches restore the comparison, its scroll offsets and sensible focus', (t) => {
   const changes = [];
   const { screen, surface, find, axis } = setup(t, (page) => changes.push(page));
-  surface.clientWidth = 390; surface.clientHeight = 460;
+  surface.clientWidth = 390; surface.clientHeight = 365;
   axis('columns', 'state');
   const scroll = find('button-matrix-scroll');
   scroll.scrollTop = 75; scroll.scrollLeft = 80;
@@ -287,8 +287,7 @@ test('the compact component picker floats above previews and owns its popup inte
   const previewIndex = overlay.layers.findIndex((layer) => layer.rectangles.some((rect) => rect.id === 'button-axis-columns'));
   assert.ok(popupIndex > previewIndex, 'the navigation popup paints above preview controls');
   const popup = paintedRect(screen, 'component-page-picker-select-popup');
-  assert.ok(popup.y < overlay.clip.y && popup.y + popup.height > overlay.clip.y,
-    'the popup can cross the preview edge without inheriting the preview clip');
+  assert.ok(popup.y + popup.height > overlay.clip.y, 'the menu opens over the preview');
   const wheel = event('wheel', { ...center(popup), deltaY: 45, deltaMode: 0 });
   surface.dispatchEvent(wheel);
   assert.equal(wheel.defaultPrevented, true);
@@ -431,7 +430,7 @@ test('Select compares two real field variants across four states with a single s
 
 test('Select keyboard focus reveals the clipped variant and closes its menu when it scrolls away', (t) => {
   const { screen, surface, find } = setup(t);
-  surface.clientWidth = 320; surface.clientHeight = 480;
+  surface.clientWidth = 320; surface.clientHeight = 300;
   screen.setPage('select');
   const grid = find('select-matrix-scroll');
   const field = find('select-sample-icon-text-focus');
@@ -450,7 +449,7 @@ test('Numeric Field compares three value formats across five states without focu
   const changes = [];
   const { screen, surface, find } = setup(t, (page) => changes.push(page));
   surface.clientWidth = 1600;
-  find('component-page-numeric-field').dispatchEvent(event('click'));
+  find('component-page-picker').focus(); key('End'); key('Enter');
   assert.deepEqual(changes, ['numeric-field']);
   const grid = find('numeric-field-matrix-scroll');
   const formats = ['Number', 'Pixels', 'Em'], states = ['Default', 'Hover', 'Focus', 'Invalid', 'Disabled'];
@@ -496,7 +495,7 @@ test('Numeric Field compares three value formats across five states without focu
   }
   const valueColor = (state) => fieldLabels(sample('number', state)).find(({ text }) => text === '20').color;
   assert.ok(valueColor('disabled').a < valueColor('default').a);
-  assert.equal(document.activeElement, undefined);
+  assert.equal(document.activeElement, find('component-page-picker'));
 
   columns.focus(); key('f'); key('Enter');
   assert.deepEqual([columns.value, rows.value], ['format', 'state']);
@@ -527,7 +526,7 @@ test('a narrow Numeric Field grid can scroll the last state fully into view', (t
 
 test('the Accordion preview exposes independent sections and retains their state across catalog pages', (t) => {
   const { screen, surface, find } = setup(t);
-  find('component-page-accordion').dispatchEvent(event('click'));
+  find('component-page-picker').focus(); key('End'); key('ArrowUp'); key('Enter');
   const typography = find('accordion-sample-typography'), padding = find('accordion-sample-padding');
   const content = (button) => find(button.getAttribute('aria-controls'));
   assert.equal(typography.getAttribute('aria-expanded'), 'true');
@@ -583,7 +582,7 @@ test('accordion height moves the next trigger and clips its body throughout a re
   assert.equal(layout().body, undefined);
 });
 
-test('compact Accordion specimens expand from their left edges with matching native hit bounds', (t) => {
+test('compact Accordion specimens keep their hit bounds and show content beside the rail', (t) => {
   let now = 0;
   const motion = createMotion(() => {}, () => now);
   const { screen, surface, find } = setup(t, undefined, motion);
@@ -599,20 +598,20 @@ test('compact Accordion specimens expand from their left edges with matching nat
   trigger.dispatchEvent(event('click'));
   motion.sample(now = 40);
   const middle = paintedRect(screen, id);
-  assert.ok(middle.width > closed.width && middle.height > closed.height);
-  assert.equal(middle.x, closed.x);
+  assert.deepEqual(middle, closed);
+  assert.deepEqual(paintedRect(screen, 'accordion-sample-padding'), padding);
   const header = paintedRect(screen, id + '-header');
   const hit = trigger.getBoundingClientRect();
   assert.deepEqual([hit.left, hit.top, hit.width, hit.height], [header.x, header.y, header.width, header.height]);
-  const body = () => screen.overlay.layers.find((layer) => layer.labels.some(({ text }) => text.startsWith('Base font size')));
-  const partial = body();
-  assert.equal(partial.clip.x, middle.x + 2);
-  assert.equal(partial.clip.width, middle.width - 4);
-  motion.sample(now = 140);
-  const open = paintedRect(screen, id);
-  assert.ok(open.width > middle.width);
-  assert.equal(open.x, closed.x);
-  assert.deepEqual(body().labels, partial.labels);
+  const popover = paintedRect(screen, id + '-popover');
+  assert.ok(popover.x >= closed.x + closed.width + 8);
+  const content = screen.overlay.layers.find((layer) => layer.labels.some(({ text }) => text.startsWith('Base font size')));
+  assert.equal(content.clip.x, popover.x + 2);
+  assert.equal(content.clip.width, popover.width - 4);
+  find('accordion-sample-padding').dispatchEvent(event('click'));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(paintedRect(screen, id + '-popover'), undefined);
+  assert.ok(paintedRect(screen, 'accordion-sample-padding-popover'));
 });
 
 test('expanded and collapsed Accordions use the same rounded panel surface', (t) => {
@@ -656,7 +655,10 @@ test('Accordion preview headers and text share the panel inset as padding, font 
   assert.equal(checkContent(), 35);
   surface.clientWidth = 72;
   find('accordion-sample-typography').dispatchEvent(event('click'));
-  assert.ok(checkContent() < 35);
+  const compact = paintedRect(screen, 'accordion-sample-typography');
+  const popup = paintedRect(screen, 'accordion-sample-typography-popover');
+  assert.ok(popup.width <= surface.clientWidth - compact.width);
+  assert.ok(popup.x >= 0 && popup.x + popup.width <= surface.clientWidth);
 });
 
 test('the live Select preview remeasures its padding and icon gaps and matches the medium icon button height', (t) => {
@@ -682,4 +684,24 @@ test('the live Select preview remeasures its padding and icon gaps and matches t
   screen.setPage('button');
   assert.equal(paintedRect(screen, 'button-sample-icon-default-medium').height, larger.height);
   assert.equal(paintedRect(screen, 'button-axis-columns').height, 16 + 2 * 12);
+});
+
+test('the last specimen can scroll clear of visible history actions and reclaim the space when they hide', (t) => {
+  let toolbarTop;
+  const { screen, surface } = setup(t, undefined, undefined, () => toolbarTop);
+  surface.clientWidth = 390;
+  surface.clientHeight = 568;
+  screen.setPage('typography');
+  const previewBottom = () => {
+    const { y, height } = screen.overlay.clip;
+    return y + height;
+  };
+  assert.equal(previewBottom(), 568);
+  toolbarTop = 514;
+  assert.equal(previewBottom(), 514);
+  surface.dispatchEvent(event('keydown', { key: 'End' }));
+  const lastCard = screen.overlay.rectangles.find((rect) => rect.id === 'typography-code');
+  assert.ok(lastCard.y + lastCard.height <= toolbarTop);
+  toolbarTop = undefined;
+  assert.equal(previewBottom(), 568);
 });

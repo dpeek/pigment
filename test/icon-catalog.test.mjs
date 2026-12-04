@@ -85,7 +85,7 @@ test('catalog native hit areas and paint clip move together when navigation padd
 });
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 53);
+  assert.equal(iconIds.length, 57);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -121,10 +121,11 @@ test('session edits replace shared icon geometry while preserving the built-in r
   }
 });
 
-test('catalog icons preserve their viewBox and independently painted round strokes', () => {
+test('catalog icons preserve their viewBox, paint grouping and fill or stroke style', () => {
+  const filled = new Set(['play', 'pause', 'skip-back', 'skip-forward']);
   const shapeCounts = {
     select: 1, rectangle: 1, frame: 4, unframe: 4, text: 3, duplicate: 2, delete: 5, undo: 2, redo: 2, reset: 2,
-    rotation: 2, 'corner-radius': 4, 'stroke-width': 3, 'line-height': 4, check: 1, minus: 1, plus: 2, back: 2, 'chevron-down': 1,
+    rotation: 2, 'corner-radius': 4, 'stroke-width': 3, blur: 13, 'line-height': 4, check: 1, minus: 1, plus: 2, back: 2, 'chevron-down': 1,
     'align-left': 3, 'align-center-x': 3, 'align-right': 3,
     'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,
     'distribute-x': 4, 'distribute-y': 4,
@@ -133,7 +134,7 @@ test('catalog icons preserve their viewBox and independently painted round strok
     'handles-free': 5, 'handles-aligned': 5, 'handles-mirrored': 5,
     pen: 4, colors: 4, components: 4,
     'case-sensitive': 4, 'square-mouse-pointer': 2, 'chevrons-up-down': 2, 'list-collapse': 5, hash: 4,
-    pause: 2, 'skip-back': 2, 'skip-forward': 2, 'volume-2': 3, 'grip-vertical': 6,
+    play: 1, pause: 2, 'skip-back': 2, 'skip-forward': 2, share: 3, more: 3, 'volume-2': 3, 'grip-vertical': 6,
     layers: 3, 'sliders-horizontal': 9, eye: 2,
   };
   for (const id of iconIds) {
@@ -142,8 +143,14 @@ test('catalog icons preserve their viewBox and independently painted round strok
     assert.equal(graphic.shapes.length, shapeCounts[id],
       `${id} changed its paint grouping`);
     for (const shape of graphic.shapes) {
-      assert.equal(shape.fill, undefined);
-      assert.deepEqual(shape.stroke, { width: 2, cap: 'round', join: 'round' });
+      if (filled.has(id)) {
+        assert.equal(shape.fill, 'nonzero', id);
+        assert.equal(shape.stroke, undefined, id);
+        assert.equal(shape.path.at(-1).type, 'close', id);
+      } else {
+        assert.equal(shape.fill, undefined, id);
+        assert.deepEqual(shape.stroke, { width: 2, cap: 'round', join: 'round' }, id);
+      }
     }
   }
 });

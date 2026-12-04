@@ -7,15 +7,23 @@ import { editorPanelViewport, EDITOR_PANEL_GAP } from '../src/editor/panel-layou
 import { snapshotMetrics, restoreMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { insetAccordionPanel } from '../src/ui/accordion-layout.ts';
 
-test('frames expose fixed geometry without appearance or content-specific fields', () => {
-  const result = layoutPropertiesPanel(1280, 800, 0, 5, 'frame');
-  assert.deepEqual(result.fields.map(({ property }) => property), ['x', 'y', 'width', 'height', 'rotation']);
-  assert.deepEqual(result.appearance.sections, {});
-  assert.deepEqual(result.sizing, []);
-  assert.equal(result.iconSelector, undefined);
-  assert.equal(result.scroll.contentHeight, 112);
-  const lastField = result.fields.at(-1).row;
-  assert.equal(lastField.y + lastField.height, result.panel.y + result.panel.height - 2);
+test('frame geometry pairs rotation and radius above Clip content on desktop and mobile', () => {
+  for (const [width, height] of [[1280, 800], [320, 568]]) {
+    const result = layoutPropertiesPanel(width, height, 0, 5, 'frame');
+    assert.deepEqual(result.fields.map(({ property }) => property), ['x', 'y', 'width', 'height', 'rotation', 'cornerRadius']);
+    assert.deepEqual(result.appearance.sections, {});
+    assert.deepEqual(result.sizing, []);
+    assert.equal(result.iconSelector, undefined);
+    assert.equal(result.scroll.contentHeight, 152);
+    const [rotation, radius] = result.fields.slice(-2).map((field) => field.row);
+    assert.equal(rotation.y, radius.y);
+    assert.equal(rotation.width, radius.width);
+    assert.equal(rotation.x + rotation.width + 8, radius.x);
+    assert.ok(fieldFitsClip(rotation, result.clip) && fieldFitsClip(radius, result.clip));
+    assert.equal(radius.y + radius.height + 8, result.clipContent.y);
+    const surface = result.popover ?? result.panel;
+    assert.equal(result.clipContent.y + result.clipContent.height, surface.y + surface.height - 2);
+  }
 });
 
 test('collapsed Properties occupies only the trigger and releases every control and scroll target', () => {
@@ -76,7 +84,7 @@ test('property fields keep label and value hit regions separate at narrow and no
     const fields = layoutProperties(bounds);
     assert.deepEqual(fields.map((field) => field.property), ['x', 'y', 'width', 'height', 'rotation', 'cornerRadius']);
     fields.forEach((field, index) => {
-      assert.equal(field.row.y, 400 + [0, 0, 40, 40, 80, 120][index]);
+      assert.equal(field.row.y, 400 + [0, 0, 40, 40, 80, 80][index]);
       assert.equal(field.row.height, 32);
       assert.equal(fieldFitsClip(field.row, bounds), true);
       assert.ok(field.label.x + field.label.width <= field.value.x);
@@ -84,7 +92,7 @@ test('property fields keep label and value hit regions separate at narrow and no
       assert.ok(field.value.width >= 0);
       assert.equal(containsFieldPoint(field.label, { x: field.value.x + 1, y: field.value.y + 1 }), false);
     });
-    for (const [left, right] of [fields.slice(0, 2), fields.slice(2, 4)]) {
+    for (const [left, right] of [fields.slice(0, 2), fields.slice(2, 4), fields.slice(4, 6)]) {
       assert.equal(left.row.y, right.row.y);
       assert.equal(left.row.width, right.row.width);
       assert.equal(right.row.x - left.row.x - left.row.width, 8);
@@ -132,16 +140,16 @@ test('scrolling a short properties panel reaches the stroke and shadow fields wi
 
 test('geometry, paints and drop shadow fit the content-sized inspector', () => {
   const result = layoutPropertiesPanel(1280, 900);
-  assert.deepEqual(result.panel, { x: 988, y: 218, width: 276, height: 516 });
-  assert.equal(result.scroll.contentHeight, 476);
-  assert.deepEqual(result.fields.map((field) => field.row.y - result.panel.y), [38, 38, 78, 78, 118, 158]);
-  assert.deepEqual(result.fields.slice(0, 4).map((field) => field.row.width), [132, 132, 132, 132]);
+  assert.deepEqual(result.panel, { x: 988, y: 218, width: 276, height: 476 });
+  assert.equal(result.scroll.contentHeight, 436);
+  assert.deepEqual(result.fields.map((field) => field.row.y - result.panel.y), [38, 38, 78, 78, 118, 118]);
+  assert.deepEqual(result.fields.map((field) => field.row.width), [132, 132, 132, 132, 132, 132]);
   const { fill, stroke, shadow } = result.appearance.sections;
-  assert.deepEqual(fill.toggle, { x: 1238, y: result.panel.y + 202, width: 20, height: 20 });
-  assert.deepEqual(fill.input, { x: 990, y: result.panel.y + 226, width: 132, height: 32 });
+  assert.deepEqual(fill.toggle, { x: 1238, y: result.panel.y + 162, width: 20, height: 20 });
+  assert.deepEqual(fill.input, { x: 990, y: result.panel.y + 186, width: 132, height: 32 });
   assert.equal(fill.opacity.row.y, fill.input.y);
   assert.equal(stroke.opacity.row.y, stroke.input.y);
-  assert.equal(stroke.strokeWidth.row.y, result.panel.y + 334);
+  assert.equal(stroke.strokeWidth.row.y, result.panel.y + 294);
   assert.equal(shadow.offsetX.row.y, shadow.offsetY.row.y);
   assert.equal(shadow.offsetX.row.x + shadow.offsetX.row.width + 8, shadow.offsetY.row.x);
   assert.equal(shadow.blur.row.y, shadow.offsetX.row.y + shadow.offsetX.row.height + 8);

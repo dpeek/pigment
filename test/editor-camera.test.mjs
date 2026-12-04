@@ -2550,6 +2550,39 @@ test('double-click enters a frame, canvas editing targets children, and Escape s
   assert.deepEqual(view.selectedIds, []);
 });
 
+test('rounded clips pass corner clicks through and constrain picking inside nested frame scopes', (t) => {
+  const transform = { a: 0, b: 1, c: -1, d: 0.25, tx: 450, ty: 120 };
+  const scene = { background: initialScene.background, children: [
+    { type: 'rect', id: 'behind', x: 0, y: 0, width: 600, height: 600 },
+    { type: 'frame', id: 'clip', x: 20, y: 30, width: 200, height: 200, transform,
+      cornerRadius: 80, clipContent: true, children: [
+        { type: 'frame', id: 'group', x: 0, y: 0, width: 260, height: 280, children: [
+          { type: 'rect', id: 'child', x: -20, y: -20, width: 400, height: 400 },
+        ] },
+      ] },
+  ] };
+  const { view, surface, pointer } = fixture(t, scene);
+  const click = (local) => {
+    const p = transformPoint(transform, local);
+    pointer('pointerdown', p.x, p.y);
+    pointer('pointerup', p.x, p.y);
+  };
+  const corner = { x: 22, y: 32 }, center = { x: 120, y: 130 };
+  click(corner);
+  assert.equal(view.selectedId, 'behind');
+  click(center);
+  assert.equal(view.selectedId, 'clip');
+  const p = transformPoint(transform, center);
+  emit(surface, 'dblclick', { button: 0, clientX: p.x, clientY: p.y });
+  assert.equal(view.selectedId, 'group');
+  emit(surface, 'dblclick', { button: 0, clientX: p.x, clientY: p.y });
+  assert.equal(view.selectedId, 'child');
+  click(corner);
+  assert.deepEqual(view.selectedIds, [], 'the outer clip still applies inside the nested editing scope');
+  click(center);
+  assert.equal(view.selectedId, 'child');
+});
+
 test('new shapes inside an entered frame keep their drawn document coordinates', (t) => {
   const { editor, view, key, drag } = fixture(t, nestedScene);
   view.actions.select('child-a'); // Selecting a nested layer enters its parent's editing scope.

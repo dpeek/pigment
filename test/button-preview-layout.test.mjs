@@ -8,7 +8,6 @@ const measurements = {
   buttons: Object.fromEntries(BUTTON_SIZES.map((size, i) => [size, Object.fromEntries(BUTTON_VARIANTS.map((variant) => [
     variant, { width: widths[variant] + (i - 1) * 6, height: (variant === 'text' ? 25 : 32) + (i - 1) * 6 },
   ]))])),
-  titleHeight: 15,
   controlHeight: 32,
   labelWidths: Object.fromEntries(Object.entries(VALUE_LABELS).map(([key, label]) => [key, label.length * 6])),
 };

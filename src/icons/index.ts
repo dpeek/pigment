@@ -12,6 +12,7 @@ import { resetGraphic } from './reset';
 import { rotationGraphic } from './angle';
 import { cornerRadiusGraphic } from './radius';
 import { strokeWidthGraphic } from './stroke-width';
+import { blurGraphic } from './blur';
 import { checkGraphic } from './check';
 import { chevronDownGraphic } from './chevron-down';
 import { minusGraphic } from './minus';
@@ -38,7 +39,10 @@ import { squareMousePointerGraphic } from './square-mouse-pointer';
 import { chevronsUpDownGraphic } from './chevrons-up-down';
 import { listCollapseGraphic } from './list-collapse';
 import { hashGraphic } from './hash';
+import { playGraphic } from './play';
 import { pauseGraphic } from './pause';
+import { shareGraphic } from './share';
+import { moreGraphic } from './more';
 import { skipBackGraphic } from './skip-back';
 import { skipForwardGraphic } from './skip-forward';
 import { volume2Graphic } from './volume-2';
@@ -59,7 +63,7 @@ const sources = {
   text: path(textGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
   undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
   rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
-  'line-height': path(lineHeightGraphic),
+  blur: path(blurGraphic), 'line-height': path(lineHeightGraphic),
   check: path(checkGraphic), minus: path(minusGraphic), plus: path(plusGraphic), back: path(backGraphic), 'chevron-down': path(chevronDownGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),
@@ -73,7 +77,8 @@ const sources = {
   pen: path(penGraphic), colors: path(colorsGraphic), components: path(componentsGraphic),
   'case-sensitive': path(caseSensitiveGraphic), 'square-mouse-pointer': path(squareMousePointerGraphic),
   'chevrons-up-down': path(chevronsUpDownGraphic), 'list-collapse': path(listCollapseGraphic), hash: path(hashGraphic),
-  pause: path(pauseGraphic), 'skip-back': path(skipBackGraphic), 'skip-forward': path(skipForwardGraphic),
+  play: path(playGraphic), pause: path(pauseGraphic), 'skip-back': path(skipBackGraphic), 'skip-forward': path(skipForwardGraphic),
+  share: path(shareGraphic), more: path(moreGraphic),
   'volume-2': path(volume2Graphic), 'grip-vertical': path(gripVerticalGraphic),
   layers: path(layersGraphic), 'sliders-horizontal': path(slidersHorizontalGraphic), eye: path(eyeGraphic),
 };

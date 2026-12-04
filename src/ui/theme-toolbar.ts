@@ -83,6 +83,11 @@ export function createThemeToolbar(themeSurface: HTMLElement, history: ThemeHist
     event.preventDefault(); event.stopPropagation();
   }, { passive: false, signal: events.signal });
   return {
+    get top(): number | undefined {
+      if (surface.hidden) return undefined;
+      const current = layout();
+      return current.buttons.length ? current.panel.y : undefined;
+    },
     setActive(active: boolean) {
       surface.hidden = !active;
       if (active) sync();

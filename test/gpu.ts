@@ -4,7 +4,9 @@ import { paintSuite } from './paint-gpu';
 import { shapesSuite } from './shapes-gpu';
 import { strokeSuite } from './stroke-gpu';
 import { verifyGradientRendering } from './gradient-rendering';
+import { verifyImageFillRendering } from './image-fill-rendering';
 import { verifyGlassRendering } from './glass-rendering';
+import { verifyFrameClipRendering } from './frame-clip-rendering';
 import { verifyTextRendering } from './text-rendering';
 import { verifyIconRendering } from './icon-rendering';
 import { verifySlugRendering } from './slug-rendering';
@@ -29,10 +31,14 @@ async function verify(): Promise<GpuResult[]> {
     }
     summary.textContent = 'Checking gradients, paint swatches, text, and icons on the canvas…';
     await verifyGradientRendering();
+    summary.textContent = 'Checking image fills, cropping, opacity, and painter order…';
+    await verifyImageFillRendering();
     summary.textContent = 'Checking liquid-glass backdrop sampling, refraction, opacity, and painter order…';
     await verifyGlassRendering();
     const faces = await document.fonts.load(defaultFont(14), 'Pigment');
     if (!faces.length) throw new Error('The bundled UI font is missing from the text rendering test.');
+    summary.textContent = 'Checking rounded frame clipping, nesting, and compositing…';
+    await verifyFrameClipRendering();
     await verifyTextRendering();
     await verifyIconRendering();
     summary.textContent = 'Checking Slug GPU path coverage, clipping, opacity, and painter order…';
@@ -55,7 +61,7 @@ verify().then((results) => {
   document.body.dataset.maxError = String(maxError);
   summary.textContent = failures.length
     ? `FAIL: ${failures.length} component comparisons failed across ${count} cases.`
-    : `PASS: ${count} CPU / GPU cases agree within tolerance. Canvas gradient, glass, swatch, text, icon, Slug mask/direct and path-cache checks passed.`;
+    : `PASS: ${count} CPU / GPU cases agree within tolerance. Canvas gradient, image fill, glass, frame clipping, swatch, text, icon, Slug mask/direct and path-cache checks passed.`;
   details.textContent = [
     ...results.map((result) => `${result.name}: ${result.cases} cases, maximum absolute error ${result.maxError}`),
     '',

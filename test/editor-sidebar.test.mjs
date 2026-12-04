@@ -60,12 +60,18 @@ class ElementStub extends EventTarget {
 }
 class InputStub extends ElementStub {
   classList = { contains: (name) => (this.className ?? '').split(/\s+/).includes(name) };
+  click() { this.dispatchEvent(new Event('click')); }
 }
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const orderingShapes = (ids) => [...ids].map((id) => ({ type: 'rect', id, x: 100, y: 100, width: 200, height: 120 }));
 function emit(target, type, extra = {}) {
   const event = Object.assign(new Event(type, { cancelable: true }), extra);
   target.dispatchEvent(event); return event;
+}
+
+function changeCheckbox(input, checked) {
+  input.checked = checked;
+  emit(input, 'change');
 }
 
 function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width: 200, height: 120, cornerRadius: 10 }], clocked = false, motion, options = {}) {
@@ -101,14 +107,19 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   const layerTree = new ElementStub('div'); layerTree.id = 'editor-layers';
   const properties = new ElementStub('aside'); properties.id = 'editor-properties';
   inspector.append(layerTree); body.append(inspector, properties);
-  for (const id of ['editor-surface', 'editor-select-tool', 'editor-rectangle-tool', 'editor-text-tool', 'editor-icon-tool',
-    'editor-frame-selection', 'editor-unframe-selection', 'editor-duplicate', 'editor-delete',
-    'editor-send-to-back', 'editor-send-backward', 'editor-bring-forward', 'editor-bring-to-front',
-    'editor-undo', 'editor-redo', 'editor-reset']) {
-    const node = new ElementStub(id === 'editor-surface' ? 'svg' : 'button');
-    node.id = id; body.append(node);
+  const surface = new ElementStub('svg'); surface.id = 'editor-surface'; body.append(surface);
+  for (const [groupId, actions] of [
+    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool']],
+    ['editor-selection-toolbar', ['frame-selection', 'unframe-selection', 'duplicate', 'delete',
+      'send-to-back', 'send-backward', 'bring-forward', 'bring-to-front', 'undo', 'redo', 'reset']],
+  ]) {
+    const group = new ElementStub('div');
+    group.id = groupId; group.setAttribute('role', 'toolbar'); body.append(group);
+    for (const action of actions) {
+      const button = new ElementStub('button');
+      button.id = `editor-${action}`; group.append(button);
+    }
   }
-  const surface = element('editor-surface');
   const { background = { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, viewportWidth, ...editorOptions } = options;
   if (viewportWidth !== undefined) surface.clientWidth = viewportWidth;
   const scene = { background, children };
@@ -254,65 +265,165 @@ test('collapsing Layers makes space for Arrange while multiple layers are select
   assert.equal(element('editor-undo').disabled, true);
 });
 
-test('phone inspectors start as square triggers, release canvas hits and expand independently', (t) => {
-  const { editor, element, surface, wheel } = setup(t, orderingShapes('ab'), false, undefined, { viewportWidth: 390 });
-  const panel = (name) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === `ui-${name}-panel`);
+test('phone inspector triggers stay fixed while their labelled popovers switch and dismiss', (t) => {
+  const { editor, element, surface, wheel, pointer, key } = setup(t, orderingShapes('ab'), false, undefined, { viewportWidth: 390 });
+  const rect = (id) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((r) => r.id === id);
+  const panel = (name) => rect(`ui-${name}-panel`);
+  const popover = (name) => rect(`editor-${name}-trigger-popover`);
   const trigger = (name) => element(`editor-${name}-trigger`);
+  const box = ({ x, y, width, height }) => ({ x, y, width, height });
+  const rail = { layers: box(panel('layers')), properties: box(panel('properties')) };
   for (const name of ['layers', 'properties']) {
-    const bounds = panel(name);
+    const bounds = rail[name];
     assert.equal(trigger(name).attributes.get('aria-expanded'), 'false');
     assert.equal(bounds.width, bounds.height);
     assert.equal(bounds.x + bounds.width, 382);
     assert.equal(parseFloat(trigger(name).style.left), bounds.x + 2);
     assert.equal(parseFloat(trigger(name).style.width), bounds.width - 4);
   }
-  const closed = panel('properties');
-  wheel(closed.x - 40, closed.y + closed.height / 2);
+  wheel(rail.properties.x - 40, rail.properties.y + 8);
   const moved = { ...editor.camera };
   assert.notEqual(moved.y, 0);
-  wheel(closed.x + 8, closed.y + closed.height / 2);
+  wheel(rail.properties.x + 8, rail.properties.y + 8);
   assert.deepEqual(editor.camera, moved);
   emit(trigger('properties'), 'click');
-  assert.equal(panel('properties').width, 276);
+  const popup = popover('properties');
+  assert.equal(popup.width, 276);
+  assert.ok(popup.x + popup.width + 8 <= rail.properties.x);
+  assert.deepEqual(box(panel('properties')), rail.properties);
+  assert.deepEqual(box(panel('layers')), rail.layers);
+  assert.equal(element('editor-properties-trigger-content').attributes.get('role'), 'dialog');
+  editor.setUiOccluders(editor.overlay, []);
+  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
+  for (const bounds of [popup, rail.layers, rail.properties]) {
+    assert.ok(descendants(mask).some((node) => ['x', 'y', 'width', 'height']
+      .every((key) => node.attributes.get(key) === String(bounds[key]))));
+  }
   assert.equal(element('editor-background-paint').hidden, false);
-  assert.equal(trigger('layers').attributes.get('aria-expanded'), 'false');
+  assert.ok(editor.overlay.layers.some((layer) => layer.labels.some((label) =>
+    label.text === 'Properties' && label.x >= popup.x && label.x < popup.x + popup.width)));
+  // Both the nested GPU picker and its Escape handler retain ownership of their events.
+  const swatch = rect('editor-background-paint');
+  pointer('pointerdown', swatch.x + 8, swatch.y + 8); pointer('pointerup', swatch.x + 8, swatch.y + 8);
+  const picker = rect('ui-color-picker');
+  assert.ok(picker);
+  emit(window, 'pointerdown', { clientX: picker.x + 4, clientY: picker.y + picker.height - 4 });
+  assert.ok(popover('properties'));
+  key('keydown', 'Escape');
+  assert.equal(rect('ui-color-picker'), undefined);
+  assert.ok(popover('properties'));
   emit(trigger('layers'), 'click');
+  assert.equal(popover('properties'), undefined);
+  assert.equal(trigger('properties').attributes.get('aria-expanded'), 'false');
+  assert.ok(popover('layers'));
   for (const row of element('editor-layers').children) emit(row, 'click', { metaKey: true });
   assert.equal(surface.dataset.selectedCount, '2');
-  assert.equal(panel('arrangement').width, panel('arrangement').height);
+  assert.deepEqual(box(panel('arrangement')), rail.properties);
   assert.equal(trigger('arrangement').attributes.get('aria-expanded'), 'false');
   emit(trigger('arrangement'), 'click');
-  assert.equal(panel('arrangement').width, 276);
-  emit(trigger('layers'), 'click');
+  assert.equal(popover('layers'), undefined);
+  assert.equal(popover('arrangement').width, 276);
+  assert.deepEqual(box(panel('layers')), rail.layers);
+  emit(window, 'pointerdown', { clientX: 2, clientY: 400 });
+  assert.equal(popover('arrangement'), undefined);
+  emit(trigger('arrangement'), 'click');
   surface.clientWidth = 560;
   assert.equal(panel('layers').width, 276);
   assert.equal(trigger('layers').attributes.get('aria-expanded'), 'true');
   surface.clientWidth = 559;
   assert.equal(panel('layers').width, panel('layers').height);
-  assert.equal(panel('arrangement').width, 276);
+  assert.equal(popover('arrangement'), undefined);
 });
 
-test('a widening Layers panel clips full-size rows and only accepts hits inside the reveal', (t) => {
-  let now = 0;
-  const motion = createMotion(() => {}, () => now);
-  const shapes = orderingShapes('abc').map((node) => ({ ...node, y: 350 }));
-  const { editor, surface, element, pointer } = setup(t, shapes, false, motion, { viewportWidth: 390 });
+test('touch scrollbar drags reveal the last layer and property without moving the camera', (t) => {
+  const shapes = orderingShapes('abcdefghijkl').map((node) => ({ ...node, y: 350 }));
+  const group = { type: 'frame', id: 'group', x: 0, y: 0, width: 300, height: 500, children: orderingShapes('mnopqrstuvwxyz') };
+  const { editor, surface, element, pointer, wheel } = setup(t, [...shapes, group], false, undefined,
+    { viewportWidth: 390, initialCollapsedFrameIds: ['group'] });
   const trigger = element('editor-layers-trigger');
   emit(trigger, 'click');
-  motion.sample(now = 60);
-  const overlay = editor.overlay;
-  const rows = overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'ui-layer-c'));
-  const row = rows.rectangles.find((rect) => rect.id === 'ui-layer-c');
-  const panel = overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'ui-layers-panel');
-  assert.equal(row.width, layoutLayers(390, 720, 3, 0).rowsWidth);
-  assert.equal(rows.clip.x, panel.x + 2);
-  assert.equal(rows.clip.x + rows.clip.width, panel.x + panel.width - 2);
-  assert.ok(rows.clip.x > row.x);
-  const y = row.y + 8;
-  pointer('pointerdown', row.x + 4, y); pointer('pointerup', row.x + 4, y);
-  assert.equal(surface.dataset.selectedCount, '0');
-  pointer('pointerdown', rows.clip.x + 4, y); pointer('pointerup', rows.clip.x + 4, y);
-  assert.equal(surface.dataset.selectedId, 'c');
+  const rect = (id) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((item) => item.id === id);
+  const closedGroupHeight = rect('editor-layers-trigger-popover').height;
+  assert.equal(rect('ui-layers-scrollbar'), undefined, 'all top-level rows fit before opening the frame');
+  const groupRow = element('editor-layers').children.find((row) => row.dataset.layerId === group.id);
+  emit(groupRow, 'keydown', { key: 'ArrowRight' });
+  const popup = rect('editor-layers-trigger-popover');
+  assert.ok(popup.height > closedGroupHeight);
+  const panel = rect('ui-layers-panel');
+  const camera = { ...editor.camera };
+  function dragThumbToEnd(id, surfaceBounds) {
+    const thumb = rect(id);
+    assert.ok(thumb);
+    const x = thumb.x - 8; // Inside the touch track, outside the painted thumb.
+    const touch = { pointerType: 'touch' };
+    pointer('pointerdown', x, thumb.y + 4, touch);
+    assert.equal(surface.hasPointerCapture(1), true);
+    pointer('pointermove', x, surfaceBounds.y + surfaceBounds.height, touch);
+    pointer('pointerup', x, surfaceBounds.y + surfaceBounds.height, touch);
+    assert.equal(surface.hasPointerCapture(1), false);
+    const bottom = rect(id);
+    assert.equal(bottom.y + bottom.height, surfaceBounds.y + surfaceBounds.height - 2);
+    assert.deepEqual(editor.camera, camera);
+  }
+  dragThumbToEnd('ui-layers-scrollbar', popup);
+  const last = rect('ui-layer-a');
+  assert.ok(last.y + last.height <= popup.y + popup.height);
+  pointer('pointerdown', last.x + 10, last.y + 12); pointer('pointerup', last.x + 10, last.y + 12);
+  assert.equal(surface.dataset.selectedId, 'a');
+  surface.clientHeight = 480;
+  emit(element('editor-properties-trigger'), 'click');
+  const properties = rect('editor-properties-trigger-popover');
+  dragThumbToEnd('ui-properties-scrollbar', properties);
+  const blur = rect('editor-shadow-blur');
+  assert.ok(blur.y >= properties.y && blur.y + blur.height <= properties.y + properties.height);
+  const xField = element('editor-property-x');
+  xField.focus();
+  assert.equal(xField.dataset.editing, 'true');
+  assert.equal(rect('editor-property-x').y, properties.y + 38);
+  wheel(panel.x - 4, panel.y + 8);
+  assert.notDeepEqual(editor.camera, camera);
+});
+
+test('phone inspector popovers clear the selection and history tools as the right column grows', (t) => {
+  const { editor, element, surface, pointer } = setup(t, orderingShapes('abc'), false, undefined, { viewportWidth: 390 });
+  const rect = (id) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((item) => item.id === id);
+  const rightColumn = () => rect('ui-toolbar-secondary');
+  const tap = (button) => {
+    const x = button.x + button.width / 2, y = button.y + button.height / 2;
+    emit(window, 'pointerdown', { clientX: x, clientY: y });
+    pointer('pointerdown', x, y); pointer('pointerup', x, y);
+  };
+  emit(element('editor-layers-trigger'), 'click');
+  const initial = rightColumn();
+  assert.equal(element('editor-toolbar').attributes.get('aria-orientation'), 'horizontal');
+  assert.equal(element('editor-selection-toolbar').attributes.get('aria-orientation'), 'vertical');
+  function checkClearance(name) {
+    const column = rightColumn(), popup = rect(`editor-${name}-trigger-popover`);
+    assert.equal(popup.width, 276);
+    assert.ok(popup.y + popup.height + 8 <= column.y);
+    assert.equal(column.y + column.height, initial.y + initial.height);
+  }
+  checkClearance('layers');
+  tap(rect('ui-layer-b'));
+  assert.equal(surface.dataset.selectedId, 'b');
+  assert.ok(rightColumn().y < initial.y);
+  emit(element('editor-properties-trigger'), 'click');
+  checkClearance('properties');
+  const duplicate = rect('ui-toolbar-duplicate'), remove = rect('ui-toolbar-delete');
+  assert.equal(duplicate.height, 32);
+  assert.equal(duplicate.x, remove.x);
+  assert.ok(duplicate.y + duplicate.height < remove.y);
+  tap(duplicate);
+  assert.equal(editor.scene.children.length, 4);
+  assert.equal(rect('editor-properties-trigger-popover'), undefined);
+  emit(element('editor-properties-trigger'), 'click');
+  checkClearance('properties');
+  tap(rect('ui-toolbar-undo'));
+  assert.equal(editor.scene.children.length, 3);
+  assert.ok(rect('ui-toolbar-redo'));
+  assert.equal(rect('editor-properties-trigger-popover'), undefined);
+  emit(element('editor-properties-trigger'), 'click');
+  checkClearance('properties');
 });
 
 test('clearing the selection exposes canvas properties and a clickable background swatch', (t) => {
@@ -354,6 +465,119 @@ test('clearing the selection exposes canvas properties and a clickable backgroun
   assert.deepEqual(editor.scene.background, { type: 'solid', color: themeColor('accent') });
   assert.equal(surface.dataset.tool, 'rectangle');
   assert.equal(editor.scene.children.length, 2);
+});
+
+test('selecting an image fill previews its asset and keeps opacity and visibility undoable', (t) => {
+  const fill = { type: 'image', assetId: 'art' };
+  const { editor, element, key } = setup(t, [{ ...orderingShapes('a')[0], fill }]);
+  emit(element('editor-layers').children[0], 'click');
+  assert.equal(element('editor-fill-paint').textContent, 'Fill paint, image');
+  assert.equal(element('editor-fill-paint').disabled, false);
+  const swatch = editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'editor-fill-paint-color');
+  assert.deepEqual(swatch.fill, fill);
+  const opacity = element('editor-fill-opacity');
+  opacity.focus(); opacity.value = '35'; emit(opacity, 'input'); emit(opacity, 'keydown', { key: 'Enter' });
+  assert.deepEqual(editor.scene.children[0].fill, { ...fill, opacity: 0.35 });
+  changeCheckbox(element('editor-fill-toggle'), false);
+  assert.equal(editor.scene.children[0].fillEnabled, false);
+  assert.equal(opacity.disabled, true);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(opacity.disabled, false);
+  assert.equal(element('editor-fill-toggle').checked, true);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(editor.scene.children[0].fill, fill);
+});
+
+test('choose and replace an image on one rectangle, with independent undo and retained opacity', async (t) => {
+  const original = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 } };
+  const shared = { type: 'image', assetId: 'cover', opacity: 0.65 };
+  const nodes = orderingShapes('abc').map((node) => ({ ...node, fill: node.id === 'a' ? original : shared }));
+  const imports = [];
+  const { editor, element, key } = setup(t, nodes, false, undefined, {
+    async importImage(file) { imports.push(file.name); return `import-${imports.length}`; },
+  });
+  const select = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
+  const click = (id) => emit(element(id), 'click');
+  const fill = (id) => findNode(editor.scene, id).fill;
+  async function choose(id, filename) {
+    click(id);
+    const input = element('editor-fill-image-file');
+    assert.equal(input.type, 'file');
+    emit(window, 'blur'); // The native file chooser can temporarily take window focus.
+    assert.equal(element('editor-color-picker').hidden, false);
+    input.files = [new File(['image'], filename, { type: 'image/png' })];
+    emit(input, 'change');
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  select('a');
+  click('editor-fill-paint');
+  await choose('editor-paint-picker-image', 'first.png');
+  assert.deepEqual(fill('a'), { type: 'image', assetId: 'import-1', opacity: 0.4 });
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(fill('a'), original);
+  assert.equal(element('editor-undo').disabled, true);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(fill('a').assetId, 'import-1');
+
+  select('b');
+  click('editor-fill-paint');
+  const preview = editor.overlay.layers.flatMap((layer) => layer.rectangles)
+    .find((rect) => rect.id === 'ui-paint-picker-image-preview');
+  assert.equal(preview.fill.assetId, shared.assetId);
+  await choose('editor-paint-picker-replace', 'second.png');
+  assert.deepEqual(imports, ['first.png', 'second.png']);
+  assert.deepEqual(fill('b'), { type: 'image', assetId: 'import-2', opacity: 0.65 });
+  assert.deepEqual(fill('c'), shared);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(fill('b'), shared);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(fill('b').assetId, 'import-2');
+  assert.deepEqual(fill('c'), shared);
+});
+
+test('cancelled, unreadable, and stale image selections leave the scene and history intact', async (t) => {
+  const shared = { type: 'image', assetId: 'cover' };
+  const nodes = orderingShapes('ab').map((node) => ({ ...node, fill: shared }));
+  let pending;
+  const removed = [];
+  const { editor, element } = setup(t, nodes, false, undefined, {
+    removeImage(id) { removed.push(id); },
+    importImage(file, signal) {
+      assert.equal(pending, undefined);
+      return new Promise((resolve, reject) => { pending = { signal, resolve, reject }; });
+    },
+  });
+  const click = (id) => emit(element(id), 'click');
+  const select = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
+  function openFile() { click('editor-paint-picker-replace'); return element('editor-fill-image-file'); }
+  function upload() {
+    const input = openFile();
+    input.files = [new File(['image'], 'cover.png', { type: 'image/png' })];
+    emit(input, 'change');
+  }
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  select('a');
+  click('editor-fill-paint');
+  emit(openFile(), 'cancel');
+  assert.equal(pending, undefined);
+  assert.equal(element('editor-undo').disabled, true);
+  upload();
+  pending.reject(new Error('Unreadable image'));
+  await settle();
+  pending = undefined;
+  assert.ok(element('editor-color-picker-image-error').textContent.trim());
+  assert.deepEqual(findNode(editor.scene, 'a').fill, shared);
+  assert.equal(element('editor-undo').disabled, true);
+
+  upload();
+  select('b');
+  assert.equal(pending.signal.aborted, true);
+  pending.resolve('late-result');
+  await settle();
+  assert.deepEqual(removed, ['late-result']);
+  for (const node of editor.scene.children) assert.deepEqual(node.fill, shared);
+  assert.equal(element('editor-undo').disabled, true);
 });
 
 test('an empty document previews gradient-stop and solid background edits as one undo step', (t) => {
@@ -1236,7 +1460,7 @@ test('the icon inspector swaps artwork, links both dimensions, and edits solid p
   opacity.focus(); opacity.value = '35'; emit(opacity, 'input'); emit(opacity, 'keydown', { key: 'Enter' });
   assert.equal(last().fill.color.a, 0.35);
   assert.deepEqual(editor.scene.children.find((node) => node.id === source.id), source);
-  emit(element('editor-fill-toggle'), 'click');
+  changeCheckbox(element('editor-fill-toggle'), false);
   assert.equal(last().fillEnabled, false);
   assert.equal(last().fill.color.a, 0.35);
   key('keydown', 'Escape');
@@ -1696,12 +1920,19 @@ test('drop shadow controls preview a field, undo a scrub in one step and cancel 
   const { editor, element, pointer, key } = setup(t);
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
   const toggle = element('editor-shadow-toggle'), blur = element('editor-shadow-blur');
+  for (const [target, label] of [['fill', 'Fill'], ['stroke', 'Stroke'], ['shadow', 'Drop shadow']]) {
+    const input = element(`editor-${target}-toggle`);
+    assert.equal(input.type, 'checkbox');
+    assert.equal(input.attributes.get('aria-label'), label);
+    assert.equal(input.checked, false);
+  }
   assert.equal(blur.disabled, true);
-  toggle.dispatchEvent(new Event('click'));
-  assert.equal(toggle.attributes.get('aria-pressed'), 'true');
+  changeCheckbox(toggle, true);
   assert.equal(blur.disabled, false);
   const shadow = () => editor.scene.children[0].dropShadow;
   blur.focus();
+  assert.equal(blur.attributes.get('aria-label'), 'Drop shadow blur');
+  assert.ok(editor.overlay.layers.some((layer) => layer.icons.some((icon) => icon.source === iconCatalog.blur)));
   blur.value = '20.5'; emit(blur, 'input');
   assert.equal(shadow().blur, 20.5);
   emit(blur, 'keydown', { key: 'Escape' });
@@ -1720,11 +1951,15 @@ test('drop shadow controls preview a field, undo a scrub in one step and cancel 
   assert.equal(shadow().color.a, 1);
   key('keydown', 'Escape');
   assert.deepEqual(shadow().color, { r: 0, g: 0, b: 0, a: 0.32 });
-  toggle.dispatchEvent(new Event('click'));
+  const box = editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === toggle.id);
+  pointer('pointerdown', box.x + box.width / 2, box.y + box.height / 2);
+  pointer('pointerup', box.x + box.width / 2, box.y + box.height / 2);
   assert.equal(shadow().enabled, false);
-  toggle.dispatchEvent(new Event('click'));
+  assert.equal(toggle.checked, false);
+  assert.equal(document.activeElement, toggle);
+  changeCheckbox(toggle, true);
   assert.equal(shadow().offsetX, -16);
-  element('editor-fill-toggle').dispatchEvent(new Event('click'));
+  changeCheckbox(element('editor-fill-toggle'), true);
   element('editor-fill-paint').dispatchEvent(new Event('click'));
   assert.equal(element('editor-paint-picker-linear').hidden, false);
   assert.equal(element('editor-paint-picker-linear').disabled, false);
@@ -1733,7 +1968,7 @@ test('drop shadow controls preview a field, undo a scrub in one step and cancel 
 test('shadow fields display whole numbers and retain fractional edits', (t) => {
   const { editor, element, pointer } = setup(t);
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
-  element('editor-shadow-toggle').dispatchEvent(new Event('click'));
+  changeCheckbox(element('editor-shadow-toggle'), true);
   for (const [id, draft, rounded] of [
     ['opacity', '37.5', '38'], ['offset-x', '-13.7', '-14'], ['offset-y', '4.25', '4'], ['blur', '6.5', '7'],
   ]) {
@@ -1819,7 +2054,7 @@ test('focusing Properties controls reveals clipped geometry and appearance rows 
     assert.equal(document.activeElement, control);
     const row = overlayRect(id);
     assert.ok(row.y >= clip.y && row.y + row.height <= clip.y + clip.height, id);
-    if (control.tagName === 'input') {
+    if (control.tagName === 'input' && control.type !== 'checkbox') {
       assert.equal(control.dataset.editing, 'true');
       assert.equal(parseFloat(control.style['--numeric-top']), row.y);
     }
@@ -1830,7 +2065,7 @@ test('focusing Properties controls reveals clipped geometry and appearance rows 
   const toggle = focusRow('editor-shadow-toggle');
   assert.equal(editor.scene.children[0].cornerRadius, 18);
   assert.ok(element('editor-shadow-blur').disabled);
-  emit(toggle, 'click');
+  changeCheckbox(toggle, true);
   const blur = focusRow('editor-shadow-blur');
   blur.value = '22'; emit(blur, 'input');
   focusRow('editor-property-x');
@@ -1906,6 +2141,33 @@ test('point text sizes to explicit lines, preserves native composition and commi
   assert.equal(surface.dataset.selectedId, node.id, 'an empty placement restores the previous selection');
 });
 
+test('native text editing inherits nested rounded frame clips without replacing the focused textarea', (t) => {
+  const label = { type: 'text', id: 'clipped-label', text: 'Edit', x: 0, y: 0, width: 160, height: 100,
+    fontSize: 24, sizing: 'fixed', fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } };
+  const inner = { type: 'frame', id: 'inner', x: 10, y: 12, width: 80, height: 60, cornerRadius: 60, clipContent: true,
+    transform: { a: 0, b: 1, c: -1, d: 0, tx: 130, ty: 0 }, children: [label] };
+  const outer = { ...inner, id: 'outer', width: 150, height: 130, cornerRadius: 20,
+    transform: { a: 1, b: 0, c: 0, d: 1, tx: 300, ty: 40 }, children: [inner] };
+  const { surface, element, key } = setup(t, [outer]);
+  emit(element('editor-layers').children.find((row) => row.dataset.layerId === label.id), 'click');
+  key('keydown', 'Enter');
+  const input = document.activeElement;
+  assert.equal(input.tagName, 'textarea');
+  const box = input.parent, clipGroup = box.parent;
+  const clips = descendants(surface).filter((node) => node.tagName === 'clipPath' && node.id?.startsWith('editor-text-frame'));
+  assert.equal(clips.length, 2);
+  assert.equal(clipGroup.attributes.get('clip-path'), `url(#${clips[1].id})`);
+  assert.equal(clips[1].attributes.get('clip-path'), `url(#${clips[0].id})`);
+  assert.deepEqual(clips.map((clip) => clip.children[0].attributes.get('transform')),
+    ['matrix(1 0 0 1 300 40)', 'matrix(0 1 -1 0 430 40)']);
+  assert.deepEqual(clips.map((clip) => clip.children[0].attributes.get('rx')), ['20', '30']);
+  input.value = 'Editing'; emit(input, 'input');
+  assert.equal(document.activeElement, input);
+  assert.equal(input.parent, box);
+  emit(input, 'keydown', { key: 'Enter', metaKey: true });
+  assert.ok(clips.every((clip) => !surface.contains(clip)));
+});
+
 test('text inspector edits size and solid fill and restores rectangle controls on selection change', (t) => {
   const { editor, element, key, pointer, surface } = setup(t);
   emit(element('editor-text-tool'), 'click');
@@ -1934,7 +2196,7 @@ test('text inspector edits size and solid fill and restores rectangle controls o
   assert.notDeepEqual(editor.scene.children.at(-1).fill, original.fill);
   key('keydown', 'Escape');
   assert.deepEqual(editor.scene.children.at(-1).fill, original.fill);
-  emit(element('editor-fill-toggle'), 'click');
+  changeCheckbox(element('editor-fill-toggle'), false);
   assert.equal(editor.scene.children.at(-1).fillEnabled, false);
 
   pointer('pointerdown', 170, 155, { shiftKey: true }); pointer('pointerup', 170, 155);
@@ -2183,7 +2445,7 @@ test('nested layer selection resolves canvas outlines and inspector edits throug
   emit(element('editor-layers').children.find((row) => row.dataset.layerId === child.id), 'click', { metaKey: true });
   assert.equal(surface.dataset.selectedId, parent.id, 'a selected descendant is covered by its selected frame');
   assert.equal(surface.dataset.selectedCount, '1');
-  for (const id of ['editor-fill-toggle', 'editor-fill-paint', 'editor-stroke-toggle', 'editor-shadow-toggle', 'editor-property-cornerRadius']) {
+  for (const id of ['editor-fill-toggle', 'editor-fill-paint', 'editor-stroke-toggle', 'editor-shadow-toggle']) {
     assert.equal(element(id).hidden, true, `${id} is absent from frame properties`);
   }
   const beforeChild = structuredClone(editor.scene.children[0].children[0]);
@@ -2191,6 +2453,69 @@ test('nested layer selection resolves canvas outlines and inspector edits throug
   width.focus(); width.value = '150'; emit(width, 'input'); emit(width, 'keydown', { key: 'Enter' });
   assert.equal(editor.scene.children[0].width, 150);
   assert.deepEqual(editor.scene.children[0].children[0], beforeChild, 'frame dimensions do not resize contents');
+});
+
+test('a frame remembers its radius and records one history step for each checkbox or label activation', (t) => {
+  const { editor, surface, pointer, select, element, key } = treeFixture(t);
+  select('frame');
+  const frame = () => editor.scene.children.find((node) => node.id === 'frame');
+  const radius = element('editor-property-cornerRadius');
+  const clip = element('editor-frame-clip-content');
+  assert.equal(clip.type, 'checkbox');
+  assert.equal(clip.parent.tagName, 'label');
+  assert.equal(clip.parent.textContent, 'Clip content');
+  assert.equal(clip.checked, false);
+  radius.focus(); radius.value = '18'; emit(radius, 'input'); emit(radius, 'keydown', { key: 'Enter' });
+  assert.equal(frame().cornerRadius, 18);
+  assert.equal(frame().clipContent, undefined);
+
+  clip.focus();
+  function checkbox(checked) {
+    const layers = editor.overlay.layers;
+    const box = layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'ui-frame-clip-content');
+    assert.ok(box && box.width > 0, 'the inspector paints the checkbox in both states');
+    assert.equal(box.width, box.height);
+    assert.ok(box.fill?.color.a > 0 || box.stroke?.paint.color.a > 0, 'the indicator remains visible even when unchecked');
+    const label = layers.flatMap((layer) => layer.labels).find((item) => item.text === 'Clip content');
+    assert.ok(label.x > box.x + box.width);
+    assert.ok(label.y >= box.y && label.y <= box.y + box.height);
+    const check = layers.flatMap((layer) => layer.icons).find((icon) => icon.source === iconCatalog.check
+      && icon.x >= box.x && icon.x + icon.width <= box.x + box.width
+      && icon.y >= box.y && icon.y + icon.height <= box.y + box.height);
+    assert.equal(!!check, checked);
+    assert.equal(clip.checked, checked);
+    return { box, label };
+  }
+  const { box } = checkbox(false);
+  const click = (x, y) => { pointer('pointerdown', x, y); pointer('pointerup', x, y); };
+  surface.focus();
+  click(box.x + box.width / 2, box.y + box.height / 2);
+  assert.equal(frame().clipContent, true);
+  assert.equal(document.activeElement, clip);
+  const { label } = checkbox(true);
+  surface.focus();
+  click(label.x + 3, label.y);
+  assert.equal(frame().clipContent, false);
+  assert.equal(document.activeElement, clip);
+  checkbox(false);
+  clip.checked = true; emit(clip, 'change');
+  assert.equal(frame().clipContent, true);
+  checkbox(true);
+  assert.equal(frame().cornerRadius, 18);
+  key('keydown', 'z', { metaKey: true });
+  checkbox(false);
+  key('keydown', 'z', { metaKey: true });
+  checkbox(true);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(frame().clipContent, undefined);
+  checkbox(false);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(frame().cornerRadius, undefined);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(frame().cornerRadius, 18);
+  select('a');
+  assert.equal(clip.hidden, true);
+  assert.equal(clip.disabled, true);
 });
 
 test('nested text editing places the native input in world coordinates and retains its parent', (t) => {
@@ -2423,7 +2748,8 @@ test('Unframe shortcut promotes one rotated child and presents its world geometr
   const frame = reparentFrame('unframe-parent', [child], { a: 0, b: 1, c: -1, d: 0, tx: 500, ty: 100 });
   const { editor, select, surface, element, key } = treeFixture(t, [frame]);
   select(frame.id);
-  assert.equal(element('editor-property-cornerRadius').hidden, true);
+  assert.equal(element('editor-property-cornerRadius').value, '0');
+  assert.equal(element('editor-frame-clip-content').hidden, false);
   const event = key('keydown', 'G', { ctrlKey: true, shiftKey: true });
   assert.equal(event.defaultPrevented, true);
   assert.equal(surface.dataset.selectedId, child.id);
@@ -2433,6 +2759,7 @@ test('Unframe shortcut promotes one rotated child and presents its world geometr
   assert.equal(element('editor-property-rotation').value, '90');
   assert.equal(element('editor-property-cornerRadius').hidden, false);
   assert.equal(element('editor-property-cornerRadius').value, '8');
+  assert.equal(element('editor-frame-clip-content').hidden, true);
   const outline = descendants(surface).find((node) => node.attributes.get('data-selection-node') === child.id);
   assert.equal(outline.attributes.get('points'), '480,110 480,150 450,150 450,110');
 });

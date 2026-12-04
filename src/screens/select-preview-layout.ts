@@ -1,5 +1,6 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import { comparisonPage, layoutComparisonGrid, layoutSpecimen } from './comparison-grid-layout.ts';
+import { componentPreviewContent } from '../app-layout.ts';
+import { layoutComparisonGrid, layoutSpecimen } from './comparison-grid-layout.ts';
 
 export const SELECT_PREVIEW_VARIANTS = ['text', 'icon-text'] as const;
 export const SELECT_PREVIEW_STATES = ['default', 'hover', 'focus', 'disabled'] as const;
@@ -10,16 +11,15 @@ export type SelectPreviewVariant = typeof SELECT_PREVIEW_VARIANTS[number];
 export type SelectPreviewState = typeof SELECT_PREVIEW_STATES[number];
 
 type SelectPreviewMeasurements = {
-  titleHeight: number;
   rowLabelWidth: number;
   columnLabelWidth: number;
   specimen: Pick<Rect, 'width' | 'height'>;
 };
 
 export function layoutSelectPreview(viewport: Rect, offset: Point, measured: SelectPreviewMeasurements) {
-  const page = comparisonPage(viewport, measured.titleHeight);
+  const page = componentPreviewContent(viewport);
   const { specimen } = measured;
-  const grid = layoutComparisonGrid(viewport, offset, page, page.margin + page.titleHeight + 20, {
+  const grid = layoutComparisonGrid(viewport, offset, page, page.margin, {
     columns: SELECT_PREVIEW_VARIANTS, rows: SELECT_PREVIEW_STATES, labels: SELECT_PREVIEW_LABELS,
     rowLabelWidth: measured.rowLabelWidth, columnLabelWidth: measured.columnLabelWidth, specimen,
   });

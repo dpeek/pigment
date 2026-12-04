@@ -2,15 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutIconEditor, iconPointToScreen, draggedIconPoint } from '../src/screens/icon-editor-layout.ts';
 import { layoutScreenNavigation } from '../src/app-layout.ts';
+import { layoutEditorTopChrome } from '../src/editor/top-chrome-layout.ts';
 import { resetTypography, updateTypography } from '../src/ui/typography.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { MAX_ZOOM, MIN_ZOOM, worldToScreen } from '../src/core/camera.ts';
 
 test('the full icon canvas keeps its initial artboard fit clear of floating chrome', () => {
   const viewBox = { x: -3, y: 4, width: 24, height: 24 };
-  for (const [width, height] of [[320, 568], [552, 720], [704, 805], [1280, 720], [1920, 1080]]) {
+  for (const [width, height] of [[260, 568], [320, 568], [559, 720], [560, 720], [704, 805], [1280, 720], [1920, 1080]]) {
     const current = layoutIconEditor(width, height, viewBox);
     const expanded = layoutIconEditor(width, height, viewBox, false, { previewExpansion: 1, appearanceExpansion: 1 });
+    const sceneEditor = layoutEditorTopChrome(width, height);
     const margin = width <= 420 ? 8 : 16;
     assert.equal(current.viewport.x, 0);
     assert.deepEqual(current.body, current.viewport);
@@ -20,43 +22,63 @@ test('the full icon canvas keeps its initial artboard fit clear of floating chro
     assert.ok(current.artboard.x >= current.fitBounds.x);
     assert.ok(current.artboard.x + current.artboard.width <= current.fitBounds.x + current.fitBounds.width);
     assert.ok(current.artboard.y >= current.header.y + current.header.height);
-    assert.ok(current.artboard.y + current.artboard.height <= current.toolbar.panel.y - 12);
     assert.equal(current.artboard.x + current.artboard.width / 2, current.fitBounds.x + current.fitBounds.width / 2);
     const [modes, actions] = current.toolbar.panels;
+    if (width < 560) {
+      assert.ok(current.artboard.y + current.artboard.height <= modes.y - 12);
+      assert.ok(current.artboard.x + current.artboard.width <= actions.x - 12);
+    } else {
+      assert.ok(current.artboard.y + current.artboard.height <= current.toolbar.panel.y - 12);
+    }
     assert.equal(modes.x, current.toolbarFrame.x);
     assert.ok(Math.abs(actions.x + actions.width - current.toolbarFrame.x - current.toolbarFrame.width) < 1e-9);
     assert.equal(modes.y + modes.height, current.toolbarFrame.y + current.toolbarFrame.height);
     assert.equal(actions.y + actions.height, current.toolbarFrame.y + current.toolbarFrame.height);
-    assert.equal(current.toolbarFrame.x, margin);
-    if (width >= 552) assert.equal(current.toolbarFrame.x + current.toolbarFrame.width, expanded.previewPanel.panel.x - 8);
-    else assert.equal(current.toolbarFrame.x + current.toolbarFrame.width, width - margin);
+    assert.deepEqual(current.toolbarFrame, sceneEditor.toolbarFrame);
+    assert.equal(current.toolbarFrame.x + current.toolbarFrame.width, width - margin);
     assert.ok(modes.x + modes.width < actions.x);
     for (const button of current.toolbar.buttons) {
       assert.ok(button.x >= 0 && button.x + button.width <= width);
-      assert.ok(button.y >= current.fitBounds.y + current.fitBounds.height);
+      if (width >= 560) assert.ok(button.y >= current.fitBounds.y + current.fitBounds.height);
       assert.ok(button.y + button.height <= height);
       assert.ok(button.hitBounds.x >= current.toolbarFrame.x - 1e-9);
       assert.ok(button.hitBounds.x + button.hitBounds.width <= current.toolbarFrame.x + current.toolbarFrame.width + 1e-9);
     }
     const navigation = layoutScreenNavigation(width, height, current.toolbarFrame, true).bounds;
     assert.deepEqual(current.navigation, navigation);
+    const zoom = current.zoomToolbar.panel;
+    assert.equal(zoom.x + zoom.width, width - margin);
+    assert.equal(expanded.previewPanel.panel.y, zoom.y + zoom.height + 8);
     for (const [key, contentHeight] of [['previewPanel', 80], ['appearancePanel', 112]]) {
-      const { panel, header, body, clip } = expanded[key];
+      const { panel, popover, header, body, clip } = expanded[key];
       assert.equal(panel.x + panel.width, width - margin);
-      assert.equal(panel.width, width < 552 ? 160 : 276);
+      if (width < 560) {
+        assert.deepEqual(panel, current[key].panel);
+        assert.equal(popover.x + popover.width + 8, panel.x);
+        assert.equal(popover.width, Math.min(276, panel.x - margin - 8));
+        assert.ok(popover.y >= zoom.y + zoom.height + 8);
+        assert.ok(popover.y + popover.height + 8 <= actions.y);
+      } else {
+        assert.equal(popover, undefined);
+        assert.equal(panel.x, sceneEditor.panelViewport.x);
+        assert.equal(panel.width, sceneEditor.panelViewport.width);
+      }
+      assert.ok(panel.y + panel.height + 8 <= actions.y);
       assert.equal(header.x, panel.x + 2);
       assert.equal(header.y, panel.y + 2);
       assert.equal(header.width, panel.width - 4);
       assert.equal(header.height, 32);
-      assert.equal(body.x, header.x);
-      assert.equal(body.width, header.width);
-      assert.equal(body.y, header.y + header.height + 4);
+      const surface = popover ?? panel;
+      assert.equal(body.x, surface.x + 2);
+      assert.equal(body.width, surface.width - 4);
+      assert.equal(body.y, surface.y + 2 + header.height + 4);
       assert.equal(body.height, contentHeight);
-      assert.equal(body.y + body.height + 2, panel.y + panel.height);
+      assert.equal(body.y + body.height + 2, surface.y + surface.height);
       assert.deepEqual(clip, body);
       assert.ok(panel.y >= navigation.y + navigation.height || panel.x >= navigation.x + navigation.width + 8);
       const resting = current[key].panel;
       assert.equal(resting.width, width < 560 ? resting.height : panel.width);
+      assert.equal(resting.x + resting.width, panel.x + panel.width);
       assert.ok(current.fitBounds.x + current.fitBounds.width <= resting.x - 12 || current.fitBounds.y >= resting.y + resting.height + 12,
         'the fitted artboard clears the resting panels');
     }
@@ -157,7 +179,7 @@ test('icon zoom stays clear of contextual navigation, inspectors and bottom tool
             assert.ok(bounds.width >= 0 && bounds.height >= 0 && bounds.x >= 0 && bounds.y >= 0);
             assert.ok(bounds.x + bounds.width <= width + 1e-9 && bounds.y + bounds.height <= height + 1e-9);
           }
-          if (width < 552 && panel.height > 0 && current.previewPanel.panel.height > 0) {
+          if (panel.height > 0 && current.previewPanel.panel.height > 0) {
             assert.ok(current.previewPanel.panel.y >= panel.y + panel.height + 8 - 1e-9);
           }
         }
@@ -168,19 +190,38 @@ test('icon zoom stays clear of contextual navigation, inspectors and bottom tool
 
 test('contextual handle modes share a fitted toolbar without moving the artboard', () => {
   const viewBox = { x: 0, y: 0, width: 24, height: 24 };
-  for (const [width, height] of [[320, 568], [704, 805], [1280, 720]]) {
+  for (const [width, height] of [[320, 568], [559, 720], [560, 720], [704, 805], [1280, 720]]) {
     const normal = layoutIconEditor(width, height, viewBox);
     const modes = layoutIconEditor(width, height, viewBox, true);
     assert.deepEqual(modes.artboard, normal.artboard);
     assert.deepEqual(modes.toolbar.buttons.map((button) => button.action), [
       'select', 'pen', 'snap', 'handles-free', 'handles-aligned', 'handles-mirrored', 'delete', 'undo', 'redo', 'reset',
     ]);
-    let end = 0;
-    for (const button of modes.toolbar.buttons) {
-      assert.ok(button.x >= end);
-      assert.ok(button.x + button.width <= width);
-      assert.ok(button.width > 0 && button.height > 0);
-      end = button.x + button.width;
+    for (const [index, panel] of modes.toolbar.panels.entries()) {
+      const group = index === 0 ? modes.toolbar.buttons.slice(0, 3) : modes.toolbar.buttons.slice(3);
+      const [first] = group;
+      const compact = width < 560;
+      const vertical = compact && index === 1;
+      let end = vertical ? panel.y : panel.x;
+      for (const button of group) {
+        assert.ok(button.x + button.width <= width);
+        assert.ok(button.width > 0 && button.height > 0);
+        assert.equal(button.width, button.height);
+        if (compact) assert.equal(button.width, 32);
+        if (vertical) {
+          assert.equal(button.x, first.x);
+          assert.ok(button.y >= end);
+          assert.equal(button.hitBounds.x, panel.x);
+          assert.equal(button.hitBounds.width, panel.width);
+          end = button.y + button.height;
+        } else {
+          assert.equal(button.y, first.y);
+          assert.ok(button.x >= end);
+          assert.equal(button.hitBounds.y, panel.y);
+          assert.equal(button.hitBounds.height, panel.height);
+          end = button.x + button.width;
+        }
+      }
     }
   }
 });
@@ -189,30 +230,39 @@ test('selection availability and accordion animation never move the fitted artbo
   const viewBox = { x: 0, y: 0, width: 24, height: 24 };
   for (const [width, height] of [[320, 568], [704, 805], [1280, 720], [320, 240]]) {
     const open = layoutIconEditor(width, height, viewBox, true, { previewExpansion: 1, appearanceExpansion: 1 });
+    const availability = { select: true, pen: true, snap: true, reset: true };
+    const fewerActions = layoutIconEditor(width, height, viewBox, true, { availability, previewExpansion: 1, appearanceExpansion: 1 });
     assert.ok(open.artboard.width > 0 && open.artboard.height > 0);
+    for (const layout of [open, fewerActions]) {
+      const [modes, actions] = layout.toolbar.panels;
+      for (const { panel } of [layout.previewPanel, layout.appearancePanel]) {
+        assert.ok(panel.y + panel.height + 8 <= actions.y + 1e-9);
+        assert.ok(panel.x >= modes.x + modes.width || panel.y + panel.height + 8 <= modes.y + 1e-9);
+      }
+    }
     for (const previewExpansion of [0, 0.4, 1]) {
       for (const appearanceExpansion of [0, 0.6, 1]) {
         for (const showAppearance of [false, true]) {
           const current = layoutIconEditor(width, height, viewBox, true, {
-            availability: { select: true, pen: true, snap: true, reset: true },
-            previewExpansion, appearanceExpansion, showAppearance,
+            availability, previewExpansion, appearanceExpansion, showAppearance,
           });
           assert.deepEqual(current.artboard, open.artboard);
           assert.deepEqual(current.body, open.body);
           assert.deepEqual(current.fitBounds, open.fitBounds);
           assert.deepEqual(current.toolbarFrame, open.toolbarFrame);
           assert.equal(current.scale, open.scale);
-          assert.deepEqual(current.previewTile, open.previewTile);
-          assert.equal(current.appearance.width, open.appearance.width);
-          assert.equal(current.appearance.height, open.appearance.height);
-          assert.ok(current.previewPanel.clip.height <= open.previewPanel.clip.height);
-          assert.ok(current.appearancePanel.clip.height <= open.appearancePanel.clip.height);
+          assert.deepEqual(current.previewTile, fewerActions.previewTile);
+          assert.equal(current.appearance.width, fewerActions.appearance.width);
+          assert.equal(current.appearance.height, fewerActions.appearance.height);
+          assert.ok(current.previewPanel.clip.height <= fewerActions.previewPanel.clip.height);
+          assert.ok(current.appearancePanel.clip.height <= fewerActions.appearancePanel.clip.height);
           assert.deepEqual(current.toolbar.buttons.map(({ action }) => action), ['select', 'pen', 'snap', 'reset']);
           const [modes, actions] = current.toolbar.panels;
           assert.equal(modes.x, current.toolbarFrame.x);
           assert.ok(Math.abs(actions.x + actions.width - current.toolbarFrame.x - current.toolbarFrame.width) < 1e-9);
           for (const inspector of [current.previewPanel, current.appearancePanel]) {
-            if (inspector.clip.height > 0) assert.ok(inspector.clip.y + inspector.clip.height <= inspector.panel.y + inspector.panel.height - 2 + 1e-9);
+            const surface = inspector.popover ?? inspector.panel;
+            if (inspector.clip.height > 0) assert.ok(inspector.clip.y + inspector.clip.height <= surface.y + surface.height - 2 + 1e-9);
           }
           if (!showAppearance) {
             assert.equal(current.appearancePanel.panel.height, 0);
@@ -241,7 +291,11 @@ test('icon editor header clears the app toolbar at enlarged typography sizes', (
       const preview = current.previewPanel.panel;
       assert.ok(preview.y >= navigation.y + navigation.height || preview.x >= navigation.x + navigation.width + 8);
       assert.ok(current.artboard.y >= current.header.height);
-      assert.ok(current.artboard.y + current.artboard.height <= current.toolbar.panel.y - 12 + 1e-9);
+      if (width < 560) {
+        const [modes, actions] = current.toolbar.panels;
+        assert.ok(current.artboard.y + current.artboard.height <= modes.y - 12 + 1e-9);
+        assert.ok(current.artboard.x + current.artboard.width <= actions.x - 12 + 1e-9);
+      } else assert.ok(current.artboard.y + current.artboard.height <= current.toolbar.panel.y - 12 + 1e-9);
     }
   }
 });

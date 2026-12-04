@@ -1,14 +1,13 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { containsPoint } from './toolbar-layout.ts';
-import { layoutAccordionWidth } from '../ui/accordion-layout.ts';
-import { layoutEditorPanels, layoutEditorPanelHeader, layoutEditorPanelBody, measureEditorPanelHeight, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
-import { layoutScrollContainer } from '../ui/scroll-container.ts';
+import { layoutEditorDisclosure, layoutEditorPanels, layoutEditorPanelScroll, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
 
 export { LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 
 export type LayersLayout = {
   panel: Rect;
+  popover?: Rect;
   header: Rect;
   scroll: ScrollContainer;
   rowClip: Rect;
@@ -17,16 +16,16 @@ export type LayersLayout = {
 };
 
 /** First sidebar panel with a fixed heading above its clipped row viewport. */
-export function layoutLayers(viewportWidth: number, viewportHeight: number, rowCount: number, offset: number, expansion: number | boolean = 1): LayersLayout {
+export function layoutLayers(viewportWidth: number, viewportHeight: number, rowCount: number, offset: number,
+  expansion: number | boolean = 1, panelViewport?: Rect): LayersLayout {
   const contentHeight = Math.max(0, rowCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
-  const { layers, openLayersHeight } = layoutEditorPanels(viewportWidth, viewportHeight, rowCount, Infinity, expansion);
-  const closedSize = Math.min(measureEditorPanelHeight(0, false), openLayersHeight);
-  const panel = layoutAccordionWidth(layers, viewportWidth, Number(expansion), closedSize);
-  const header = layoutEditorPanelHeader(panel);
-  const viewport = layoutEditorPanelBody(expansion ? { ...layers, height: openLayersHeight } : layers);
-  const scroll = layoutScrollContainer(viewport, contentHeight, offset);
-  const rowClip = layoutEditorPanelBody(panel);
-  return { panel, header, scroll, rowClip, rowsWidth: Math.max(0, viewport.width - (scroll.track ? 12 : 0)), rowCount };
+  const { layers, openLayersHeight, popoverViewport } = layoutEditorPanels(viewportWidth, viewportHeight, rowCount, Infinity, expansion, panelViewport);
+  const openPanel = popoverViewport ? layers : { ...layers, height: openLayersHeight };
+  const { panel, header, popover, viewport: openViewport, body: rowClip } =
+    layoutEditorDisclosure(openPanel, Number(expansion), openLayersHeight, popoverViewport);
+  const viewport = expansion ? openViewport : rowClip;
+  const { scroll, contentWidth: rowsWidth } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!popoverViewport);
+  return { panel, popover, header, scroll, rowClip, rowsWidth, rowCount };
 }
 
 /** Keep the scrollbar gutter out of the revealed part of the rows. */

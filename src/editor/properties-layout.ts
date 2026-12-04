@@ -2,15 +2,13 @@ import type { Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import type { LayoutNode, LayoutResult } from '../core/layout.ts';
 import { layoutNumericField } from '../ui/numeric-field-layout.ts';
-import { layoutAccordionWidth } from '../ui/accordion-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
 import { TEXT_SIZING_MODES } from '../scene.ts';
 import type { SceneNode } from '../scene.ts';
 import { GEOMETRY_PROPERTIES, RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
 import type { NodeProperty } from './properties.ts';
 import type { AppearanceTarget, ShadowDimension } from './appearance.ts';
-import { layoutEditorPanelBody, layoutEditorPanelHeader, layoutEditorPanels, measureEditorPanelHeight } from './panel-layout.ts';
-import { layoutScrollContainer } from '../ui/scroll-container.ts';
+import { layoutEditorDisclosure, layoutEditorPanels, layoutEditorPanelScroll, measureEditorPanelHeight } from './panel-layout.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
 import { inspectorLabelStyle } from '../ui/typography.ts';
 
@@ -24,13 +22,15 @@ function geometry(type: SceneNode['type']): LayoutNode {
     row([propertyBox('width'), propertyBox('height')], { width: 'fill', gap: GAP }),
     ...(type === 'text' ? [row(TEXT_SIZING_MODES.map((mode) =>
       box(`sizing-${mode}`, { width: 'fill', height: FIELD_HEIGHT })), { width: 'fill', gap: 4 })] : []),
-    propertyBox('rotation'),
+    type === 'rect' || type === 'frame'
+      ? row([propertyBox('rotation'), propertyBox('cornerRadius')], { width: 'fill', gap: GAP })
+      : propertyBox('rotation'),
     ...(type === 'text' ? [
       box('font-selector', { width: 'fill', height: resolveSelectSize(inspectorLabelStyle).height }),
       propertyBox('fontWeight'),
       row([propertyBox('fontSize'), propertyBox('lineHeight')], { width: 'fill', gap: GAP }),
     ] : []),
-    ...(type === 'rect' ? [propertyBox('cornerRadius')] : []),
+    ...(type === 'frame' ? [box('clip-content', { width: 'fill', height: FIELD_HEIGHT })] : []),
   ], { id: 'geometry', width: 'fill', gap: GAP });
 }
 
@@ -91,7 +91,7 @@ function propertiesContent(type: PropertiesType): LayoutNode {
 }
 
 function propertyFields(result: LayoutResult, type: SceneNode['type']): PropertyFieldLayout[] {
-  const properties = type === 'rect' ? RECT_PROPERTIES : type === 'text' ? TEXT_PROPERTIES : GEOMETRY_PROPERTIES;
+  const properties = type === 'rect' || type === 'frame' ? RECT_PROPERTIES : type === 'text' ? TEXT_PROPERTIES : GEOMETRY_PROPERTIES;
   return properties.map((property) => ({
     property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds, 'start',
       property === 'fontWeight' ? 56 : undefined),
@@ -110,23 +110,17 @@ function paintBounds(result: LayoutResult, target: AppearanceTarget): PaintSecti
 /** Panel anchoring and scrolling wrap the pure content layout. */
 export function layoutPropertiesPanel(
   viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3, type: PropertiesType = 'rect',
-  expanded = true, layersExpansion: number | boolean = 1, expansion = Number(expanded),
+  expanded = true, layersExpansion: number | boolean = 1, expansion = Number(expanded), panelViewport?: Rect,
 ) {
   const tree = expanded || expansion > 0 ? propertiesContent(type) : undefined;
   const contentHeight = tree ? measureLayout(tree).height : 0;
   const desiredHeight = measureEditorPanelHeight(contentHeight, !!tree);
-  const openPanel = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, desiredHeight, layersExpansion).detail;
-  const closedHeight = Math.min(openPanel.height, measureEditorPanelHeight(0, false));
-  const panel = layoutAccordionWidth({ ...openPanel, height: closedHeight + (openPanel.height - closedHeight) * expansion },
-    viewportWidth, expansion, closedHeight);
-  const header = layoutEditorPanelHeader(panel);
-  // Preserve control widths, scroll position and scrollbar geometry as the body is revealed.
-  const viewport = layoutEditorPanelBody(openPanel);
-  const scroll = layoutScrollContainer(viewport, contentHeight, offset);
-  const width = Math.max(0, viewport.width - (scroll.track ? 12 : 0));
+  const { detail, popoverViewport } = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, desiredHeight, layersExpansion, panelViewport);
+  const { panel, header, popover, viewport } = layoutEditorDisclosure(detail, expansion, desiredHeight, popoverViewport);
+  const { scroll, contentWidth: width } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!popoverViewport);
   const clip = { ...viewport, width };
   const appearance: PaintControlsLayout = { bounds: clip, sections: {} };
-  if (!tree) return { panel, header, fields: [], sizing: [], iconSelector: undefined, fontSelector: undefined, appearance, clip, scroll };
+  if (!tree) return { panel, header, popover, fields: [], sizing: [], clipContent: undefined, iconSelector: undefined, fontSelector: undefined, appearance, clip, scroll };
   const content = layout(tree, { x: viewport.x, y: viewport.y - scroll.offset, width, height: contentHeight });
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
   appearance.bounds = findLayout(content, 'appearance').bounds;
@@ -142,10 +136,11 @@ export function layoutPropertiesPanel(
     appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };
   }
   const sizing = type === 'text' ? TEXT_SIZING_MODES.map((mode) => ({ mode, bounds: findLayout(content, `sizing-${mode}`).bounds })) : [];
+  const clipContent = type === 'frame' ? findLayout(content, 'clip-content').bounds : undefined;
   const iconSelector = type === 'icon' ? findLayout(content, 'icon-selector').bounds : undefined;
   const fontSelector = type === 'text' ? findLayout(content, 'font-selector').bounds : undefined;
   const fields = type === 'canvas' ? [] : propertyFields(content, type);
-  return { panel, header, fields, sizing, iconSelector, fontSelector, appearance, clip, scroll };
+  return { panel, header, popover, fields, sizing, clipContent, iconSelector, fontSelector, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */

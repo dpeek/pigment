@@ -1,11 +1,11 @@
 import type { Color } from '../core/color';
 import type { Rect } from '../core/geometry';
-import type { Paint } from '../core/paint';
+import type { RectFill } from '../core/paint';
 import type { UiRect } from '../ui';
 
-export function paintSwatch(id: string, bounds: Rect, paint: Paint, cornerRadius = 2, tint?: Color): UiRect {
+export function paintSwatch(id: string, bounds: Rect, paint: RectFill, cornerRadius = 2, tint?: Color): UiRect {
   // A compact material preview keeps glass identifiable without refracting the inspector.
-  const fill: Paint = paint.type === 'liquid-glass' ? {
+  const fill: RectFill = paint.type === 'liquid-glass' ? {
     type: 'linear-gradient', start: { x: 0, y: 0 }, end: { x: bounds.width, y: bounds.height },
     colors: [
       { r: 0.8 + paint.color.r * 0.2, g: 0.8 + paint.color.g * 0.2, b: 0.8 + paint.color.b * 0.2, a: paint.color.a },

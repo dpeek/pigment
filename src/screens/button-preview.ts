@@ -1,7 +1,7 @@
 import type { Rect } from '../core/geometry.ts';
 import type { Motion } from '../core/motion.ts';
 import { iconCatalog } from '../icons/index.ts';
-import { fontMetricsRevision, measureFontBox } from '../text-metrics.ts';
+import { fontMetricsRevision } from '../text-metrics.ts';
 import { themeRevision } from '../theme.ts';
 import type { TextLabel, UiOverlay, UiRect } from '../ui.ts';
 import { measureButton, renderButton } from '../ui/button.ts';
@@ -10,7 +10,7 @@ import type { ButtonSize } from '../ui/button-size.ts';
 import { metricsRevision } from '../ui/metrics.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
 import { measureText } from '../ui/text.ts';
-import { inspectorLabelStyle, resolveTextStyle, typographyRevision } from '../ui/typography.ts';
+import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { createButtonPreviewControls } from './button-preview-controls.ts';
 import { DEFAULT_COMPARISON, DIMENSION_LABELS, VALUE_LABELS, fixedDimension, layoutButtonPreview } from './button-preview-layout.ts';
@@ -26,13 +26,12 @@ const states: Record<ButtonExampleState, ButtonState> = {
 };
 
 function measureExamples() {
-  const titleFont = resolveTextStyle('title').font;
   const variants = (size: ButtonSize) => ({
     icon: measureButton({ ...content.icon, size }), text: measureButton({ ...content.text, size }),
     'icon-text': measureButton({ ...content['icon-text'], size }),
   });
   return {
-    titleFont, titleHeight: measureFontBox(titleFont).capHeight, controlHeight: resolveSelectSize(inspectorLabelStyle).height,
+    controlHeight: resolveSelectSize(inspectorLabelStyle).height,
     buttons: { small: variants('small'), medium: variants('medium'), large: variants('large') },
     labelWidths: Object.fromEntries(Object.entries(VALUE_LABELS).map(([key, label]) => [key, measureText(label, inspectorLabelStyle.font)])) as Record<ButtonValue, number>,
   };
@@ -59,7 +58,7 @@ function renderMatrix(matrix: Matrix, comparison: ButtonComparison, measurements
     rectangles.push(...drawing.rectangles);
     labels.push(...drawing.labels); icons.push(...drawing.icons);
   }
-  return renderComparisonGrid(matrix, 'Button', DIMENSION_LABELS[comparison.rows], measurements.titleFont, { rectangles, labels, icons });
+  return renderComparisonGrid(matrix, 'button', DIMENSION_LABELS[comparison.rows], { rectangles, labels, icons });
 }
 
 export function createButtonPreview(surface: HTMLElement, viewportBounds: () => Rect, motion?: Motion) {

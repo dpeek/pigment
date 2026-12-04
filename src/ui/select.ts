@@ -199,7 +199,10 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
     if (event.ctrlKey || event.metaKey) { close(); return; }
     if (event.altKey && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const navigation = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp'];
-    if (event.key === 'Escape') close();
+    if (event.key === 'Escape') {
+      if (!opened) return;
+      close();
+    }
     else if (event.key === 'Enter' || event.key === ' ' && (!search || Date.now() - searchTime > 700)) {
       if (opened) commit(active); else open();
     } else if (navigation.includes(event.key)) {

@@ -1,4 +1,5 @@
 import type { LiquidGlassPaint, SolidPaint } from '../src/core/paint';
+import type { Camera } from '../src/core/camera';
 import { createRenderer } from '../src/renderer';
 import type { RectNode, SceneNode } from '../src/scene';
 import { sizeTextNode } from '../src/text-layout';
@@ -18,8 +19,8 @@ export async function verifyGlassRendering(): Promise<void> {
     const errors: string[] = [];
     const renderer = await createRenderer(canvas, (error) => errors.push(error.message), { pixelRatio });
     try {
-      const capture = async (children: SceneNode[]): Promise<ImageData> => {
-        renderer.render({ background: solid(0.05, 0.07, 0.1), children });
+      const capture = async (children: SceneNode[], camera?: Camera): Promise<ImageData> => {
+        renderer.render({ background: solid(0.05, 0.07, 0.1), children }, undefined, camera);
         await renderer.whenIdle();
         const context = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')!;
         context.drawImage(canvas, 0, 0);
@@ -145,6 +146,74 @@ export async function verifyGlassRendering(): Promise<void> {
         if (frostContrast >= sharpContrast * 0.85) {
           throw new Error(`Glass (${pixelRatio}×): frost retained sharp channel ${channel} detail (${frostContrast}/${sharpContrast})`);
         }
+      }
+
+      // A single glyph stem should soften into one continuous band at high zoom.
+      // Detached bright peaks to either side look like copies of the lettering.
+      const black = rectangle('black', 0, 0, 240, 180, solid(0, 0, 0));
+      const stem = rectangle('stem', 119.5, 0, 1, 180, solid(1, 1, 1));
+      for (const [kind, blur] of [['fill', 5], ['fill', 12], ['stroke', 5]] as const) {
+        const paint = { ...clearPaint, refraction: 0, blur };
+        const lens = kind === 'fill' ? { ...card, fill: paint } : { ...card, fill: undefined, stroke: { width: 16, paint } };
+        // Put the center of the image in the fill or the middle of the top stroke.
+        const camera = { zoom: 2, x: -120, y: kind === 'fill' ? -90 : 34 };
+        const image = await capture([black, stem, lens], camera);
+        if (kind === 'stroke') {
+          assertPixel('glass stroke blurred the uncovered stem', image, 120, 130, ([r]) => r >= 250);
+        }
+        const row = 4 * (90 * pixelRatio * image.width + 120 * pixelRatio);
+        const intensity = (offset: number) => image.data[row + 4 * offset];
+        if (intensity(0) < 4 || intensity(0) > 120) {
+          throw new Error(`Glass ${kind} (${pixelRatio}×, blur ${blur}): frosted glyph stem disappeared or remained sharp`);
+        }
+        for (const direction of [-1, 1]) {
+          let dimmest = intensity(0);
+          for (let offset = 1; offset <= 2 * blur * camera.zoom * pixelRatio; offset++) {
+            const light = intensity(direction * offset);
+            if (light > dimmest + 4) {
+              throw new Error(`Glass ${kind} (${pixelRatio}×, blur ${blur}): ghost stem ${direction * offset}px from center (${dimmest} to ${light})`);
+            }
+            dimmest = Math.min(dimmest, light);
+          }
+        }
+      }
+
+      // The rolled rim compresses two pairs of bright letter strokes. Compare
+      // with area-averaged pixels from a 4× zoom into the same optical mapping.
+      const stems = [69, 72, 76, 79, 98, 101].map((x, i) =>
+        rectangle(`letter-stem-${i}`, x, 45, 1.25, 70, solid(1, 1, 1)));
+      const letterLens = { ...card, x: 80, y: 42, width: 125, height: 76, cornerRadius: 15,
+        fill: { ...clearPaint, refraction: 14, bevelWidth: 0.08 } };
+      const captureRim = (zoom: number) => capture([black, ...stems, letterLens],
+        { zoom, x: 155 - letterLens.x * zoom, y: 90 - 80 * zoom });
+      const rimPixel = (image: ImageData, x: number, y: number) =>
+        image.data[4 * ((90 * pixelRatio + y) * image.width + 155 * pixelRatio + x)];
+      for (const zoom of [1, 1.5, 2]) {
+        const scale = zoom * pixelRatio;
+        const image = await captureRim(zoom);
+        const reference = await captureRim(zoom * 4);
+        let error = 0, count = 0;
+        for (let y = -Math.floor(3 * scale); y < 3 * scale; y++) {
+          for (let x = 0; x < 5 * scale; x++) {
+            let sum = 0;
+            for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
+              sum += rimPixel(reference, 4 * x + i, 4 * y + j);
+            }
+            error += Math.abs(rimPixel(image, x, y) - sum / 16);
+            count++;
+          }
+        }
+        if (error / count > 27) {
+          throw new Error(`Glass (${pixelRatio}×, zoom ${zoom}): compressed stems alias against the supersampled rim (mean error ${error / count})`);
+        }
+        // The third pair is on the flat portion and should stay crisp and distinct.
+        let strokes = 0, bright = false;
+        for (let x = 16 * scale; x < 24 * scale; x++) {
+          const value = rimPixel(image, x, 0);
+          if (value >= 200 && !bright) { strokes++; bright = true; }
+          if (value <= 40) bright = false;
+        }
+        if (strokes !== 2) throw new Error(`Glass (${pixelRatio}×, zoom ${zoom}): flat interior shows ${strokes} distinct letter stems`);
       }
 
       const stroke: RectNode = { ...card, fill: undefined, stroke: { width: 12, paint: glass } };

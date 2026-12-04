@@ -160,6 +160,17 @@ test('hit testing includes the complete local bounds under rotation, reflection 
   assert.equal(hitTestNode(rect, { x: 60, y: Infinity }), false);
 });
 
+test('overflow hits the outer unclipped frame until an intervening frame clips it', () => {
+  const child = { ...rect, x: 55, y: 5, width: 20, height: 20 };
+  const nested = { type: 'frame', id: 'inner', x: 0, y: 0, width: 30, height: 30,
+    cornerRadius: 10, transform: translation(20, 40), children: [child] };
+  const outer = { ...nested, id: 'outer', transform: translation(100, 60), children: [nested] };
+  const below = { ...rect, x: 160, y: 100, width: 60, height: 40 };
+  const point = { x: 182, y: 113 };
+  assert.equal(pickNode([below, outer], point), outer);
+  assert.equal(pickNode([below, { ...outer, children: [{ ...nested, clipContent: true }] }], point), below);
+});
+
 test('outline interiors and transparent or absent paints select in painter order', () => {
   const gradient = {
     type: 'linear-gradient', start: { x: 0, y: 0 }, end: { x: 100, y: 0 },

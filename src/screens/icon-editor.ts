@@ -26,7 +26,7 @@ import { renderIconTile } from '../ui/icon-tile';
 import { createIconPathAppearance } from './icon-path-appearance';
 import { renderIconPen } from './icon-pen-overlay';
 import { draggedIconPoint, iconPointToScreen, layoutIconEditor } from './icon-editor-layout';
-import type { IconEditorAction } from './icon-editor-layout';
+import type { IconEditorAction, IconEditorPanelLayout } from './icon-editor-layout';
 import { themeColor } from '../theme.ts';
 import type { Motion } from '../core/motion.ts';
 
@@ -57,6 +57,8 @@ type PanGesture = { pointerId: number; start: Point; original: Camera };
 
 const contains = (bounds: Rect, point: Point) => point.x >= bounds.x && point.x <= bounds.x + bounds.width
   && point.y >= bounds.y && point.y <= bounds.y + bounds.height;
+const panelContains = ({ panel, popover }: IconEditorPanelLayout, point: Point) =>
+  contains(panel, point) || !!popover && contains(popover, point);
 const pointKey = (ref: PathPointRef) => `${ref.shapeIndex}:${ref.commandIndex}:${ref.part}`;
 const coordinate = (value: number) => Number(value.toFixed(2)).toString();
 const marqueeBounds = (start: Point, end: Point): Rect => ({
@@ -242,6 +244,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     updateIconGraphic(id, previous.graphic);
     current.selected = previous.selected;
     hover = undefined;
+    refreshSemantics();
   }
 
   for (const action of ACTIONS) {
@@ -253,6 +256,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   }
 
   const toolbar = createActionToolbar(surface, {
+    semanticGroups: toolbarSemantics,
     id: 'icon-editor-toolbar', buttons, layout: () => currentLayout().toolbar, motion,
     activate, defaultAction: 'snap',
   });
@@ -285,6 +289,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       if (commit) record(previous.before);
       else updateIconGraphic(id, previous.before.graphic);
       refreshToolbar();
+      refreshPanels();
     },
   });
 
@@ -296,11 +301,11 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     const shapeIndices = selectedShapes();
     const current = currentLayout();
     const preview = current.previewPanel;
-    previewAccordion.update(active ? preview.header : undefined, preview.header, current.viewport, preview.panel);
+    previewAccordion.update(active ? preview.header : undefined, preview.header, current.viewport, preview.panel, preview.popover);
     previewAccordion.content.setAttribute('aria-label', `Live preview of ${id}`);
     const properties = current.appearancePanel;
     appearance.update({ graphic: graphic(), shapeIndices, bounds: properties.body,
-      panel: properties.panel, header: properties.header, clip: properties.clip,
+      panel: properties.panel, header: properties.header, clip: properties.clip, popover: properties.popover,
       active, busy: !!pan || !!gesture || !!penPress || tool === 'pen', identity: `${id}:${shapeIndices.join(',')}` });
   }
 
@@ -391,7 +396,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       return true;
     }
     const current = currentLayout(), point = pointFromEvent(event);
-    if (contains(current.previewPanel.panel, point) || contains(current.navigation, point)) {
+    if (panelContains(current.previewPanel, point) || contains(current.navigation, point)) {
       for (const control of controls) control.clearHover();
       clearCanvasHover();
       surface.style.cursor = 'default';
@@ -442,7 +447,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   /** The canvas fills the window, with only the visible floating controls intercepting input. */
   function canvasContains(point: Point, current = currentLayout()): boolean {
     return contains(current.body, point) && !contains(current.navigation, point)
-      && !contains(current.previewPanel.panel, point) && !appearance.hit(point)
+      && !panelContains(current.previewPanel, point) && !appearance.hit(point)
       && !toolbar.hit(point) && !zoomToolbar.hit(point);
   }
 
@@ -715,6 +720,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     if (pan || gesture || penPress || appearanceEdit || toolbar.pointerId !== undefined
       || zoomToolbar.pointerId !== undefined || appearance.pointerId !== undefined) return;
     const point = pointFromEvent(event), current = currentLayout();
+    if (appearance.handleWheel(event)) return;
     if (!canvasContains(point, current)) return;
     stopZoom();
     const dx = event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? current.body.width : 1);
@@ -736,14 +742,15 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     if (event.key === 'Alt' && gesture?.kind === 'points') { preview(gesture.latest, true); return; }
     if (event.key === 'Alt' && penPress) { previewPen(penPress.latest, true); return; }
     const target = event.target;
-    if (target instanceof Element && target.closest('input,textarea,[contenteditable=true]')) return;
+    const checkbox = target instanceof Element && target.closest<HTMLInputElement>('input')?.type === 'checkbox';
+    if (!checkbox && target instanceof Element && target.closest('input,textarea,[contenteditable=true]')) return;
     if (appearanceEdit) return;
     if (pan) {
       if (event.key === 'Escape') { event.preventDefault(); finishPan(false); }
       return;
     }
     if ((event.code === 'Space' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey
-      && !(target instanceof Element && target.closest('button'))) {
+      && !checkbox && !(target instanceof Element && target.closest('button'))) {
       if (!gesture && !penPress && toolbar.pointerId === undefined && zoomToolbar.pointerId === undefined) {
         event.preventDefault(); spaceHeld = true; clearCanvasHover(); surface.style.cursor = 'grab';
       }
@@ -765,7 +772,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       else onBack();
       return;
     }
-    if (target instanceof Element && target.closest('#screen-navigation,button:not([data-path-point])')) return;
+    if (checkbox || target instanceof Element && target.closest('#screen-navigation,button:not([data-path-point])')) return;
     if (!gesture && !penPress && !event.altKey && (event.key.toLowerCase() === 'v' || event.key.toLowerCase() === 'p')) {
       event.preventDefault(); activate(event.key.toLowerCase() === 'v' ? 'select' : 'pen'); return;
     }

@@ -1,36 +1,50 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import { box, findLayout, layout, measureLayout, row } from '../core/layout.ts';
+import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { resolveIconButtonSize } from './button-size.ts';
 import { uiMetrics } from './metrics.ts';
 
 type RoundedRect = Rect & { cornerRadius: number };
+export type ToolbarOrientation = 'horizontal' | 'vertical';
+export type ToolbarPanelOrientations = readonly [ToolbarOrientation, ToolbarOrientation];
 export type ActionToolbarButton<Action extends string> = RoundedRect & {
   action: Action;
+  orientation: ToolbarOrientation;
   /** Contiguous interaction cells; the rounded visual bounds stay separate. */
   hitBounds: Rect;
 };
 export type ActionToolbarLayout<Action extends string> = {
   panel: RoundedRect;
+  /** Present when every panel has the same orientation. */
+  orientation?: ToolbarOrientation;
+  /** Left and right group orientations, including groups with no visible actions. */
+  panelOrientations?: ToolbarPanelOrientations;
   /** Separate surfaces share one interaction controller without blocking the gap. */
   panels?: readonly RoundedRect[];
   buttons: ActionToolbarButton<Action>[];
   iconSize: number;
 };
+export type SplitActionToolbarLayout<Action extends string> = ActionToolbarLayout<Action> & {
+  panels: readonly [RoundedRect, RoundedRect];
+  panelOrientations: ToolbarPanelOrientations;
+};
 export type ActionToolbarGroup<Action extends string> = { actions: readonly Action[]; gapBefore: number };
 export type ToolbarCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 export type ActionToolbarFrameOptions<Action extends string> = {
   edge?: 'top' | 'bottom';
+  orientation?: ToolbarOrientation | ToolbarPanelOrientations;
   widths?: Partial<Record<Action, number>>;
   maxScale?: number;
 };
 
 function toolbarContent<Action extends string>(
   groups: readonly ActionToolbarGroup<Action>[], buttonSize: number, scale: number, padding: number,
-  widths: Partial<Record<Action, number>>,
+  widths: Partial<Record<Action, number>>, orientation: ToolbarOrientation = 'horizontal',
 ) {
-  return row(groups.map((group) => row(group.actions.map((action) =>
+  const stack = orientation === 'vertical' ? column : row;
+  const gapEdge = orientation === 'vertical' ? 'top' : 'left';
+  return stack(groups.map((group) => stack(group.actions.map((action) =>
     box(action, { width: (widths[action] ?? buttonSize) * scale, height: buttonSize * scale }),
-  ), { gap: uiMetrics.toolbarGap * scale, padding: { left: group.gapBefore * scale } })), { padding });
+  ), { align: 'center', gap: uiMetrics.toolbarGap * scale, padding: { [gapEdge]: group.gapBefore * scale } })), { align: 'center', padding });
 }
 
 /** Shared floating toolbar geometry, including group spacing and nested corner radii. */
@@ -61,45 +75,49 @@ function cornerPanel(frame: Rect, width: number, height: number, corner: Toolbar
 /** Place a toolbar directly on an already-inset frame, without adding another margin. */
 export function layoutActionToolbarAtCorner<Action extends string>(
   bounds: Rect, groups: readonly ActionToolbarGroup<Action>[], corner: ToolbarCorner,
-  widths: Partial<Record<Action, number>> = {}, maxScale = 1,
+  widths: Partial<Record<Action, number>> = {}, maxScale = 1, orientation: ToolbarOrientation = 'horizontal',
 ): ActionToolbarLayout<Action> {
   const frame = usableFrame(bounds);
   const visible = groups.filter((group) => group.actions.length > 0);
-  if (!visible.length) return { panel: cornerPanel(frame, 0, 0, corner), panels: [], buttons: [], iconSize: 0 };
+  if (!visible.length) return { panel: cornerPanel(frame, 0, 0, corner), orientation, panels: [], buttons: [], iconSize: 0 };
   const { buttonSize, iconSize } = resolveIconButtonSize();
-  const naturalWidth = measureLayout(toolbarContent(visible, buttonSize, 1, uiMetrics.toolbarPadding, widths)).width;
-  const naturalHeight = buttonSize + 2 * uiMetrics.toolbarPadding;
-  const scale = Math.min(scaleLimit(maxScale), frame.width / naturalWidth, frame.height / naturalHeight);
-  const panel = cornerPanel(frame, naturalWidth * scale, naturalHeight * scale, corner);
-  return resolveToolbarLayout(visible, widths, buttonSize, iconSize, scale, uiMetrics.toolbarPadding * scale, panel);
+  const natural = measureLayout(toolbarContent(visible, buttonSize, 1, uiMetrics.toolbarPadding, widths, orientation));
+  const scale = natural.width > 0 ? Math.min(scaleLimit(maxScale), frame.width / natural.width, frame.height / natural.height) : 0;
+  const panel = cornerPanel(frame, natural.width * scale, natural.height * scale, corner);
+  return resolveToolbarLayout(visible, widths, buttonSize, iconSize, scale, uiMetrics.toolbarPadding * scale, panel, orientation);
 }
 
 /** Opposite corners share one scale and leave the space between their hit regions open. */
 export function layoutSplitActionToolbarInFrame<Action extends string>(
   bounds: Rect, left: readonly ActionToolbarGroup<Action>[], right: readonly ActionToolbarGroup<Action>[],
   options: ActionToolbarFrameOptions<Action> = {},
-): ActionToolbarLayout<Action> & { panels: readonly [RoundedRect, RoundedRect] } {
+): SplitActionToolbarLayout<Action> {
   const frame = usableFrame(bounds), edge = options.edge ?? 'bottom', widths = options.widths ?? {};
+  const requested = options.orientation ?? 'horizontal';
+  const panelOrientations: ToolbarPanelOrientations = typeof requested === 'string' ? [requested, requested] : requested;
   const { buttonSize, iconSize } = resolveIconButtonSize();
   const groups = [left.filter((group) => group.actions.length > 0), right.filter((group) => group.actions.length > 0)] as const;
-  const naturalWidths = groups.map((group) => group.length
-    ? measureLayout(toolbarContent(group, buttonSize, 1, uiMetrics.toolbarPadding, widths)).width : 0);
-  const naturalWidth = naturalWidths[0]! + naturalWidths[1]! + (groups[0].length && groups[1].length ? 16 : 0);
-  const naturalHeight = buttonSize + 2 * uiMetrics.toolbarPadding;
-  const scale = naturalWidth > 0 ? Math.min(scaleLimit(options.maxScale ?? 1), frame.width / naturalWidth, frame.height / naturalHeight) : 0;
+  const sizes = groups.map((group, index) => group.length
+    ? measureLayout(toolbarContent(group, buttonSize, 1, uiMetrics.toolbarPadding, widths, panelOrientations[index])) : { width: 0, height: 0 });
+  const naturalWidth = sizes[0]!.width + sizes[1]!.width + (groups[0].length && groups[1].length ? 16 : 0);
+  const naturalHeight = Math.max(sizes[0]!.height, sizes[1]!.height);
+  const scale = naturalWidth > 0 && naturalHeight > 0 ? Math.min(scaleLimit(options.maxScale ?? 1), frame.width / naturalWidth, frame.height / naturalHeight) : 0;
   const parts = groups.map((group, index) => {
-    const partScale = group.length ? scale : 0;
-    const panel = cornerPanel(frame, naturalWidths[index]! * partScale, naturalHeight * partScale,
+    const size = sizes[index]!;
+    const panel = cornerPanel(frame, size.width * scale, size.height * scale,
       `${edge}-${index === 0 ? 'left' : 'right'}`);
-    return resolveToolbarLayout(group, widths, buttonSize, iconSize, partScale, uiMetrics.toolbarPadding * partScale, panel);
+    return resolveToolbarLayout(group, widths, buttonSize, iconSize, scale, uiMetrics.toolbarPadding * scale, panel, panelOrientations[index]);
   });
   const panels = [parts[0]!.panel, parts[1]!.panel] as const;
   const occupied = panels.filter((panel) => panel.width > 0 && panel.height > 0);
-  const panel = occupied.length ? {
-    ...occupied[0]!, x: Math.min(...occupied.map((part) => part.x)),
-    width: Math.max(...occupied.map((part) => part.x + part.width)) - Math.min(...occupied.map((part) => part.x)),
-  } : cornerPanel(frame, 0, 0, `${edge}-left`);
-  return { panel, panels, buttons: parts.flatMap((part) => part.buttons), iconSize: iconSize * scale };
+  let panel = occupied[0] ?? cornerPanel(frame, 0, 0, `${edge}-left`);
+  if (occupied.length === 2) {
+    const right = occupied[1]!;
+    panel = { ...panel, y: Math.min(panel.y, right.y), width: right.x + right.width - panel.x,
+      height: Math.max(panel.height, right.height) };
+  }
+  const orientation = panelOrientations[0] === panelOrientations[1] ? panelOrientations[0] : undefined;
+  return { panel, panels, orientation, panelOrientations, buttons: parts.flatMap((part) => part.buttons), iconSize: iconSize * scale };
 }
 
 export function layoutActionToolbarInBounds<Action extends string>(
@@ -128,7 +146,7 @@ export function layoutActionToolbarInBounds<Action extends string>(
 /** Two bottom-corner surfaces shrink together when their combined width is constrained. */
 export function layoutSplitActionToolbarInBounds<Action extends string>(
   content: Rect, left: readonly ActionToolbarGroup<Action>[], right: readonly ActionToolbarGroup<Action>[],
-): ActionToolbarLayout<Action> & { panels: readonly [RoundedRect, RoundedRect] } {
+): SplitActionToolbarLayout<Action> {
   const margin = Math.min(content.width / 2, content.width <= 420 ? 8 : 16);
   const { buttonSize, iconSize } = resolveIconButtonSize();
   const groups = [left, right] as const;
@@ -151,26 +169,32 @@ export function layoutSplitActionToolbarInBounds<Action extends string>(
   const panels = [parts[0]!.panel, parts[1]!.panel] as const;
   return {
     panel: { ...panels[0], width: Math.max(0, panels[1].x + panels[1].width - panels[0].x) },
-    panels, buttons: parts.flatMap((part) => part.buttons), iconSize: iconSize * scale,
+    panels, orientation: 'horizontal', panelOrientations: ['horizontal', 'horizontal'],
+    buttons: parts.flatMap((part) => part.buttons), iconSize: iconSize * scale,
   };
 }
 
 function resolveToolbarLayout<Action extends string>(
   groups: readonly ActionToolbarGroup<Action>[], widths: Partial<Record<Action, number>>,
-  buttonSize: number, iconSize: number, scale: number, padding: number, panel: RoundedRect,
+  buttonSize: number, iconSize: number, scale: number, padding: number, panel: RoundedRect, orientation: ToolbarOrientation = 'horizontal',
 ): ActionToolbarLayout<Action> {
-  const tree = toolbarContent(groups, buttonSize, scale, padding, widths);
+  const tree = toolbarContent(groups, buttonSize, scale, padding, widths, orientation);
   const buttonRadius = Math.max(0, panel.cornerRadius - padding);
   const resolved = layout(tree, panel);
   const buttons = groups.flatMap((group) => group.actions).map((action) => {
     const bounds = findLayout(resolved, action).bounds;
-    return { action, ...bounds, cornerRadius: Math.min(buttonRadius, bounds.width / 2, bounds.height / 2) };
+    return { action, orientation, ...bounds, cornerRadius: Math.min(buttonRadius, bounds.width / 2, bounds.height / 2) };
   });
-  return { panel, buttons: buttons.map((button, index) => {
+  const vertical = orientation === 'vertical';
+  const axis = vertical ? 'y' : 'x', length = vertical ? 'height' : 'width';
+  return { panel, orientation, buttons: buttons.map((button, index) => {
     const previous = buttons[index - 1], next = buttons[index + 1];
-    const left = previous ? (previous.x + previous.width + button.x) / 2 : panel.x;
-    const right = next ? (button.x + button.width + next.x) / 2 : panel.x + panel.width;
-    return { ...button, hitBounds: { x: left, y: panel.y, width: Math.max(0, right - left), height: panel.height } };
+    const start = previous ? (previous[axis] + previous[length] + button[axis]) / 2 : panel[axis];
+    const end = next ? (button[axis] + button[length] + next[axis]) / 2 : panel[axis] + panel[length];
+    const hitBounds: Rect = { x: panel.x, y: panel.y, width: panel.width, height: panel.height };
+    hitBounds[axis] = start;
+    hitBounds[length] = Math.max(0, end - start);
+    return { ...button, hitBounds };
   }), iconSize: iconSize * scale };
 }
 

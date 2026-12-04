@@ -1,8 +1,8 @@
-import type { Point } from '../core/geometry.ts';
+import type { Point, Rect } from '../core/geometry.ts';
 import type { IconId } from '../icons/index.ts';
-import { layoutSplitActionToolbarInFrame, pickActionToolbarButton } from '../ui/action-toolbar-layout.ts';
+import { pickActionToolbarButton } from '../ui/action-toolbar-layout.ts';
 import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } from '../ui/action-toolbar-layout.ts';
-import { appToolbarFrame, toolbarFrameScale } from '../app-layout.ts';
+import { layoutEditorActionToolbars } from './top-chrome-layout.ts';
 import { isOrderingAction, LAYER_ORDER_ACTIONS, LAYER_ORDER_LABELS, layerOrderShortcut } from './ordering.ts';
 import type { OrderingAction } from './ordering.ts';
 export { containsPoint } from '../ui/action-toolbar-layout.ts';
@@ -14,6 +14,7 @@ export type ToolbarAction = EditorTool | OrderingAction | 'frameSelection' | 'un
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
 export type ToolbarLayout = Omit<ActionToolbarLayout<ToolbarAction>, 'buttons' | 'panels'> & {
   buttons: ToolbarButton[];
+  panelViewport: Rect;
   panels: readonly [ActionToolbarLayout<ToolbarAction>['panel'], ActionToolbarLayout<ToolbarAction>['panel']];
 };
 export type ToolbarAvailability = {
@@ -38,7 +39,6 @@ export function toolbarActionAvailable(action: ToolbarAction, state: ToolbarAvai
 
 /** Modes stay bottom left; available selection and history actions stay bottom right. */
 export function layoutToolbar(viewportWidth: number, viewportHeight: number, state: ToolbarAvailability = {}): ToolbarLayout {
-  const toolbarFrame = appToolbarFrame(viewportWidth, viewportHeight);
   const selection = (['frameSelection', 'unframeSelection', 'duplicate', 'delete'] as const)
     .filter((action) => toolbarActionAvailable(action, state));
   const history = (['undo', 'redo', 'reset'] as const).filter((action) => toolbarActionAvailable(action, state));
@@ -48,9 +48,8 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
     ...(ordering.length ? [{ actions: ordering, gapBefore: selection.length ? 8 : 0 }] : []),
     { actions: history, gapBefore: selection.length || ordering.length ? 8 : 0 },
   ];
-  const current = layoutSplitActionToolbarInFrame(toolbarFrame, [{ actions: TOOLS, gapBefore: 0 }], actions,
-    { maxScale: toolbarFrameScale(toolbarFrame) });
-  return { ...current, buttons: current.buttons.map((button) => ({
+  const { toolbar, panelViewport } = layoutEditorActionToolbars(viewportWidth, viewportHeight, [{ actions: TOOLS, gapBefore: 0 }], actions);
+  return { ...toolbar, panelViewport, buttons: toolbar.buttons.map((button) => ({
     ...button, icon: toolbarIcon(button.action), label: LABELS[button.action],
   })) };
 }

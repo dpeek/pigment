@@ -29,7 +29,7 @@ export function getNodeProperty(node: SceneNode, property: NodeProperty): number
   if (property === 'fontSize') return node.type === 'text' ? node.fontSize : 0;
   if (property === 'fontWeight') return node.type === 'text' ? normalizeFontWeight(resolveFontFamily(node.fontFamily), node.fontWeight) : 0;
   if (property === 'lineHeight') return node.type === 'text' ? getTextLineHeight(node) : 0;
-  if (property === 'cornerRadius') return node.type === 'rect' ? node.cornerRadius ?? 0 : 0;
+  if (property === 'cornerRadius') return node.type === 'rect' || node.type === 'frame' ? node.cornerRadius ?? 0 : 0;
   return node[property];
 }
 
@@ -74,7 +74,7 @@ export function setNodeProperty(node: SceneNode, property: NodeProperty, value: 
   }
   if (property === 'rotation') return setNodeRotation(node, value);
   if (property === 'fontSize' || property === 'fontWeight') return node.type === 'text' ? sizeTextNode({ ...node, [property]: value }) : node;
-  if (property === 'cornerRadius') return node.type === 'rect' ? { ...node, cornerRadius: value } : node;
+  if (property === 'cornerRadius') return node.type === 'rect' || node.type === 'frame' ? { ...node, cornerRadius: value } : node;
   return resizeNodeGeometry(node, property === 'width' ? value : node.width, property === 'height' ? value : node.height);
 }
 

@@ -1,8 +1,9 @@
-import type { Rect } from '../core/geometry.ts';
-import { appContentBounds, appNavigationContentBounds, appToolbarFrame, layoutScreenNavigation, toolbarFrameScale } from '../app-layout.ts';
+import { appToolbarFrame, layoutScreenNavigation, toolbarFrameScale } from '../app-layout.ts';
+import { ACCORDION_PANEL_INSET, accordionHeaderHeight, isCompactAccordionViewport } from '../ui/accordion-layout.ts';
+import { layoutSplitActionToolbarInFrame, type ActionToolbarGroup } from '../ui/action-toolbar-layout.ts';
 import { resolveIconButtonSize } from '../ui/button-size.ts';
 import { uiMetrics } from '../ui/metrics.ts';
-import { resolveTextStyle } from '../ui/typography.ts';
+import { inspectorLabelStyle, resolveTextStyle } from '../ui/typography.ts';
 
 const gap = 8;
 const panelMaxWidth = 276;
@@ -15,57 +16,52 @@ export function resolveZoomToolbarSize() {
     height: buttonSize + 2 * uiMetrics.toolbarPadding };
 }
 
-/** Base floating stack geometry is also shared by screens without camera controls. */
-export function floatingPanelViewport(width: number, height: number): Rect {
-  const canvas = appContentBounds(width, height);
-  const margin = Math.min(canvas.width <= 420 ? 8 : 16, canvas.width / 2, canvas.height / 2);
-  const panelWidth = Math.min(panelMaxWidth, Math.max(0, canvas.width - 2 * margin));
-  const x = canvas.width - margin - panelWidth;
-  const navigation = layoutScreenNavigation(width, height).bounds;
-  const y = x < navigation.x + navigation.width + gap ? appNavigationContentBounds(width, height).y : margin;
-  const toolbarHeight = resolveIconButtonSize().buttonSize + 2 * uiMetrics.toolbarPadding;
-  const bottom = Math.max(y, canvas.height - margin - (canvas.width < 552 ? toolbarHeight + gap : 0));
-  return { x, y, width: panelWidth, height: bottom - y };
-}
-
-/** Reserve the zoom row around navigation and any host-specific fixed controls. */
-export function layoutZoomToolbarBounds(
-  width: number, height: number, toolbarFrame: Rect, obstacles: readonly Rect[] = [],
-  navigation: Rect = layoutScreenNavigation(width, height, toolbarFrame).bounds,
-): Rect {
+/** Panels share the right edge with zoom above and selection actions below. */
+export function layoutEditorTopChrome(width: number, height: number, showBack = false) {
+  const toolbarFrame = appToolbarFrame(width, height);
+  const navigation = layoutScreenNavigation(width, height, toolbarFrame, showBack).bounds;
   const natural = resolveZoomToolbarSize();
   const maxScale = toolbarFrameScale(toolbarFrame);
   const right = toolbarFrame.x + toolbarFrame.width;
+  const bottom = toolbarFrame.y + toolbarFrame.height;
+  // Reserve a full toolbar row so changing the available actions never moves the panels.
+  const actionRowTop = bottom - natural.height * maxScale;
   const besideNavigation = right - natural.width * maxScale >= navigation.x + navigation.width + gap;
-  let top = besideNavigation ? toolbarFrame.y
-    : Math.min(toolbarFrame.y + toolbarFrame.height, navigation.y + navigation.height + gap);
-  const bottom = toolbarFrame.y + toolbarFrame.height - natural.height * maxScale - gap;
-  const bounds = () => {
-    const scale = Math.min(maxScale, toolbarFrame.width / natural.width, Math.max(0, bottom - top) / natural.height);
-    return { x: right - natural.width * scale, y: top, width: natural.width * scale, height: natural.height * scale };
-  };
-  for (const obstacle of [...obstacles].sort((a, b) => a.y + a.height - b.y - b.height)) {
-    const current = bounds();
-    if (obstacle.width > 0 && obstacle.height > 0 && current.width > 0 && current.height > 0
-      && current.x < obstacle.x + obstacle.width + gap && current.x + current.width > obstacle.x - gap
-      && current.y < obstacle.y + obstacle.height + gap && current.y + current.height > obstacle.y - gap) {
-      top = Math.min(toolbarFrame.y + toolbarFrame.height, obstacle.y + obstacle.height + gap);
-    }
-  }
-  return bounds();
+  const zoomTop = besideNavigation ? toolbarFrame.y : Math.min(bottom, navigation.y + navigation.height + gap);
+  const zoomScale = Math.min(maxScale, toolbarFrame.width / natural.width, Math.max(0, actionRowTop - gap - zoomTop) / natural.height);
+  const zoomBounds = { x: right - natural.width * zoomScale, y: zoomTop,
+    width: natural.width * zoomScale, height: natural.height * zoomScale };
+  const panelWidth = Math.min(panelMaxWidth, toolbarFrame.width);
+  const panelTop = Math.min(bottom, zoomTop + zoomBounds.height + gap);
+  const panelViewport = { x: right - panelWidth, y: panelTop,
+    width: panelWidth, height: Math.max(0, actionRowTop - gap - panelTop) };
+  return { zoomBounds, toolbarFrame, panelViewport, navigation, actionRowTop };
 }
 
-/** Panels share the right edge with zoom above and selection actions below. */
-export function layoutEditorTopChrome(width: number, height: number): { panelViewport: Rect; zoomBounds: Rect; toolbarFrame: Rect } {
-  const toolbarFrame = appToolbarFrame(width, height);
-  const zoomBounds = layoutZoomToolbarBounds(width, height, toolbarFrame);
-  const panelWidth = Math.min(panelMaxWidth, toolbarFrame.width);
-  const bottom = toolbarFrame.y + toolbarFrame.height;
-  const panelTop = Math.min(bottom, zoomBounds.y + zoomBounds.height + gap);
-  // Reserve a full toolbar row so changing the available actions never moves the panels.
-  const actionHeight = resolveZoomToolbarSize().height * toolbarFrameScale(toolbarFrame);
-  const panelBottom = bottom - actionHeight - gap;
-  const panelViewport = { x: toolbarFrame.x + toolbarFrame.width - panelWidth, y: panelTop,
-    width: panelWidth, height: Math.max(0, panelBottom - panelTop) };
-  return { zoomBounds, toolbarFrame, panelViewport };
+/** Give mobile actions room to stack, then fit the inspectors above the occupied corners. */
+export function layoutEditorActionToolbars<Action extends string>(width: number, height: number,
+  modes: readonly ActionToolbarGroup<Action>[], actions: readonly ActionToolbarGroup<Action>[], showBack = false) {
+  const chrome = layoutEditorTopChrome(width, height, showBack);
+  const { toolbarFrame, panelViewport } = chrome;
+  const verticalActions = isCompactAccordionViewport(width);
+  let actionFrame = toolbarFrame;
+  if (verticalActions) {
+    const bottom = toolbarFrame.y + toolbarFrame.height;
+    const space = bottom - panelViewport.y;
+    // Keep both accordion headers and a row of controls usable on shorter screens.
+    const header = accordionHeaderHeight(inspectorLabelStyle) + 2 * ACCORDION_PANEL_INSET;
+    const panelSpace = Math.min(2 * (header + 4 + 32) + 2 * gap, space * 2 / 3);
+    const y = panelViewport.y + panelSpace;
+    actionFrame = { ...toolbarFrame, y, height: bottom - y };
+  }
+  const toolbar = layoutSplitActionToolbarInFrame(actionFrame, modes, actions,
+    { orientation: ['horizontal', verticalActions ? 'vertical' : 'horizontal'], maxScale: toolbarFrameScale(toolbarFrame) });
+  if (verticalActions) {
+    for (const panel of toolbar.panels) {
+      if (panel.width > 0 && panel.x + panel.width > panelViewport.x && panel.x < panelViewport.x + panelViewport.width) {
+        panelViewport.height = Math.max(0, Math.min(panelViewport.height, panel.y - gap - panelViewport.y));
+      }
+    }
+  }
+  return { ...chrome, toolbar };
 }

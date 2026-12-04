@@ -10,13 +10,18 @@ export function isCompactAccordionViewport(width: number): boolean {
   return width < 560;
 }
 
-/** Use the vertical disclosure progress for width too, keeping the host's outer edge fixed. */
-export function layoutAccordionWidth(panel: Rect, viewportWidth: number, expansion: number, closedSize: number,
-  anchor: 'left' | 'right' = 'right'): Rect {
-  if (!isCompactAccordionViewport(viewportWidth) || expansion === 1) return panel;
-  const closedWidth = Math.min(panel.width, panel.height, closedSize);
-  const width = closedWidth + (panel.width - closedWidth) * expansion;
-  return { ...panel, width, x: anchor === 'left' ? panel.x : panel.x + panel.width - width };
+/** Place the popover beside its trigger and keep it inside the available canvas area. */
+export function layoutAccordionPopover(trigger: Rect, viewport: Rect, desiredHeight: number, desiredWidth = 276,
+  side: 'left' | 'right' = 'left'): Rect {
+  const right = viewport.x + viewport.width;
+  const leftEnd = Math.max(viewport.x, Math.min(right, trigger.x - 8));
+  const rightStart = Math.max(viewport.x, Math.min(right, trigger.x + trigger.width + 8));
+  const leftRoom = leftEnd - viewport.x, rightRoom = right - rightStart;
+  const width = Math.max(0, Math.min(desiredWidth, Math.max(leftRoom, rightRoom)));
+  const height = Math.max(0, Math.min(viewport.height, desiredHeight));
+  const openLeft = side === 'left' ? leftRoom >= width : rightRoom < width;
+  return { x: openLeft ? leftEnd - width : rightStart, y: Math.max(viewport.y, Math.min(trigger.y, viewport.y + viewport.height - height)),
+    width, height };
 }
 
 /** Header and content share the same small inset inside their panel surface. */

@@ -1,13 +1,13 @@
 import type { Motion } from '../core/motion.ts';
 import type { Rect } from '../core/geometry.ts';
-import { fontMetricsRevision, measureFontBox } from '../text-metrics.ts';
+import { fontMetricsRevision } from '../text-metrics.ts';
 import { themeRevision } from '../theme.ts';
 import { metricsRevision } from '../ui/metrics.ts';
 import { scrollToReveal } from '../ui/scroll-container.ts';
 import { measureSelectWidth } from '../ui/select.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
 import { measureText } from '../ui/text.ts';
-import { inspectorLabelStyle, resolveTextStyle, typographyRevision } from '../ui/typography.ts';
+import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { createSelectPreviewFields, SELECT_PREVIEW_OPTIONS } from './select-preview-fields.ts';
 import { layoutSelectPreview, SELECT_PREVIEW_LABELS, SELECT_PREVIEW_STATES, SELECT_PREVIEW_VARIANTS } from './select-preview-layout.ts';
@@ -17,12 +17,10 @@ const rows = SELECT_PREVIEW_STATES.map((state) => SELECT_PREVIEW_LABELS[state]);
 const columns = SELECT_PREVIEW_VARIANTS.map((variant) => SELECT_PREVIEW_LABELS[variant]);
 
 function measureSelectPreview() {
-  const titleFont = resolveTextStyle('title').font;
   const labelFont = inspectorLabelStyle.font;
   const style = resolveSelectSize();
   const widest = Math.max(...SELECT_PREVIEW_OPTIONS.map((option) => measureSelectWidth(option, style)));
   return {
-    titleFont, titleHeight: measureFontBox(titleFont).capHeight,
     rowLabelWidth: Math.max(...rows.map((label) => measureText(label, labelFont))),
     columnLabelWidth: Math.max(...columns.map((label) => measureText(label, labelFont))),
     specimen: { width: widest, height: style.height },
@@ -85,7 +83,7 @@ export function createSelectPreview(surface: HTMLElement, viewportBounds: () => 
     get overlay() {
       const current = currentLayout(), theme = themeRevision();
       if (!frame || frame.matrix !== current || frame.theme !== theme) {
-        frame = { matrix: current, theme, overlay: renderComparisonGrid(current, 'Select', 'State', measurements.titleFont) };
+        frame = { matrix: current, theme, overlay: renderComparisonGrid(current, 'select', 'State') };
       }
       return { ...frame.overlay, layers: [...frame.overlay.layers, ...fields.layers] };
     },

@@ -13,7 +13,10 @@ export function createPreviewScroller(id: string, name: string) {
   const extent = document.createElement('div');
   element.append(extent);
   for (const type of ['pointerdown', 'keydown', 'wheel'] as const) {
-    element.addEventListener(type, (event) => event.stopPropagation(), { passive: true, signal: events.signal });
+    element.addEventListener(type, (event) => {
+      if (event.type === 'keydown' && (event as KeyboardEvent).key === 'Escape') return;
+      event.stopPropagation();
+    }, { passive: true, signal: events.signal });
   }
   let previous: Rect | undefined;
   return {

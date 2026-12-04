@@ -3,6 +3,25 @@ import assert from 'node:assert/strict';
 import { colorPickerPosition, layoutColorPicker, pickColorPickerPart } from '../src/ui/color-picker-layout.ts';
 import { colorTokenIds } from '../src/theme.ts';
 
+test('rectangle image fills have a preview and replacement action within the panel at desktop and mobile sizes', () => {
+  for (const [width, height] of [[1280, 720], [320, 240]]) {
+    const anchor = { x: width - 120, y: 60, width: 100, height: 24 };
+    const image = layoutColorPicker(width, height, anchor, 'image', { allowImage: true, imageError: true });
+    assert.ok(image.preview.width > 0 && image.preview.height > 0);
+    assert.ok(image.replace.y > image.preview.y + image.preview.height);
+    assert.ok(image.error.y > image.replace.y + image.replace.height);
+    assert.equal(image.sv, undefined);
+    assert.deepEqual(image.swatches, []);
+    for (const part of ['solid', 'linear', 'glass', 'image', 'replace', 'done']) {
+      const bounds = image[part];
+      assert.equal(pickColorPickerPart(image, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }), part);
+      assert.ok(bounds.y + bounds.height <= image.panel.y + image.panel.height);
+    }
+    assert.ok(layoutColorPicker(width, height, anchor, 'solid', { allowImage: true }).image);
+    assert.equal(layoutColorPicker(width, height, anchor, 'solid').image, undefined);
+  }
+});
+
 test('all paint modes fit beside their owner or inside compact viewports above the toolbar', () => {
   for (const mode of ['solid', 'linear-gradient', 'liquid-glass']) {
   for (const [width, height] of [[320, 568], [556, 805], [1280, 720], [320, 240]]) {
@@ -40,6 +59,24 @@ test('color control coordinates clamp captures beyond every edge', () => {
   assert.deepEqual(colorPickerPosition(bounds, { x: -100, y: 500 }), { x: 0, y: 1 });
   assert.deepEqual(colorPickerPosition(bounds, { x: 500, y: -100 }), { x: 1, y: 0 });
   assert.deepEqual(colorPickerPosition({ ...bounds, width: 0, height: 0 }, { x: 80, y: 60 }), { x: 0, y: 0 });
+});
+
+test('a mobile picker shifts beside action columns and fits above them when both sides are occupied', () => {
+  const anchor = { x: 106, y: 360, width: 276, height: 32 };
+  const left = { x: 8, y: 505, width: 46, height: 154 };
+  const right = { x: 321, y: 281, width: 46, height: 378 };
+  const standard = layoutColorPicker(375, 667, anchor, 'linear-gradient');
+  const moved = layoutColorPicker(375, 667, anchor, 'linear-gradient', { toolbars: { top: 62, bottomPanels: [left, right] } });
+  assert.ok(moved.panel.x + moved.panel.width <= right.x - 8);
+  assert.ok(moved.panel.x >= left.x + left.width + 8);
+  assert.equal(moved.panel.height, standard.panel.height);
+  const narrow = layoutColorPicker(260, 320, anchor, 'linear-gradient', {
+    toolbars: { top: 62, bottomPanels: [{ x: 8, y: 230, width: 40, height: 82 }, { x: 212, y: 170, width: 40, height: 142 }] },
+  });
+  assert.equal(narrow.panel.y, 62);
+  assert.equal(narrow.panel.y + narrow.panel.height, 162);
+  assert.ok(narrow.done.height > 0 && narrow.sv.height > 0);
+  assert.equal(pickColorPickerPart(narrow, { x: narrow.done.x + 1, y: narrow.done.y + 1 }), 'done');
 });
 
 test('solid paint lays out mode choices above the existing color controls', () => {

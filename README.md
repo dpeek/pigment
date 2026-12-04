@@ -1,11 +1,16 @@
 # Renderer playground
 
-Vite, TypeScript, and WebGPU. The editor opens with **Prism**, an editable music-player
-design: gradient album artwork, typography, a track list, and a refractive glass playback bar.
-Drag **Glass playback bar** across the artwork and lettering to see the real backdrop bend;
-its own text and icons stay sharp above the glass. Playback controls are editable artwork.
+Vite, TypeScript, and WebGPU. The editor opens with **Afterglow**, an editable album
+page for pigment. The title, artist, release details, and Play button sit over the
+full-bleed cover, with glass Back, Share, and More controls in the upper corners.
+The artwork fades into seven tracks. Three dots mark the playing track in the number
+column. A floating glass pill shows its artwork, title, artist, and pause control.
+Drag **Glass playback bar** across the cover to see the artwork refract
+beneath its text and icons. The controls are editable artwork.
 The player opens centered in the full canvas with a 24 px inset. Layers and Properties float over it.
-The scene starts unselected with five named frames collapsed in Layers. Double-click a frame to edit its contents, or expand it in Layers.
+The outer **Afterglow** frame clips the page to 24 px corners. It opens expanded in
+Layers, with the artwork, track list, and player frames collapsed. Double-click a
+frame to edit its contents, or expand it in Layers.
 The editor supports rectangles, text, and icons from the shared catalogue.
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
@@ -34,12 +39,15 @@ Optional paint settings tune the lens without adding inspector controls:
 | `specular` | `1` | `0–2` | White reflections and edge highlights; zero disables lighting |
 
 White tint preserves the backdrop; colored tints dye transmission before highlights.
-The blur uses the same stable disk filter for each dispersed color channel and follows
-the shape's full transform. Lighting is fixed, so identical frames stay identical.
-Each glass shape snapshots the full canvas behind it and starts another render pass;
-this demo favors correct overlapping layers over performance with hundreds of lenses.
+Each visible lens snapshots the layers behind it and prefilters the region it can
+sample at progressively smaller resolutions. The shader measures how much of the
+backdrop each screen pixel covers after refraction, separately for the red, green,
+and blue rays.
+The flat interior keeps fine detail. A curved rim that compresses lettering
+averages the pixels along that bend. The material's blur radius controls
+additional frost in local pixels, so the appearance follows the artwork when zooming.
 Reloading restores the demo, and **Reset** restores its initial scene through the usual
-undo history. Leave off `?demo=glass` to open Prism. Reset restores Prism's original
+undo history. Leave off `?demo=glass` to open Afterglow. Reset restores the original album
 document and opening camera; the zoom percentage button still returns to 100%.
 
 Use the **Editor / Icons / Components** icon buttons in the floating top-left glass toolbar to switch screens; hover
@@ -53,7 +61,7 @@ layouts reference these same IDs, checked by the `IconId` type and resolved thro
 the shared `iconCatalog` in `src/icons/index.ts`.
 The navigation icons use Lucide's [pencil-ruler](https://lucide.dev/icons/pencil-ruler)
 and [shapes](https://lucide.dev/icons/shapes), catalogued as `editor` and `icons`.
-The component list and its compact picker also use shared, editable Lucide icons:
+The component page dropdown uses these shared, editable Lucide icons.
 
 | Component | Catalog icon |
 | --- | --- |
@@ -63,9 +71,9 @@ The component list and its compact picker also use shared, editable Lucide icons
 | Accordion | [list-collapse](https://lucide.dev/icons/list-collapse) |
 | Numeric Field | [hash](https://lucide.dev/icons/hash) |
 
-Prism's playback artwork also uses editable Lucide [pause](https://lucide.dev/icons/pause),
-[skip-back](https://lucide.dev/icons/skip-back), [skip-forward](https://lucide.dev/icons/skip-forward),
-and [volume-2](https://lucide.dev/icons/volume-2) icons.
+The album artwork uses the shared `play`, `back`, `share`, and `more` icons.
+Its floating player uses `pause`. The catalogue uses filled shapes for all four
+playback icons (`play`, `pause`, `skip-back`, and `skip-forward`).
 
 Scroll with the wheel, arrow keys, Page Up/Down, or Home/End in shorter windows.
 Click a catalog card to edit its path anchors and Bézier handles on a fixed fitted
@@ -94,7 +102,8 @@ unfinished path. New paths need at least two distinct anchors, start with a roun
 or screens cancels unfinished paths. Completed paths return to Select with their
 anchors selected. Grid snapping and Alt/Option bypass also apply while drawing.
 
-The floating **Preview** and **Properties** accordions can be collapsed independently.
+On wide screens, the floating **Preview** and **Properties** accordions can be collapsed independently.
+On phones, each opens from its icon beside the artboard.
 Their headers and controls share the editor's 2px inset and nested corner radii. Opening or
 closing them, or changing the available actions, keeps the artboard fixed. **Properties**
 controls the paths owning the selected anchors or handles. Fill and Stroke can be toggled independently. Stroke width
@@ -138,26 +147,25 @@ Along the editor’s right edge, **Layers** sits below the zoom controls.
 **Properties** or **Arrange** follows 8px below Layers, depending on the selection.
 Each panel’s content scrolls when it exceeds the space above the selection and history toolbar.
 On screens at least 560px wide, all three panels start expanded. Below 560px,
-accordions across the app start as icon buttons. Tap an icon to expand its panel
-in width and height, and tap the header to collapse it again. Compact headers hide
-the chevron. Each accordion remembers its open or closed state separately for the two layouts.
+accordions across the app use fixed icon buttons. Tap a button to open its titled
+popover beside it. Tap the button again, tap outside, or press Escape to close it.
+Opening another popover closes the previous one and keeps the other buttons in place.
 Click a heading, or focus it and press Enter or Space, to collapse or reopen it.
-Each accordion has one rounded background that grows from the trigger to enclose
+On wide screens, each accordion has one rounded background that grows from the trigger to enclose
 the expanded content. The header and content sit 2px inside the panel edges.
 Hover and press highlights stay within the header.
 The canvas remains usable around and between panels.
-In **Components**, choose **Typography**,
-**Button**, **Select**, **Accordion**, or **Numeric Field** from the floating list beneath the app toolbar.
-The preview sits alongside the list, and returning to Components restores the last selected page.
-In narrow or short windows, a current-component picker opens the same list above the preview;
-in phone-width windows the **Theme** inspector moves below it.
+In **Components**, the dropdown above the preview shows the current page’s icon and name.
+Choose **Typography**, **Button**, **Select**, **Accordion**, or **Numeric Field** there.
+Returning to Components restores the last selected page. On phones, the **Colors**,
+**Spacing**, and **Typography** triggers sit at the top right and open their controls in popovers.
 The inspector groups **Colors**, **Spacing**, and **Typography** into separate
-floating panels, with 8px gaps and 2px header/content insets. Each section can be collapsed
-independently. Their controls use the same nested corner radii as the editor. **Colors** edits nine named tokens.
+floating panels, with 8px gaps and 2px header/content insets. On wide screens, each section
+can be collapsed independently. Their controls use the same nested corner radii as the editor. **Colors** edits nine named tokens.
 `canvas-background`, `surface`, `field-background`, `hover`, `pressed`, `accent`,
 `text`, `text-muted`, and `border`. The shared color picker previews changes live.
-**Typography** selects the Body, Heading, and Mono font families, a 14–28px base
-size, and a scale interval. Body defaults to Katagami Sans for UI text, buttons,
+**Typography** selects the Body, Heading, and Mono font families and a 14–28px base
+size. The **Scale** dropdown offers **Standard** and **Subtle**. Body defaults to Katagami Sans for UI text, buttons,
 and captions. Heading follows Body until you choose a separate family. Mono
 defaults to Katagami Mono for code, numeric fields, and color
 values. The menus include system fonts. At the default 14px,
@@ -234,8 +242,9 @@ the menu.
 
 **Accordion** (`#components/accordion`) previews the disclosure control used in the
 theme inspector. Click a header or focus it and press Enter or Space to toggle
-its content. The shared background expands with the body; header and content share a 2px panel inset.
-The body opens or closes over 140 ms, moving the sections below it.
+its content. Below 560px, the examples open to the right of their icon buttons.
+On wide screens the shared background expands with the body, and the header and content share
+a 2px panel inset. The body opens or closes over 140 ms, moving the sections below it.
 Toggling again reverses the transition from its current position. Collapsing
 a section returns focus to its header if a control inside had focus. With
 reduced motion enabled, the layout settles immediately.
@@ -278,7 +287,11 @@ Unavailable zoom actions hide at the limits. When the zoom controls and screen
 switcher cannot fit side by side, the zoom controls move below the switcher.
 The mode toolbar sits in the bottom-left corner of the canvas. Selection actions,
 Undo, Redo, and Reset sit in the bottom-right corner, aligned with the zoom controls.
-In the icon editor and Components, wide layouts keep the toolbars 8px clear of the inspector column.
+In both editors, the mode buttons form a horizontal row at every width. The selection
+and history buttons form a row at 560px and wider, and a vertical column on narrower screens.
+In the icon editor, Preview and Properties stack along the right edge between the zoom
+controls and the selection toolbar. In Components, wide layouts keep the toolbars
+8px clear of the inspector column.
 All toolbar backgrounds use liquid glass to blur and refract the canvas beneath them.
 Hovered tools catch a translucent light highlight and a soft halo behind the icon;
 pressing strengthens the highlight, while the selected tool retains its accent fill.
@@ -425,7 +438,8 @@ the final position; a later hover after a missed release never continues the dra
 **Escape** or **Undo** during a drag explicitly cancels that in-progress edit.
 
 Select a rectangle to reveal compact geometry fields in the separate Properties panel.
-**X** and **Y** share a row above **W** and **H**; Rotation and Radius use inset icons. Click a value to type,
+**X** and **Y** share the first row, **W** and **H** the second, and **Rotation** and **Radius** the third.
+The Rotation and Radius fields have inset icons. Click a value to type,
 use **Tab** to move through fields, and press **Enter**
 or click elsewhere to commit. **Escape** restores the value from before editing.
 Valid drafts preview immediately; incomplete or invalid drafts stay in the input
@@ -450,8 +464,8 @@ camera zoom. Dimensions must be at least 0.01 and radius at least zero; values m
 be up to 1,000,000, with position and rotation also accepting negative values down to −1,000,000.
 The stored radius may exceed half the shape size; the renderer clamps its appearance.
 
-**Fill** and **Stroke** each have an on/off toggle, one paint input, and an opacity field;
-paint and opacity sit side by side. Opacity uses a trailing **%** as its scrub handle,
+**Fill** and **Stroke** each have a checkbox beside the section heading. The paint input
+and opacity field sit side by side. Opacity uses a trailing **%** as its scrub handle,
 which stays visible during text editing. Stroke width has its own icon as the drag handle.
 Turning a paint off retains its colors and width
 for the next time it is enabled. Enabling a previously absent paint creates a blue
@@ -471,8 +485,14 @@ the selected stop uses the same inline saturation/brightness, hue, and opacity c
 as a solid paint. Editing one stop preserves the other and the gradient's coordinates.
 Keyboard focus exposes buttons and native range controls for the same actions.
 
+For a rectangle, choose **Image** in the Fill picker and select a local image file.
+Click an existing image fill to preview it and choose **Replace image…**. Importing
+preserves fill opacity and commits one undo step. Each replacement affects only the
+selected rectangle, even when other rectangles use the same artwork. Images use a
+centered cover crop and stay available to Undo and Redo for the editor session.
+
 Each shape remembers its previous paint separately for Fill and Stroke. Switching
-directly back restores those settings, including gradient direction and stop alpha;
+directly back to a Solid, Linear, or Glass paint restores those settings, including gradient direction and stop alpha;
 visiting a third mode replaces the older remembered paint. On the first switch,
 Solid and Glass use the current color or gradient's first stop; Linear makes a
 horizontal fade from that color to transparent. Glass uses the color as a subtle
@@ -533,7 +553,7 @@ axis; justification positions unused main-axis space. Clipping, scrolling, panel
 popup anchoring, focus, interaction, and rendering remain outside the layout core.
 The toolbar's action groups and the color picker's color area, sliders, and footer
 use that layout engine. Layers and Properties use the shared
-Accordion with one expanding background and a shared 2px inset for the header and content. Layers keeps constant-time row addressing and only
+Accordion and its 2px inset around the header and content. Layers keeps constant-time row addressing and only
 draws visible rows, so offscreen items do not create layout nodes.
 
 The editor owns a cloned scene, while the active tool, selection, pointer gestures, and history
@@ -605,8 +625,12 @@ relative order. Expand or collapse frames with their disclosure arrows; keyboard
 Left/Right collapses, expands, or navigates between parents and children.
 Double-click a frame on the canvas to edit inside it, or select a child in Layers.
 New shapes are created in the frame being edited. **Escape** returns to its parent.
-Moving or rotating a frame carries its contents; resizing changes only its fixed
-bounds. Children remain visible outside those bounds. Duplicate creates a complete
+Moving or rotating a frame carries its contents. Resizing changes its fixed bounds.
+Enable **Clip content** in Properties to crop all descendants to those bounds, and
+use **Corner radius** to round the crop in local CSS pixels. Nested frames apply
+their clips in order. Clipped portions are excluded from canvas picking, and
+the Layers panel still gives access to every child. New frames start with clipping
+off and retain their radius when clipping is toggled. Duplicate creates a complete
 independent subtree, and delete, undo, and redo operate on the whole subtree.
 **Unframe selection** in the toolbar, or **⌘/Ctrl+Shift+G**, removes selected frames
 and promotes their children into each frame's exact stacking position. Canvas
@@ -680,6 +704,12 @@ its rectangles, icons, and text. A layer can clip all its content to a CSS-pixel
 rectangle, converted to a framebuffer scissor using the actual backing scale.
 Geometry and raster instances upload once per frame; draw ranges preserve layer order.
 
+For a document frame with `clipContent: true`, the renderer copies the current
+backdrop into a temporary texture, draws the children, then composites them
+through the frame's antialiased outline. This lets glass children sample preceding
+layers and applies edge coverage once even where children overlap. Each active
+level of nested clipping uses one canvas-sized texture, reused across siblings.
+
 `src/core/` contains pure types and calculations with no browser or GPU dependencies.
 `RectNode` combines the core `Rect` geometry with paint, identity, and an optional
 `Affine2D` transform. The transform maps the rectangle's local coordinates into
@@ -712,7 +742,8 @@ when packing GPU buffers. The shared WGSL affine helper is used by both the vert
 shader and a compute-based comparison test; numerical agreement is checked with
 an explicit tolerance, not assumed to be bit-for-bit identical.
 
-Paints can be solid, two-stop linear gradients, or liquid glass (described above):
+Fills and strokes support solid colors, two-stop linear gradients, and liquid glass.
+Rectangle fills also support registered images. Here is a two-stop gradient.
 
 ```ts
 fill: {
@@ -745,7 +776,28 @@ The fragment shader reduces visible bands in gradients and soft shadows with
 ordered dithering. An 8×8 pattern of physical pixels mixes neighboring color
 levels to approximate intermediate shades. The pattern stays fixed between frames.
 
-Rectangles can also have an inset stroke, using any paint type:
+To fill a rectangle with an image, register a decoded bitmap under an asset ID
+and reference that ID in the scene. This example uses an image `File` named `file`.
+
+```ts
+const bitmap = await createImageBitmap(file);
+try {
+  renderer.registerImage('album-cover', bitmap);
+} finally {
+  bitmap.close();
+}
+rect.fill = { type: 'image', assetId: 'album-cover', opacity: 1 };
+renderer.render(scene);
+```
+
+The image scales uniformly to cover the rectangle and crops equally on opposite
+sides. Resizing updates the crop. Rotation and zoom carry the image with the shape.
+Opacity defaults to 1 and multiplies the image's own alpha. All rectangles with
+the same ID share one upload. Registering a new bitmap under that ID replaces it
+on the next render. `renderer.removeImage('album-cover')` releases its texture
+and makes that fill transparent on the next render.
+
+Rectangles can also have an inset solid, gradient, or glass stroke.
 
 ```ts
 stroke: {
@@ -848,6 +900,7 @@ remaining work; [Slug attribution](docs/licenses/slug.txt) and the font's
 - `src/ui/select-layout.ts` — Anchored select popup placement, visible rows, and hit testing.
 - `src/ui/tooltip.ts` — App-wide tooltip timing, positioning, and drawing.
 - `src/ui/numeric-field.ts` — GPU numeric fields, native text editing, and label scrubbing.
+- `src/ui/checkbox.ts` — Native checkbox input and shared rendering with an optional label on either side.
 - `src/ui.ts` — Ordered UI drawing layers with optional clipping.
 - `src/renderer.ts` — GPU resources, canvas sizing, and rendering.
 - `src/rect.wgsl` — Padded rectangle quads, antialiased coverage, and paint sampling.

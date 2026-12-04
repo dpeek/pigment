@@ -36,7 +36,8 @@ function descendants(element) { return element.children.flatMap((child) => [chil
 
 function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 } }, config = {}) {
   setMaxListeners(1000);
-  const globals = { Element: ElementStub, window: new EventTarget(), document: {
+  const globals = { Element: ElementStub, window: new EventTarget(),
+    OffscreenCanvas: class { getContext() { return { measureText: (text) => ({ width: text.length * 6 }) }; } }, document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
   } };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
@@ -54,7 +55,7 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
         else if (paint.type !== 'linear-gradient') paint = { ...paint, color: change.color };
         else paint = { ...paint, colors: paint.colors.map((color, i) => i === change.stop ? change.color : color) };
       } else {
-        const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
+        const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.type === 'image' ? themeColor('accent') : paint.color;
         paint = change.mode === 'linear-gradient'
           ? { type: change.mode, start: { x: 0, y: 0 }, end: { x: 100, y: 0 }, colors: [color, color] }
           : { type: change.mode, color };
@@ -64,7 +65,7 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
     close(commit) { closes.push(commit); },
   });
   const anchor = { x: 764, y: 100, width: 220, height: 32 };
-  picker.open(paint, anchor, 'Fill');
+  picker.open(paint, anchor, 'Fill', config.allowImage ? 'rect-fill' : 'paint');
   const layout = () => layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type, config);
   const button = (suffix) => descendants(document.body).find((child) => child.id === `${config.idPrefix ?? 'editor-color-picker'}-${suffix}`);
   function pointer(type, point, extra = {}) {
@@ -267,4 +268,55 @@ test('opening an existing glass paint focuses Glass and preserves its optical se
   assert.equal(document.activeElement.id, 'editor-paint-picker-glass');
   button('swatch-accent').dispatchEvent(new Event('click'));
   assert.deepEqual(paint(), { ...initial, color: themeColor('accent') });
+});
+
+test('an image fill previews the registered artwork, offers native replacement and can switch to color', (t) => {
+  let requests = 0;
+  const image = { type: 'image', assetId: 'cover', opacity: 0.65 };
+  const { picker, pointer, layout, button, key, closes, paint } = setup(t, image,
+    { idPrefix: 'fill', allowImage: true, chooseImage: () => requests++ });
+  assert.equal(document.activeElement, button('image'));
+  assert.equal(button('image').attributes.get('aria-pressed'), 'true');
+  const rects = picker.overlay.layers[0].rectangles;
+  assert.deepEqual(rects.find((rect) => rect.id === 'ui-paint-picker-image-preview').fill, image);
+  assert.equal(rects.some((rect) => rect.id === 'ui-color-picker-sv'), false);
+  assert.equal(button('h').disabled, true);
+  assert.equal(button('swatch-accent').hidden, true);
+  const replace = button('replace');
+  replace.focus();
+  assert.equal(key('Enter', replace).defaultPrevented, false);
+  replace.dispatchEvent(new Event('click'));
+  assert.equal(requests, 1);
+  window.dispatchEvent(new Event('blur'));
+  assert.deepEqual(closes, []);
+  picker.finishImageChoice();
+  const bounds = layout().replace;
+  const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  pointer('pointerdown', point);
+  pointer('pointerup', point);
+  assert.equal(requests, 2);
+  picker.finishImageChoice();
+  button('solid').dispatchEvent(new Event('click'));
+  assert.equal(paint().type, 'solid');
+  assert.equal(button('h').disabled, false);
+  assert.equal(button('replace').hidden, true);
+  assert.ok(picker.overlay.layers[0].rectangles.some((rect) => rect.id === 'ui-color-picker-sv'));
+});
+
+test('choosing Image defers changing a color fill until import succeeds and keeps failure feedback accessible', (t) => {
+  let requests = 0;
+  const { picker, button, changes, paint } = setup(t, undefined,
+    { idPrefix: 'fill', allowImage: true, chooseImage: () => requests++ });
+  button('image').dispatchEvent(new Event('click'));
+  picker.finishImageChoice();
+  picker.showImageError('Couldn’t load this image.');
+  assert.equal(requests, 1);
+  assert.equal(paint().type, 'solid');
+  assert.deepEqual(changes, []);
+  assert.equal(button('image-error').attributes.get('role'), 'status');
+  assert.equal(button('image-error').textContent, 'Couldn’t load this image.');
+  assert.ok(picker.overlay.layers[0].labels.some(({ text }) => text === 'Couldn’t load this image.'));
+  button('image').dispatchEvent(new Event('click'));
+  assert.equal(button('image-error').textContent, '');
+  assert.equal(requests, 2);
 });

@@ -1,25 +1,16 @@
 import { layoutComponentWorkspace } from '../app-layout.ts';
 import { intersectRects, type Rect } from '../core/geometry.ts';
 import { layoutScrollContainer, scrollTrackWidth } from './scroll-container.ts';
-import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel, layoutAccordionWidth } from './accordion-layout.ts';
+import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel, isCompactAccordionViewport, layoutAccordionPopover } from './accordion-layout.ts';
 import { inspectorLabelStyle } from './typography.ts';
 import { layoutNumericField } from './numeric-field-layout.ts';
 
 export const themeSections = { colors: 'Colors', spacing: 'Spacing', typography: 'Typography' } as const;
 export type ThemeSection = keyof typeof themeSections;
 
-export function layoutFamilyField(row: Rect): Rect {
+export function layoutTypographySelect(row: Rect): Rect {
   const labelWidth = Math.min(66, row.width * 0.3);
   return { x: row.x + labelWidth, y: row.y, width: row.width - labelWidth, height: row.height };
-}
-
-export function layoutIntervalOptions(row: Rect) {
-  const gap = Math.min(4, row.width);
-  const width = (row.width - gap) / 2;
-  return {
-    standard: { ...row, width },
-    subtle: { ...row, x: row.x + width + gap, width },
-  };
 }
 
 type ThemeRows = Record<ThemeSection, readonly number[]>;
@@ -27,8 +18,10 @@ const fullyExpanded = { colors: 1, spacing: 1, typography: 1 };
 const formLabelPadding = 8;
 
 /** The stack scrolls to the inspector edges; its resting margins are part of the content. */
-export function layoutThemePanel(width: number, height: number, rows: ThemeRows, offset = 0, expansion = fullyExpanded) {
-  const { theme: panel, themeViewport } = layoutComponentWorkspace(width, height);
+export function layoutThemePanel(width: number, height: number, rows: ThemeRows, offset = 0, expansion = fullyExpanded,
+  popoverOffsets: Partial<Record<ThemeSection, number>> = {}) {
+  const compact = isCompactAccordionViewport(width);
+  const { theme: panel, themeViewport, toolbarFrame, navigationViewport } = layoutComponentWorkspace(width, height);
   const viewport = { x: themeViewport.x, y: panel.y,
     width: Math.max(0, panel.x + panel.width - themeViewport.x), height: panel.height };
   const contentPadding = {
@@ -39,15 +32,18 @@ export function layoutThemePanel(width: number, height: number, rows: ThemeRows,
     width: Math.min(width, viewport.x + viewport.width + 12) - Math.max(0, viewport.x - 12),
     height: viewport.height };
   const headerHeight = accordionHeaderHeight(inspectorLabelStyle);
+  const popoverViewport = { x: toolbarFrame.x, y: navigationViewport.y,
+    width: toolbarFrame.width, height: Math.max(0, navigationViewport.height - 8) };
   const rowGap = 8;
   const bodyHeight = (key: ThemeSection) => expansion[key] * (rows[key].length
     ? 4 + rows[key].reduce((sum, height) => sum + height, 0) + rowGap * (rows[key].length - 1) : 0);
   const heights = { colors: bodyHeight('colors'), spacing: bodyHeight('spacing'), typography: bodyHeight('typography') };
-  const contentHeight = contentPadding.top + contentPadding.bottom
+  const contentHeight = compact ? viewport.height : contentPadding.top + contentPadding.bottom
     + 3 * (headerHeight + 2 * ACCORDION_PANEL_INSET) + 2 * 8 + heights.colors + heights.spacing + heights.typography;
   const scroll = layoutScrollContainer(viewport, contentHeight, Number.isFinite(offset) ? offset : 0);
   // The scrollbar occupies the outer margin instead of shrinking the floating panels.
   const rowWidth = themeViewport.width;
+  const sectionGap = compact ? (viewport.height - 3 * rowWidth) / 2 : 8;
   if (viewport.width - rowWidth < scrollTrackWidth) {
     scroll.track = undefined;
     scroll.thumb = undefined;
@@ -57,15 +53,19 @@ export function layoutThemePanel(width: number, height: number, rows: ThemeRows,
   function section(key: ThemeSection) {
     const closedHeight = headerHeight + 2 * ACCORDION_PANEL_INSET;
     const fullPanel = { x: viewport.x, y, width: rowWidth, height: closedHeight + heights[key] };
-    const sectionPanel = layoutAccordionWidth(fullPanel, width, expansion[key], closedHeight);
+    const size = Math.min(rowWidth, closedHeight);
+    const sectionPanel = compact ? { x: fullPanel.x + rowWidth - size, y, width: size, height: size } : fullPanel;
     const inner = insetAccordionPanel(sectionPanel);
-    const content = insetAccordionPanel(fullPanel);
-    const header = { ...inner, height: headerHeight };
-    const body = { ...inner, y: header.y + headerHeight, height: heights[key] };
-    const clip = expansion[key] === 1 ? viewport : intersectRects(body, viewport) ?? { ...body, height: 0 };
-    y = sectionPanel.y + sectionPanel.height + 8;
+    const header = { ...inner, height: Math.min(headerHeight, inner.height) };
+    const popover = compact && expansion[key] > 0 ? layoutAccordionPopover(sectionPanel, popoverViewport, fullPanel.height) : undefined;
+    const content = insetAccordionPanel(popover ?? sectionPanel);
+    const titleHeight = Math.min(headerHeight, content.height);
+    const body = { ...content, y: content.y + titleHeight, height: Math.max(0, content.height - titleHeight) };
+    const bodyScroll = popover ? layoutScrollContainer(body, heights[key], popoverOffsets[key] ?? 0) : undefined;
+    const clip = compact ? body : expansion[key] === 1 ? viewport : intersectRects(body, viewport) ?? { ...body, height: 0 };
+    y = sectionPanel.y + sectionPanel.height + sectionGap;
     // Control surfaces retain the editor's panel inset; standalone text gets its own padding.
-    let rowY = body.y + 4;
+    let rowY = body.y + 4 - (bodyScroll?.offset ?? 0);
     const items = rows[key].map((height) => {
       const bounds = { x: content.x, y: rowY, width: content.width, height };
       rowY += rowGap + height;
@@ -76,7 +76,8 @@ export function layoutThemePanel(width: number, height: number, rows: ThemeRows,
         label: { x: bounds.x + labelInset, y: bounds.y, width: Math.max(0, bounds.width - labelInset - 4), height },
         field: layoutNumericField({ x: bounds.x + bounds.width - fieldWidth, y: bounds.y, width: fieldWidth, height: Math.min(32, height) }, 'end') };
     });
-    return { header, body, panel: sectionPanel, clip, rows: items };
+    return { header, body, panel: sectionPanel, popover, bodyScroll, clip, rows: items };
   }
-  return { panel, scroll, surfaceClip, contentPadding, sections: { colors: section('colors'), spacing: section('spacing'), typography: section('typography') } };
+  return { panel, compact, scroll, surfaceClip, contentPadding, popoverViewport,
+    sections: { colors: section('colors'), spacing: section('spacing'), typography: section('typography') } };
 }

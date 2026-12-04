@@ -1,7 +1,6 @@
 import type { Rect } from '../core/geometry.ts';
 import { themeColor } from '../theme.ts';
 import type { TextLabel, UiLayer, UiRect } from '../ui.ts';
-import { fitLabel } from '../ui/text.ts';
 import { inspectorLabelStyle } from '../ui/typography.ts';
 import type { ComparisonGridLayout } from './comparison-grid-layout.ts';
 import { createPreviewScroller } from './preview-scroller.ts';
@@ -40,9 +39,8 @@ export function setComparisonTable(table: HTMLTableElement, description: string,
   return cells;
 }
 
-export function renderComparisonGrid(matrix: ComparisonGridLayout, title: string, rowAxis: string, titleFont: string,
+export function renderComparisonGrid(matrix: ComparisonGridLayout, prefix: string, rowAxis: string,
   body: UiLayer = { rectangles: [], labels: [], icons: [] }) {
-  const prefix = title.toLowerCase().replaceAll(' ', '-');
   const muted = themeColor('text-muted');
   const border = themeColor('border');
   const line = { ...border, a: border.a * 0.55 };
@@ -64,8 +62,7 @@ export function renderComparisonGrid(matrix: ComparisonGridLayout, title: string
     labels: [label(rowAxis, matrix.corner)], icons: [], clip: matrix.cornerClip,
   };
   return {
-    rectangles: [], icons: [], clip: matrix.viewport, labels: [{ text: fitLabel(title, matrix.heading.width, titleFont),
-      font: titleFont, x: matrix.heading.x, y: matrix.heading.y + matrix.heading.height / 2, color: themeColor('text') }],
+    rectangles: [], icons: [], clip: matrix.viewport, labels: [],
     layers: [{ ...body, rectangles, clip: matrix.bodyClip }, header(matrix.columnHeaders, matrix.columnHeaderClip, true),
       header(matrix.rowHeaders, matrix.rowHeaderClip, false), corner],
   };

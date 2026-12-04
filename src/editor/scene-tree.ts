@@ -8,19 +8,25 @@ export type ResolvedNode = {
   parentId: string | null;
   parentTransform: Affine2D;
   depth: number;
+  /** Enabled ancestor clips in document coordinates, ordered outermost first. */
+  clipFrames: readonly FrameNode[];
 };
 
 /** Painter preorder, including frames; each resolved transform maps into the document. */
 export function resolveScene(scene: Scene): ResolvedNode[] {
   const result: ResolvedNode[] = [];
-  function visit(nodes: readonly SceneNode[], parentId: string | null, parentTransform: Affine2D, depth: number): void {
+  function visit(nodes: readonly SceneNode[], parentId: string | null, parentTransform: Affine2D,
+    depth: number, clipFrames: readonly FrameNode[]): void {
     for (const node of nodes) {
       const transform = compose(parentTransform, node.transform ?? IDENTITY);
-      result.push({ node, world: parentId === null ? node : { ...node, transform }, parentId, parentTransform, depth });
-      if (node.type === 'frame') visit(node.children, node.id, transform, depth + 1);
+      const world = parentId === null ? node : { ...node, transform };
+      result.push({ node, world, parentId, parentTransform, depth, clipFrames });
+      if (world.type === 'frame') {
+        visit(world.children, world.id, transform, depth + 1, world.clipContent ? [...clipFrames, world] : clipFrames);
+      }
     }
   }
-  visit(scene.children, null, IDENTITY, 0);
+  visit(scene.children, null, IDENTITY, 0, []);
   return result;
 }
 

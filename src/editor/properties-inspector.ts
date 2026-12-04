@@ -10,6 +10,7 @@ import { createNumericField } from '../ui/numeric-field';
 import { createSelect } from '../ui/select';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
 import { renderButton } from '../ui/button';
+import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { createAccordion } from '../ui/accordion';
 import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout';
@@ -20,32 +21,35 @@ import { createIconSelector } from './icon-selector';
 import { getNodeProperty, parsePropertyValue, propertyMaximum, propertyMinimum, RECT_PROPERTIES } from './properties';
 import type { NodeProperty } from './properties';
 import { layoutPropertiesPanel } from './properties-layout';
-import { layoutEditorPanelBody } from './panel-layout';
+import { editorPanelHit, layoutEditorPanelBody } from './panel-layout';
 import type { EditorActions } from './view';
+import type { ToolbarLayout } from './toolbar-layout';
 
 const LABELS: Record<NodeProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height', rotation: 'Rotation', cornerRadius: 'Radius', fontWeight: 'Font weight', fontSize: 'Font size', lineHeight: 'Line height' };
 const FIELD_LABELS: Record<NodeProperty, string> = { x: 'X', y: 'Y', width: 'W', height: 'H', rotation: '', cornerRadius: '', fontWeight: 'Weight', fontSize: '', lineHeight: '' };
 const FIELD_ICONS: Partial<Record<NodeProperty, IconId>> = { rotation: 'rotation', cornerRadius: 'corner-radius', fontSize: 'text', lineHeight: 'line-height' };
+const CLIP_CONTENT_LABEL = 'Clip content';
+type InspectorChoice = TextSizing | 'clipContent';
 const SIZING_LABELS: Record<TextSizing, string> = { 'auto-width': 'Auto width', 'auto-height': 'Auto height', fixed: 'Fixed size' };
 
 export function createPropertiesInspector(
   surface: SVGSVGElement,
   actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit'
-    | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'setTextSizing' | 'setIcon' | 'setFontFamily'>,
+    | 'importFillImage' | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'setTextSizing' | 'setFrameClipContent' | 'setIcon' | 'setFontFamily'>,
   layerCount: () => number = () => 3,
   layersExpansion: () => number | boolean = () => 1,
   motion?: Motion,
+  toolbarLayout?: () => ToolbarLayout,
 ) {
   let target: Scene | SceneNode | undefined;
   let node: SceneNode | undefined;
-  let bounds: Rect = { x: 0, y: 0, width: 0, height: 0 };
   let disabled = true;
   let editId: number | undefined;
   let offset = 0;
-  let panelPress: { pointerId: number; grab?: number; mode?: TextSizing } | undefined;
-  let sizingRegions: { mode: TextSizing; bounds: Rect }[] = [];
+  let panelPress: { pointerId: number; grab?: number; choice?: InspectorChoice } | undefined;
+  let choiceRegions: { choice: InspectorChoice; bounds: Rect }[] = [];
   let selectorVisible = false;
-  let hoveredMode: TextSizing | undefined;
+  let hoveredChoice: InspectorChoice | undefined;
   const fills = createInteractionFills(motion);
   const events = new AbortController();
   const semanticPanel = document.querySelector<HTMLElement>('#editor-properties')!;
@@ -53,9 +57,15 @@ export function createPropertiesInspector(
     id: 'editor-properties-trigger', label: 'Properties', icon: 'sliders-horizontal', labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
     viewportWidth: () => surface.clientWidth,
     surfaceId: 'ui-properties-panel', shadow: 'panel',
+    ownsPopoverEvent(event) {
+      if (event.type === 'keydown') return paints.popupOpen || selector.isOpen || editId !== undefined;
+      if (!('clientX' in event)) return false;
+      const point = pointFromEvent(event as MouseEvent);
+      return paints.hitPopup(point) || selector.hitPopup(point);
+    },
     onChange(expanded) {
       if (!expanded) {
-        hoveredMode = undefined;
+        hoveredChoice = undefined;
         releasePress();
         for (const field of fields.values()) field.finish(true);
         paints.finish();
@@ -119,12 +129,24 @@ export function createPropertiesInspector(
       end: actions.endPropertyEdit,
     })] as const;
   }));
-  const paints = createPaintControls(surface, actions, accordion.content, motion, reveal);
+  const clipLabel = document.createElement('label');
+  clipLabel.className = 'visually-hidden';
+  clipLabel.textContent = CLIP_CONTENT_LABEL;
+  const clipInput = createCheckboxInput('editor-frame-clip-content', clipLabel, actions.setFrameClipContent, events.signal);
+  clipInput.addEventListener('focus', () => {
+    const row = getLayout().clipContent;
+    if (row) reveal(row);
+  }, { signal: events.signal });
+  accordion.content.append(clipLabel);
+  const paints = createPaintControls(surface, actions, accordion.content, motion, reveal, () => {
+    const toolbar = toolbarLayout?.();
+    return toolbar?.panelOrientations?.[1] === 'vertical' ? { top: toolbar.panelViewport.y, bottomPanels: toolbar.panels } : undefined;
+  });
 
   let currentLayout: ReturnType<typeof layoutPropertiesPanel>;
   function getLayout() {
     return layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), node?.type ?? 'canvas',
-      !!target && accordion.expanded, layersExpansion(), target ? accordion.expansion : 0);
+      !!target && accordion.expanded, layersExpansion(), target ? accordion.expansion : 0, toolbarLayout?.().panelViewport);
   }
 
   function reveal(row: Rect): void {
@@ -143,8 +165,7 @@ export function createPropertiesInspector(
   function refresh() {
     const current = currentLayout = getLayout();
     const fieldClip = { ...current.clip, width: current.scroll.viewport.width };
-    bounds = current.panel;
-    accordion.update(target ? current.header : undefined, undefined, undefined, current.panel);
+    accordion.update(target ? current.header : undefined, undefined, undefined, current.panel, current.popover);
     const showContent = !!target && (accordion.expanded || accordion.expansion > 0);
     const displayedNode = showContent ? node : undefined;
     if (showContent) offset = current.scroll.offset;
@@ -157,7 +178,13 @@ export function createPropertiesInspector(
     if (!selectorVisible && selector.isOpen) selector.close();
     iconSelector.update(icon, icon ? selectorBounds : undefined, disabled, displayedNode?.id);
     fontSelector.update(family, family ? selectorBounds : undefined, disabled, displayedNode?.id);
-    sizingRegions = displayedNode?.type === 'text' ? current.sizing.filter(({ bounds }) => fieldFitsClip(bounds, current.clip)) : [];
+    choiceRegions = current.sizing.map(({ mode, bounds }) => ({ choice: mode, bounds }));
+    if (current.clipContent) choiceRegions.push({ choice: 'clipContent', bounds: current.clipContent });
+    choiceRegions = choiceRegions.filter(({ bounds }) => fieldFitsClip(bounds, current.clip));
+    clipLabel.hidden = clipInput.hidden = !current.clipContent || current.clipContent.width <= 0 || current.clipContent.height > current.clip.height;
+    clipInput.disabled = clipInput.hidden || disabled;
+    clipInput.checked = displayedNode?.type === 'frame' && !!displayedNode.clipContent;
+    if (clipInput.hidden) fills.clear('ui-frame-clip-content');
     sizingGroup.hidden = displayedNode?.type !== 'text';
     for (const [mode, input] of sizingInputs) {
       input.hidden = !current.sizing.some((region) => region.mode === mode && region.bounds.width > 0 && region.bounds.height <= current.clip.height);
@@ -171,7 +198,7 @@ export function createPropertiesInspector(
       field.update(displayedNode && layout ? getNodeProperty(displayedNode, property) : 0,
         layout, fieldClip, disabled || !displayedNode, displayedNode?.id, automatic ? 'Auto' : undefined);
     }
-    paints.update(showContent && node?.type !== 'frame' ? target : undefined, current.appearance, current.clip, current.panel, disabled, editId);
+    paints.update(showContent && node?.type !== 'frame' ? target : undefined, current.appearance, current.clip, current.popover ?? current.panel, disabled, editId);
     return current;
   }
 
@@ -199,7 +226,7 @@ export function createPropertiesInspector(
     get popupBounds() { return selector.popupBounds ?? paints.popupBounds; },
     update(nextTarget: Scene | SceneNode | undefined, nextDisabled: boolean, nextEditId?: number): void {
       const nextNode = nextTarget && 'type' in nextTarget ? nextTarget : undefined;
-      if (node?.id !== nextNode?.id) { offset = 0; hoveredMode = undefined; releasePress(); }
+      if (node?.id !== nextNode?.id) { offset = 0; hoveredChoice = undefined; releasePress(); }
       if (!nextTarget || nextDisabled) releasePress();
       target = nextTarget;
       node = nextNode;
@@ -208,47 +235,48 @@ export function createPropertiesInspector(
       semanticPanel.hidden = !target;
       refresh();
     },
-    hit(point: Point): boolean { return !!target && (containsFieldPoint(bounds, point) || paints.hitPopup(point) || selector.hitPopup(point)); },
+    hit(point: Point): boolean { return !!target && (editorPanelHit(currentLayout, point) || paints.hitPopup(point) || selector.hitPopup(point)); },
     hitPopup: (point: Point) => selector.hitPopup(point) || paints.hitPopup(point),
     get popupLayers(): readonly UiLayer[] { return selector.isOpen ? selector.popupLayers : paints.popupLayers; },
-    clearHover(): void { hoveredMode = undefined; clearFieldHover(); paints.clearHover(); selector.clearHover(); },
+    clearHover(): void { hoveredChoice = undefined; clearFieldHover(); paints.clearHover(); selector.clearHover(); },
     handlePointer(event: PointerEvent): boolean {
       const point = pointFromEvent(event);
       if (!target) return false;
-      if (!accordion.expanded) return containsFieldPoint(bounds, point);
+      if (!accordion.expanded) return editorPanelHit(currentLayout, point);
       if (selector.pointerId !== undefined || selector.hitPopup(point)) {
-        hoveredMode = undefined;
+        hoveredChoice = undefined;
         clearFieldHover();
         paints.clearHover();
         return selector.handlePointer(event);
       }
-      hoveredMode = sizingRegions.find(({ bounds }) => containsFieldPoint(bounds, point))?.mode;
+      hoveredChoice = choiceRegions.find(({ bounds }) => containsFieldPoint(bounds, point))?.choice;
       if (panelPress) {
         if (event.pointerId !== panelPress.pointerId) return true;
-        const activate = event.type === 'pointerup' && !disabled && panelPress.mode === hoveredMode ? hoveredMode : undefined;
+        const activate = event.type === 'pointerup' && !disabled && panelPress.choice === hoveredChoice ? hoveredChoice : undefined;
         if (panelPress.grab !== undefined && (event.type === 'pointermove' && (event.buttons & 1) || event.type === 'pointerup')) {
           const current = getLayout();
           offset = scrollOffsetFromThumb(current.scroll, point.y - panelPress.grab);
           refresh();
         }
         if (['pointerup', 'pointercancel', 'lostpointercapture'].includes(event.type) || event.type === 'pointermove' && !(event.buttons & 1)) releasePress();
-        if (activate) actions.setTextSizing(activate);
+        if (activate === 'clipContent') actions.setFrameClipContent(!clipInput.checked);
+        else if (activate) actions.setTextSizing(activate);
         return true;
       }
       if (paints.pointerId !== undefined || paints.hitPopup(point)) {
-        hoveredMode = undefined;
+        hoveredChoice = undefined;
         clearFieldHover();
         selector.clearHover();
         return paints.handlePointer(event);
       }
       const owner = [...fields.values()].find((field) => field.pointerId !== undefined);
       if (owner) return owner.handlePointer(event);
-      if (accordion.expansion < 1 && !containsFieldPoint(layoutEditorPanelBody(bounds), point)) {
-        hoveredMode = undefined;
+      if (accordion.expansion < 1 && !containsFieldPoint(layoutEditorPanelBody(currentLayout.popover ?? currentLayout.panel), point)) {
+        hoveredChoice = undefined;
         clearFieldHover();
         paints.clearHover();
         selector.clearHover();
-        return containsFieldPoint(bounds, point);
+        return editorPanelHit(currentLayout, point);
       }
       if (selectorVisible && selector.handlePointer(event)) {
         clearFieldHover();
@@ -262,14 +290,15 @@ export function createPropertiesInspector(
         return true;
       }
       if (paints.handlePointer(event)) { if (paints.popupOpen) selector.close(); return true; }
-      const inside = containsFieldPoint(bounds, point);
+      const inside = editorPanelHit(currentLayout, point);
       if (inside) {
-        surface.style.cursor = hoveredMode && !disabled ? 'pointer' : 'default';
+        surface.style.cursor = hoveredChoice && !disabled ? 'pointer' : 'default';
         if (event.type === 'pointerdown' && event.isPrimary && event.button === 0) {
           event.preventDefault();
-          surface.focus({ preventScroll: true });
+          const focusTarget = hoveredChoice === 'clipContent' && !disabled ? clipInput : surface;
+          focusTarget.focus({ preventScroll: true });
           const { scroll } = getLayout();
-          panelPress = { pointerId: event.pointerId, mode: disabled ? undefined : hoveredMode };
+          panelPress = { pointerId: event.pointerId, choice: disabled ? undefined : hoveredChoice };
           if (scroll.track && scroll.thumb && containsFieldPoint(scroll.track, point)) {
             const onThumb = point.y >= scroll.thumb.y && point.y < scroll.thumb.y + scroll.thumb.height;
             panelPress.grab = onThumb ? point.y - scroll.thumb.y : scroll.thumb.height / 2;
@@ -284,7 +313,7 @@ export function createPropertiesInspector(
     handleWheel(event: WheelEvent): boolean {
       if (selector.handleWheel(event)) return true;
       const point = pointFromEvent(event);
-      if (!target || !containsFieldPoint(bounds, point) && !paints.hitPopup(point)) return false;
+      if (!target || !editorPanelHit(currentLayout, point) && !paints.hitPopup(point)) return false;
       event.preventDefault();
       if (!accordion.expanded || paints.hitPopup(point) || disabled || event.ctrlKey || event.metaKey) return true;
       paints.closePicker(true);
@@ -310,19 +339,21 @@ export function createPropertiesInspector(
       if (accordion.expansion === 0) return panel;
       const scrollbar: UiLayer = { rectangles: current.scroll.thumb ? [{ type: 'rect', id: 'ui-properties-scrollbar', ...current.scroll.thumb,
         cornerRadius: 2, fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: panelPress?.grab !== undefined ? 0.65 : 0.3 } } }] : [], labels: [], icons: [] };
-      const sizing = sizingRegions.map(({ mode, bounds }) => {
-        const input = sizingInputs.get(mode)!;
-        const button = renderButton({
-          id: `ui-text-sizing-${mode}`, text: SIZING_LABELS[mode], labelStyle: inspectorLabelStyle, bounds,
-          cornerRadius: ACCORDION_CONTENT_RADIUS, motion: fills,
-        }, { selected: node?.type === 'text' && (node.sizing ?? 'auto-width') === mode, hovered: hoveredMode === mode,
-          pressed: panelPress?.mode === mode || input.matches(':active'), focused: input.matches(':focus-visible'), disabled });
-        return { ...button, clip: current.clip };
+      const choices = choiceRegions.map(({ choice, bounds }) => {
+        const input = choice === 'clipContent' ? clipInput : sizingInputs.get(choice)!;
+        const state = { hovered: hoveredChoice === choice,
+          pressed: panelPress?.choice === choice && hoveredChoice === choice || input.matches(':active'),
+          focused: input.matches(':focus-visible'), disabled };
+        const control = choice === 'clipContent'
+          ? renderCheckbox({ id: 'ui-frame-clip-content', bounds, label: CLIP_CONTENT_LABEL, motion: fills }, { ...state, checked: input.checked })
+          : renderButton({ id: `ui-text-sizing-${choice}`, text: SIZING_LABELS[choice], labelStyle: inspectorLabelStyle,
+            bounds, cornerRadius: ACCORDION_CONTENT_RADIUS, motion: fills }, { ...state, selected: input.checked });
+        return { ...control, clip: current.clip };
       });
       const selectorLayers = selectorVisible ? selector.fieldLayers({}, current.clip) : [];
-      const body = [...selectorLayers, ...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...sizing, scrollbar, ...uiLayers(paints.overlay)];
+      const body = [...selectorLayers, ...[...fields.values()].flatMap((field) => uiLayers(field.overlay)), ...choices, scrollbar, ...uiLayers(paints.overlay)];
       if (accordion.expanded && accordion.expansion === 1) return { ...panel, layers: body };
-      const reveal = layoutEditorPanelBody(bounds);
+      const reveal = layoutEditorPanelBody(currentLayout.popover ?? currentLayout.panel);
       return { ...panel, layers: clipUiLayers(body, reveal, accordion.expanded) };
     },
     destroy(): void {

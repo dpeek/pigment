@@ -91,6 +91,40 @@ test('paint opacity scales gradient stop alphas while preserving their ratio and
   assert.equal(visible.fill.type, 'linear-gradient');
 });
 
+test('image fills retain their asset on resize and when switching to a color paint', () => {
+  const image = { type: 'image', assetId: 'artwork', opacity: 0.25 };
+  const original = { ...node, fill: image };
+  assert.equal(resizeNodeGeometry(original, 100, 400).fill, image);
+  assert.equal(setAppearance(original, { kind: 'color', target: 'fill', stop: 0, color: colors[0] }), original);
+  const changed = setAppearance(original, { kind: 'paintMode', target: 'fill', mode: 'linear-gradient' });
+  assert.equal(changed.fillAlternate, image);
+  assert.equal(changed.fill.type, 'linear-gradient');
+  assert.equal(getPaintOpacity(changed, 'fill'), 25);
+  const restored = setAppearance({ ...original, fillAlternate: gradient }, { kind: 'paintMode', target: 'fill', mode: 'linear-gradient' });
+  assert.equal(restored.fill, gradient);
+});
+
+test('choosing or replacing an image preserves fill opacity, the previous paint and geometry', () => {
+  const change = { kind: 'imageSource', target: 'fill', assetId: 'first-image' };
+  const first = setAppearance(node, change);
+  assert.deepEqual(first.fill, { type: 'image', assetId: 'first-image', opacity: 0.8 });
+  assert.equal(first.fillAlternate, node.fill);
+  assert.equal(first.stroke, node.stroke);
+  assert.equal(first.transform, node.transform);
+  assert.equal(first.cornerRadius, node.cornerRadius);
+  const replaced = setAppearance(first, { ...change, assetId: 'second-image' });
+  assert.deepEqual(replaced.fill, { ...first.fill, assetId: 'second-image' });
+  assert.equal(replaced.fillAlternate, node.fill);
+  assert.equal(setAppearance(replaced, { kind: 'paintMode', target: 'fill', mode: 'linear-gradient' }).fill, node.fill);
+  assert.equal(setAppearance(first, change), first);
+  assert.equal(setAppearance(node, { ...change, assetId: '' }), node);
+  assert.equal(isValidAppearanceChange({ ...change, target: 'stroke' }), false);
+  const disabled = { ...node, fillEnabled: false };
+  assert.equal(setAppearance(disabled, change), disabled);
+  const text = { ...node, type: 'text', fill: { type: 'solid', color: colors[0] } };
+  assert.equal(setAppearance(text, change), text);
+});
+
 test('stroke width edits leave paint and geometry intact, including a zero-width stroke', () => {
   const original = freeze(structuredClone(node));
   for (const width of [0, 0.1, 24, 1_000_000]) {

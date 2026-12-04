@@ -1,4 +1,4 @@
-import { fontForRole, inspectorLabelStyle } from '../ui/typography.ts';
+import { inspectorLabelStyle } from '../ui/typography.ts';
 import { createAccordion } from '../ui/accordion.ts';
 import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout.ts';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
@@ -7,19 +7,18 @@ import type { Point, Rect } from '../core/geometry.ts';
 import { box, column, findLayout, layout } from '../core/layout.ts';
 import type { PathShape, VectorGraphic } from '../core/path.ts';
 import type { PathAppearanceChange } from '../core/path-appearance.ts';
-import { iconCatalog } from '../icons/index.ts';
 import { clipUiLayers, uiLayers } from '../ui';
 import type { UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
-import { focusOutline } from '../ui/focus-ring.ts';
+import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
 import { containsFieldPoint, fieldFitsClip, layoutNumericField } from '../ui/numeric-field-layout';
-import { UI_TEXT_COLOR } from '../ui/panel';
+import { layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal, type ScrollContainer } from '../ui/scroll-container.ts';
 import { themeColor } from '../theme.ts';
 
 type Target = 'fill' | 'stroke';
 type State = {
   graphic: VectorGraphic; shapeIndices: readonly number[]; bounds: Rect;
-  panel: Rect; header: Rect; clip: Rect;
+  panel: Rect; header: Rect; clip: Rect; popover?: Rect;
   active: boolean; busy: boolean; identity: string;
 };
 type Options = {
@@ -33,8 +32,6 @@ type Options = {
 type ToggleState = boolean | 'mixed';
 const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 const EMPTY_BOUNDS: Rect = { x: 0, y: 0, width: 0, height: 0 };
-const BLUE = themeColor('accent');
-const TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 };
 
 /** GPU appearance controls for the paths owning the selected anchors. */
 export function createIconPathAppearance(surface: HTMLElement, options: Options) {
@@ -44,10 +41,10 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     id: 'icon-path-properties-trigger', label: 'Properties', icon: 'sliders-horizontal', labelStyle: inspectorLabelStyle,
     viewportWidth: () => surface.clientWidth,
     initiallyExpanded: true, surfaceId: 'icon-path-appearance', shadow: 'panel', motion: options.motion,
+    ownsPopoverEvent: () => !!pressed || field.pointerId !== undefined,
     onChange(expanded) {
       if (!expanded) {
         finish(true);
-        focused = undefined;
         fills.clear();
       }
       if (current) update(current);
@@ -60,7 +57,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
   semantics.setAttribute('aria-label', 'Properties');
   semantics.hidden = true;
   accordion.content.append(semantics);
-  const buttons = new Map<Target, HTMLButtonElement>();
+  const checkboxes = new Map<Target, HTMLInputElement>();
   let selected: PathShape[] = [];
   let bounds = EMPTY_BOUNDS;
   let panel = EMPTY_BOUNDS;
@@ -71,8 +68,9 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
   let disabled = true;
   let identity: string | undefined;
   let hovered: Target | undefined;
-  let focused: Target | undefined;
-  let pressed: { pointerId: number; target?: Target } | undefined;
+  let pressed: { pointerId: number; target?: Target; thumbGrab?: number } | undefined;
+  let scroll: ScrollContainer | undefined;
+  let offset = 0;
 
   function state(target: Target): ToggleState {
     const values = selected.map((shape) => target === 'fill' ? !!shape.fill : !!shape.stroke);
@@ -85,31 +83,27 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     if (previous && surface.hasPointerCapture(previous.pointerId)) surface.releasePointerCapture(previous.pointerId);
   }
 
-  function toggle(target: Target): void {
+  function setEnabled(target: Target, enabled: boolean): void {
     if (!visible || disabled || !accordion.expanded || !fieldFitsClip(rows[target], clip)) return;
     field.finish(true);
     if (!options.begin()) return;
-    options.preview({ type: target, enabled: state(target) !== true });
+    options.preview({ type: target, enabled });
     options.end(true);
   }
 
   for (const target of ['fill', 'stroke'] as const) {
-    const button = document.createElement('button');
-    button.id = `icon-path-${target}`;
-    button.type = 'button';
-    button.setAttribute('role', 'checkbox');
-    button.setAttribute('aria-label', target === 'fill' ? 'Path fill' : 'Path stroke');
-    button.addEventListener('click', () => toggle(target), { signal: events.signal });
-    button.addEventListener('focus', () => { focused = target; }, { signal: events.signal });
-    button.addEventListener('blur', () => { if (focused === target) focused = undefined; }, { signal: events.signal });
-    semantics.append(button);
-    buttons.set(target, button);
+    const input = createCheckboxInput(`icon-path-${target}`, target === 'fill' ? 'Path fill' : 'Path stroke',
+      (checked) => setEnabled(target, checked), events.signal);
+    input.addEventListener('focus', () => reveal(rows[target]), { signal: events.signal });
+    semantics.append(input);
+    checkboxes.set(target, input);
   }
 
   const field = createNumericField(surface, {
     id: 'icon-path-stroke-width', label: '', icon: 'stroke-width', accessibleLabel: 'Path stroke width',
     cornerRadius: ACCORDION_CONTENT_RADIUS, semanticParent: accordion.content,
     minimum: 0.1, maximum: 1000, motion: options.motion,
+    revealOnFocus: reveal,
     format: (value) => String(Number(value.toFixed(3))),
     parse(text) {
       if (!text.trim()) return null;
@@ -133,6 +127,16 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     hovered = undefined;
   }
 
+  function hit(point: Point): boolean {
+    return visible && (containsFieldPoint(panel, point) || !!current?.popover && containsFieldPoint(current.popover, point));
+  }
+
+  function reveal(row: Rect): void {
+    if (!current || !scroll?.maximum) return;
+    offset = scrollToReveal(scroll.offset, row.y - clip.y + scroll.offset, row.height, clip.height);
+    update(current);
+  }
+
   window.addEventListener('blur', () => finish(true), { signal: events.signal });
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && pressed) { event.preventDefault(); release(); hovered = undefined; }
@@ -148,6 +152,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
       if (next.active) surface.focus({ preventScroll: true });
       else (document.activeElement as HTMLElement | null)?.blur();
     }
+    if (identity !== next.identity || !next.popover) offset = 0;
     identity = next.identity;
     selected = indices.map((index) => next.graphic.shapes[index]!);
     bounds = next.bounds;
@@ -157,24 +162,36 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     disabled = next.busy || !visible || !accordion.expanded;
     semantics.hidden = !visible || !accordion.expanded;
     accordion.content.inert = !visible || !accordion.expanded;
-    accordion.update(visible ? next.header : undefined, undefined, undefined, panel);
+    accordion.update(visible ? next.header : undefined, undefined, undefined, panel, next.popover);
+    scroll = next.popover ? layoutScrollContainer(clip, 112, offset) : undefined;
+    let contentBounds = bounds;
+    if (scroll) {
+      offset = scroll.offset;
+      contentBounds = { ...bounds, y: bounds.y - offset, height: scroll.contentHeight,
+        width: Math.max(0, bounds.width - (scroll.track ? 12 : 0)) };
+    }
     const resolved = layout(column([
       box('fill', { width: 'fill', height: 32 }),
       box('stroke', { width: 'fill', height: 32 }),
       box('width', { width: 'fill', height: 32 }),
-    ], { width: 'fill', height: 'fill', gap: 8 }), bounds);
+    ], { width: 'fill', height: 'fill', gap: 8 }), contentBounds);
     rows = { fill: findLayout(resolved, 'fill').bounds, stroke: findLayout(resolved, 'stroke').bounds };
-    for (const [target, button] of buttons) {
-      button.disabled = disabled || !fieldFitsClip(rows[target], clip);
-      button.hidden = !visible || !accordion.expanded || !fieldFitsClip(rows[target], clip);
-      button.setAttribute('aria-checked', String(state(target)));
+    const scrollable = !!scroll?.maximum && clip.height >= 32 && clip.width > 0;
+    for (const [target, input] of checkboxes) {
+      const available = scrollable || fieldFitsClip(rows[target], clip);
+      const checked = state(target);
+      input.disabled = disabled || !available;
+      input.hidden = !visible || !accordion.expanded || !available;
+      input.checked = checked === true;
+      input.indeterminate = checked === 'mixed';
     }
     const widths = selected.map((shape) => (shape.stroke ?? shape.disabledStroke)?.width ?? 2);
     const value = widths[0] ?? 2;
     const mixed = widths.some((width) => width !== value);
     const widthRow = findLayout(resolved, 'width').bounds;
-    field.update(value, layoutNumericField(widthRow), bounds,
-      disabled || !fieldFitsClip(widthRow, clip) || state('stroke') !== true, visible ? identity : undefined, mixed ? 'Mixed' : undefined);
+    field.update(value, layoutNumericField(widthRow), next.popover ? clip : bounds,
+      disabled || (!scrollable && !fieldFitsClip(widthRow, clip)) || state('stroke') !== true,
+      visible && accordion.expanded ? identity : undefined, mixed ? 'Mixed' : undefined);
   }
 
   return {
@@ -183,7 +200,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
     get expansion(): number { return accordion.expansion; },
     get pointerId(): number | undefined { return field.pointerId ?? pressed?.pointerId; },
     update,
-    hit(point: Point): boolean { return visible && containsFieldPoint(panel, point); },
+    hit,
     clearHover(): void { hovered = undefined; field.clearHover(); },
     finish,
     handlePointer(event: PointerEvent): boolean {
@@ -199,7 +216,21 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         return true;
       }
       const point = pointFromEvent(event);
-      const inside = visible && containsFieldPoint(panel, point);
+      const inside = hit(point);
+      if (current && scroll?.track && scroll.thumb) {
+        if (event.type === 'pointerdown' && event.isPrimary && event.button === 0 && containsFieldPoint(scroll.track, point)) {
+          event.preventDefault();
+          const thumbGrab = containsFieldPoint(scroll.thumb, point) ? point.y - scroll.thumb.y : scroll.thumb.height / 2;
+          pressed = { pointerId: event.pointerId, thumbGrab };
+          surface.setPointerCapture(event.pointerId);
+        }
+        if (pressed?.thumbGrab !== undefined) {
+          offset = scrollOffsetFromThumb(scroll, point.y - pressed.thumbGrab);
+          if (event.type === 'pointerup') release();
+          update(current);
+          return true;
+        }
+      }
       const insideBody = inside && accordion.expanded && containsFieldPoint(clip, point);
       const target = insideBody ? (['fill', 'stroke'] as const).find((candidate) =>
         fieldFitsClip(rows[candidate], clip) && containsFieldPoint(rows[candidate], point)) : undefined;
@@ -207,7 +238,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
       if (pressed && event.type === 'pointerup') {
         const chosen = pressed.target === target ? target : undefined;
         release();
-        if (chosen) toggle(chosen);
+        if (chosen) setEnabled(chosen, state(chosen) !== true);
         return true;
       }
       if (pressed && event.type === 'pointermove' && !(event.buttons & 1)) { release(); return true; }
@@ -219,13 +250,19 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         if (event.target instanceof Element && accordion.trigger.contains(event.target)) return true;
         event.preventDefault();
         if (event.isPrimary && event.button === 0 && !disabled && target) {
-          surface.focus({ preventScroll: true });
+          checkboxes.get(target)!.focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, target };
           surface.setPointerCapture(event.pointerId);
         }
         return true;
       }
       return inside;
+    },
+    handleWheel(event: WheelEvent): boolean {
+      if (!current?.popover || !scroll || !containsFieldPoint(current.popover, pointFromEvent(event))) return false;
+      offset += event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? clip.height : 1);
+      update(current);
+      return true;
     },
     get overlay(): UiOverlay {
       if (!visible) return EMPTY;
@@ -235,26 +272,19 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
       const labels: UiOverlay['labels'][number][] = [];
       const icons: UiOverlay['icons'][number][] = [];
       for (const target of ['fill', 'stroke'] as const) {
-        const row = rows[target];
-        const value = state(target);
-        const size = Math.min(14, row.height - 6);
-        const toggle = { x: row.x + 4, y: row.y + (row.height - size) / 2, width: size, height: size };
-        const held = hovered === target && pressed?.target === target || focused === target && buttons.get(target)!.matches(':active');
-        const tone = disabled ? 'disabled' : held ? 'pressed' : hovered === target ? 'hover' : 'surface';
-        const background = fills.fill(target, tone, tone === 'disabled' || tone === 'surface' ? TRANSPARENT : themeColor(tone));
-        if (background.a > 0) rectangles.push({ type: 'rect', id: `icon-path-${target}-hover`, ...row,
-          cornerRadius: Math.min(ACCORDION_CONTENT_RADIUS, row.width / 2, row.height / 2), fill: { type: 'solid', color: background } });
-        rectangles.push({ type: 'rect', id: `icon-path-${target}-box`, ...toggle, cornerRadius: 3,
-          fill: { type: 'solid', color: value === false ? themeColor('field-background') : BLUE },
-          stroke: { width: 1, paint: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.2 : 0.45) } } } });
-        if (focused === target) rectangles.push(focusOutline(`icon-path-${target}-focus`, toggle, 3));
-        if (value !== false) {
-          icons.push({ source: iconCatalog[value === 'mixed' ? 'minus' : 'check'], ...toggle, color: UI_TEXT_COLOR });
-        }
-        labels.push({ text: target === 'fill' ? 'Fill' : 'Stroke', font: fontForRole('label', 12),
-          x: toggle.x + size + 8, y: row.y + row.height / 2,
-          color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (disabled ? 0.4 : 1) } });
+        const input = checkboxes.get(target)!;
+        const checkbox = renderCheckbox({
+          id: `icon-path-${target}-box`, bounds: rows[target], label: target === 'fill' ? 'Fill' : 'Stroke', motion: fills,
+        }, {
+          checked: state(target), disabled, hovered: hovered === target, focused: input.matches(':focus-visible'),
+          pressed: hovered === target && pressed?.target === target || input.matches(':active'),
+        });
+        rectangles.push(...checkbox.rectangles);
+        labels.push(...checkbox.labels);
+        icons.push(...checkbox.icons);
       }
+      if (scroll?.thumb) rectangles.push({ type: 'rect', id: 'icon-path-scrollbar', ...scroll.thumb, cornerRadius: 2,
+        fill: { type: 'solid', color: themeColor('text-muted') } });
       return { ...background, layers: clipUiLayers([{ rectangles, labels, icons }, ...uiLayers(field.overlay)], clip, accordion.expanded) };
     },
     destroy(): void {

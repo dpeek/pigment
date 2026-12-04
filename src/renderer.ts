@@ -8,15 +8,17 @@ import { IDENTITY, compose, intersectRects, invert, transformBounds } from './co
 import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
-import type { Paint } from './core/paint';
+import type { Paint, RectFill } from './core/paint';
 import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
-import type { DropShadow, Scene } from './scene';
+import type { DropShadow, FrameNode, Scene } from './scene';
 import { iconCatalog } from './icons/index.ts';
 import type { TextLabel, UiIcon, UiLayer, UiOverlay, UiRect } from './ui';
 import { UI_SHADOWS, uiLayers } from './ui';
 import { clipToScissor } from './ui/clipping';
 import { createRasterRenderer } from './raster-renderer';
+import { createImageAssets } from './image-assets';
+import { createGlassBackdrop } from './glass-backdrop';
 import type { PathBackend, RasterCacheOptions, RasterRenderer } from './raster-renderer';
 import { layoutText } from './text-layout';
 import { GpuTimer } from './gpu-timer';
@@ -41,28 +43,54 @@ function instanceCount(rectangles: readonly UiRect[]): number {
   return rectangles.reduce((count, rect) => count + (shadowFor(rect) ? 2 : 1), 0);
 }
 
-function hasGlass(rect: UiRect): boolean {
-  return (rect.fillEnabled !== false && rect.fill?.type === 'liquid-glass' && rect.fill.color.a > 0)
-    || (rect.strokeEnabled !== false && !!rect.stroke && rect.stroke.width > 0
-      && rect.stroke.paint.type === 'liquid-glass' && rect.stroke.paint.color.a > 0);
+function finite(value: number | undefined, fallback: number, minimum = 0, maximum = 1_000_000): number {
+  return Number.isFinite(value) ? Math.max(minimum, Math.min(maximum, value!)) : fallback;
 }
 
-/** A batch draws rectangles, then icons, then text. Start another when document order requires it. */
-export function documentLayers(scene: Scene, camera: Camera, width: number, height: number): UiLayer[] {
-  const newLayer = (): { rectangles: UiRect[]; icons: UiIcon[]; labels: TextLabel[] } => ({ rectangles: [], icons: [], labels: [] });
-  let layer = newLayer();
+function glassFilterRadius(rect: UiRect): number | undefined {
+  const fill = rect.fillEnabled !== false ? rect.fill : undefined;
+  const stroke = rect.strokeEnabled !== false && rect.stroke && rect.stroke.width > 0 ? rect.stroke.paint : undefined;
+  let radius: number | undefined;
+  for (const paint of [fill, stroke]) {
+    if (paint?.type !== 'liquid-glass' || paint.color.a <= 0) continue;
+    // Adjacent pixels can bend in opposite directions. Bound both derivative axes
+    // (including the outer color channels) so even a clear rim can use the mip chain.
+    const displacement = finite(paint.refraction, 12) * (1 + finite(paint.dispersion, 0.035, 0, 0.25));
+    radius = Math.max(radius ?? 0, finite(paint.blur, 1.5) + 2 * Math.SQRT2 * displacement);
+  }
+  return radius;
+}
+
+type DocumentLayer = UiLayer & { clipFrames?: readonly FrameNode[] };
+const noClipFrames: readonly FrameNode[] = [];
+
+/** Each batch shares a clip stack, and draws rectangles, then icons, then text. */
+export function documentLayers(scene: Scene, camera: Camera, width: number, height: number): DocumentLayer[] {
+  const newLayer = (clipFrames: readonly FrameNode[]) => ({
+    rectangles: [] as UiRect[], icons: [] as UiIcon[], labels: [] as TextLabel[], clipFrames,
+  });
+  let layer = newLayer(noClipFrames);
   layer.rectangles.push({ type: 'rect', id: 'background', x: 0, y: 0, width, height, fill: scene.background });
-  const layers: UiLayer[] = [layer];
+  const layers: DocumentLayer[] = [layer];
   const viewport = { x: -2, y: -2, width: width + 4, height: height + 4 };
   const documentToScreen = cameraTransform(camera);
-  for (const { world: node } of resolveScene(scene)) {
-    // Frames define an editing boundary, without painting or clipping their contents.
-    if (node.type === 'frame') continue;
+  const invisibleClips = new Set<FrameNode>();
+  for (const { world: node, clipFrames } of resolveScene(scene)) {
+    if (clipFrames.some((frame) => invisibleClips.has(frame))) continue;
+    if (node.type === 'frame' && !node.clipContent) continue;
     const transform = compose(documentToScreen, node.transform ?? IDENTITY);
+    if (node.type === 'frame') {
+      if (node.width <= 0 || node.height <= 0 || !invert(transform) || !intersectRects(transformBounds(transform, node), viewport)) {
+        invisibleClips.add(node);
+      }
+      continue;
+    }
     if (node.type !== 'rect' && (node.fillEnabled === false || node.fill.color.a === 0)) continue;
     if (node.type === 'icon' && !intersectRects(transformBounds(transform, node), viewport)) continue;
-    if ((node.type === 'rect' && (layer.icons.length || layer.labels.length)) || (node.type === 'icon' && layer.labels.length)) {
-      layer = newLayer();
+    const clips = clipFrames.length ? clipFrames : noClipFrames;
+    if (clips !== layer.clipFrames || (node.type === 'rect' && (layer.icons.length || layer.labels.length))
+      || (node.type === 'icon' && layer.labels.length)) {
+      layer = newLayer(clips);
       layers.push(layer);
     }
     if (node.type === 'rect') {
@@ -90,6 +118,10 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
 
 export type Renderer = {
   render(scene: Scene, overlay?: UiOverlay, camera?: Camera): void;
+  /** Upload or replace a rectangle fill asset. The caller retains ownership of the bitmap. */
+  registerImage(assetId: string, source: ImageBitmap): void;
+  /** Release the texture. Rectangles referencing this ID draw a transparent fill. */
+  removeImage(assetId: string): void;
   /** CPU submission time excludes asynchronous GPU execution. */
   getStats(): ReturnType<RasterRenderer['getStats']> & {
     pathBackend: PathBackend; frameCpuMs: number; gpuTiming: ReturnType<GpuTimer['stats']>;
@@ -163,43 +195,52 @@ export async function createRenderer(
   const viewportLayout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
   ] });
-  const backdropLayout = device.createBindGroupLayout({ entries: [
+  const textureLayout = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
   ] });
-  const pipeline = await device.createRenderPipelineAsync({
-    label: 'Painted rectangles',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [viewportLayout] }),
-    vertex: { module, entryPoint: 'vertexMain', buffers: vertexBuffers },
-    fragment: {
-      module,
-      entryPoint: 'fragmentMain',
-      targets: [{ format, blend: { color: sourceOver, alpha: sourceOver } }],
-    },
-    primitive: { topology: 'triangle-list' },
-  });
-  const glassPipeline = await device.createRenderPipelineAsync({
-    label: 'Liquid glass rectangles',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [viewportLayout, backdropLayout] }),
-    vertex: { module, entryPoint: 'vertexMain', buffers: vertexBuffers },
-    fragment: { module, entryPoint: 'glassFragment', targets: [{ format, blend: { color: sourceOver, alpha: sourceOver } }] },
-    primitive: { topology: 'triangle-list' },
-  });
-  const backdropSampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
-  let backdropTexture: GPUTexture | undefined;
-  let backdropBindings: GPUBindGroup | undefined;
-
-  function prepareBackdrop(width: number, height: number): void {
-    if (backdropTexture?.width === width && backdropTexture.height === height) return;
-    backdropTexture?.destroy();
-    backdropTexture = device.createTexture({
-      label: 'Liquid glass backdrop', size: [width, height], format,
-      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+  function rectPipeline(label: string, entryPoint: string, bindGroupLayouts: (GPUBindGroupLayout | null)[],
+    blend: GPUBlendState = { color: sourceOver, alpha: sourceOver }) {
+    return device.createRenderPipelineAsync({
+      label, layout: device.createPipelineLayout({ bindGroupLayouts }),
+      vertex: { module, entryPoint: 'vertexMain', buffers: vertexBuffers },
+      fragment: { module, entryPoint, targets: [{ format, blend }] },
+      primitive: { topology: 'triangle-list' },
     });
-    backdropBindings = device.createBindGroup({ layout: backdropLayout, entries: [
-      { binding: 0, resource: backdropTexture.createView() },
-      { binding: 1, resource: backdropSampler },
-    ] });
+  }
+  const attenuate: GPUBlendComponent = { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' };
+  const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
+  const [pipeline, glassPipeline, imagePipeline, imageGlassPipeline, clipMaskPipeline, clipAddPipeline, glassBackdrop] = await Promise.all([
+    rectPipeline('Painted rectangles', 'fragmentMain', [viewportLayout]),
+    rectPipeline('Liquid glass rectangles', 'glassFragment', [viewportLayout, textureLayout]),
+    rectPipeline('Image rectangles', 'imageFragment', [viewportLayout, null, textureLayout]),
+    rectPipeline('Image rectangles with glass strokes', 'imageGlassFragment', [viewportLayout, textureLayout, textureLayout]),
+    rectPipeline('Frame clip backdrop coverage', 'clipMaskFragment', [viewportLayout], { color: attenuate, alpha: attenuate }),
+    rectPipeline('Frame clip subtree coverage', 'clipAddFragment', [viewportLayout, null, textureLayout], { color: add, alpha: add }),
+    createGlassBackdrop(device, format, textureLayout),
+  ]);
+  const imageAssets = createImageAssets(device, textureLayout);
+  const clipSampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
+  const clipTargets: { texture: GPUTexture; view: GPUTextureView; bindings: GPUBindGroup }[] = [];
+
+  // Keep one scratch target per simultaneously open clip, reused by sibling frames.
+  function prepareClipTargets(depth: number, width: number, height: number): void {
+    if (clipTargets.length && (clipTargets[0].texture.width !== width || clipTargets[0].texture.height !== height)) {
+      for (const target of clipTargets) target.texture.destroy();
+      clipTargets.length = 0;
+    }
+    while (clipTargets.length > depth) clipTargets.pop()!.texture.destroy();
+    while (clipTargets.length < depth) {
+      const texture = device.createTexture({
+        label: 'Clipped frame contents', size: [width, height], format,
+        usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      const view = texture.createView();
+      const bindings = device.createBindGroup({ layout: textureLayout, entries: [
+        { binding: 0, resource: view }, { binding: 1, resource: clipSampler },
+      ] });
+      clipTargets.push({ texture, view, bindings });
+    }
   }
 
   const viewportData = new Float32Array(4);
@@ -232,9 +273,17 @@ export async function createRenderer(
   });
   context.configure({ device, format, alphaMode: 'opaque', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
 
-  function writePaint(offset: number, paint?: Paint, tint?: Color): void {
+  function writePaint(offset: number, paint?: RectFill, tint?: Color): void {
     if (!paint) {
       instanceData.fill(0, offset, offset + 12);
+      return;
+    }
+    if (paint.type === 'image') {
+      // Identical stops bypass gradient dithering. The otherwise unused gradient.x
+      // tells the image shader to color a shadow from the sampled alpha.
+      const opacity = Math.min(1, Math.max(0, paint.opacity ?? 1));
+      const r = tint?.r ?? 0, g = tint?.g ?? 0, b = tint?.b ?? 0;
+      instanceData.set([r, g, b, opacity, r, g, b, opacity, tint ? 1 : 0, 0, 0, 0], offset);
       return;
     }
     const color0 = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
@@ -252,10 +301,8 @@ export async function createRenderer(
     );
   }
 
-  function writeGlass(offset: number, opticsOffset: number, paint?: Paint): void {
+  function writeGlass(offset: number, opticsOffset: number, paint?: RectFill): void {
     const glass = paint?.type === 'liquid-glass' ? paint : undefined;
-    const finite = (value: number | undefined, fallback: number, minimum = 0, maximum = 1_000_000) =>
-      Number.isFinite(value) ? Math.max(minimum, Math.min(maximum, value!)) : fallback;
     instanceData.set(glass ? [1, finite(glass.refraction, 12), finite(glass.blur, 1.5)] : [0, 0, 0], offset);
     instanceData.set(glass ? [finite(glass.bevelWidth, 0.18, 0.02, 0.5), finite(glass.magnification, 1, 1, 2),
       finite(glass.dispersion, 0.035, 0, 0.25), finite(glass.specular, 1, 0, 2)] : [0, 1, 0, 0], opticsOffset);
@@ -263,7 +310,7 @@ export async function createRenderer(
 
   function writeRect(
     index: number, x: number, y: number, width: number, height: number,
-    fill: Paint | undefined, transform: Affine2D = IDENTITY, cornerRadius = 0,
+    fill: RectFill | undefined, transform: Affine2D = IDENTITY, cornerRadius = 0,
     stroke?: Stroke, shadow?: DropShadow, checkerboard?: UiRect['checkerboard'],
   ): void {
     const offset = index * FLOATS_PER_RECT;
@@ -284,7 +331,8 @@ export async function createRenderer(
   }
 
   function writeNode(index: number, rect: UiRect, transform: Affine2D): number {
-    const fill = rect.fillEnabled === false ? undefined : rect.fill;
+    const missingImage = rect.fill?.type === 'image' && !imageAssets.get(rect.fill.assetId);
+    const fill = rect.fillEnabled === false || missingImage ? undefined : rect.fill;
     const stroke = rect.strokeEnabled === false ? undefined : rect.stroke;
     const shadow = shadowFor(rect);
     if (shadow) {
@@ -297,6 +345,8 @@ export async function createRenderer(
   }
 
   return {
+    registerImage: imageAssets.register,
+    removeImage: imageAssets.remove,
     render(scene, overlay, camera = DEFAULT_CAMERA) {
       if (destroyed) return;
       const frameStarted = performance.now();
@@ -319,8 +369,18 @@ export async function createRenderer(
         const instances = instanceCount(layer.rectangles);
         return [{ layer, scissor, instances }];
       });
-      const count = layers.reduce((total, layer) => total + layer.instances, 0);
-      if (layers.some(({ layer }) => layer.rectangles.some(hasGlass))) prepareBackdrop(pixelWidth, pixelHeight);
+      const rectCount = layers.reduce((total, layer) => total + layer.instances, 0);
+      const clipInstances = new Map<FrameNode, number>();
+      let clipDepth = 0;
+      for (const { layer } of layers) {
+        const frames = layer.clipFrames ?? noClipFrames;
+        clipDepth = Math.max(clipDepth, frames.length);
+        for (const frame of frames) {
+          if (!clipInstances.has(frame)) clipInstances.set(frame, rectCount + clipInstances.size);
+        }
+      }
+      prepareClipTargets(clipDepth, pixelWidth, pixelHeight);
+      const count = rectCount + clipInstances.size;
       if (count > capacity) {
         capacity = Math.max(count, capacity * 2);
         instanceData = new Float32Array(capacity * FLOATS_PER_RECT);
@@ -338,6 +398,11 @@ export async function createRenderer(
           nextInstance = writeNode(nextInstance, rect, rect.transform ?? IDENTITY);
         }
       }
+      const cameraMatrix = cameraTransform(camera);
+      for (const [frame, index] of clipInstances) {
+        writeRect(index, frame.x, frame.y, frame.width, frame.height, undefined,
+          compose(cameraMatrix, frame.transform ?? IDENTITY), frame.cornerRadius);
+      }
       device.queue.writeBuffer(instanceBuffer!, 0, instanceData, 0, count * FLOATS_PER_RECT);
       viewportData.set([width, height, pixelWidth / width, pixelHeight / height]);
       device.queue.writeBuffer(viewportBuffer, 0, viewportData);
@@ -347,55 +412,115 @@ export async function createRenderer(
       );
 
       const encoder = device.createCommandEncoder();
-      const target = context.getCurrentTexture();
-      const view = target.createView();
+      const canvasTexture = context.getCurrentTexture();
+      const canvasTarget = { texture: canvasTexture, view: canvasTexture.createView() };
+      let target = canvasTarget;
       const beginPass = (loadOp: GPULoadOp) => encoder.beginRenderPass({
         timestampWrites: timer.timestampWrites(),
         colorAttachments: [{
-          view,
+          view: target.view,
           clearValue: { r: 0, g: 0, b: 0, a: 0 },
           loadOp,
           storeOp: 'store',
         }],
       });
       let pass = beginPass('clear');
+      let activeClips = noClipFrames;
+      function switchClips(next: readonly FrameNode[]): void {
+        if (activeClips === next) return;
+        let shared = 0;
+        while (shared < activeClips.length && shared < next.length && activeClips[shared] === next[shared]) shared++;
+        for (let i = activeClips.length - 1; i >= shared; i--) {
+          pass.end();
+          target = i === 0 ? canvasTarget : clipTargets[i - 1];
+          pass = beginPass('load');
+          const instance = clipInstances.get(activeClips[i])!;
+          // Interpolate premultiplied RGBA between the untouched parent and the
+          // completed subtree. Its antialiased edge gets coverage exactly once.
+          pass.setPipeline(clipMaskPipeline);
+          pass.setBindGroup(0, bindGroup);
+          pass.setVertexBuffer(0, instanceBuffer!);
+          pass.draw(6, 1, 0, instance);
+          pass.setPipeline(clipAddPipeline);
+          pass.setBindGroup(2, clipTargets[i].bindings);
+          pass.draw(6, 1, 0, instance);
+        }
+        for (let i = shared; i < next.length; i++) {
+          pass.end();
+          const child = clipTargets[i];
+          // A glass descendant must see the scene behind its enclosing frame.
+          encoder.copyTextureToTexture({ texture: target.texture }, { texture: child.texture }, [pixelWidth, pixelHeight]);
+          target = child;
+          pass = beginPass('load');
+        }
+        activeClips = next;
+      }
       let rectStart = 0;
       layers.forEach(({ layer, scissor, instances }, index) => {
+        switchClips(layer.clipFrames ?? noClipFrames);
         // Each layer restores its own clip, including the full viewport when absent.
         pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
-        const drawRectangles = (start: number, count: number) => {
+        const drawRectangles = (start: number, count: number, image?: GPUBindGroup, glass?: GPUBindGroup) => {
           if (!count) return;
-          pass.setPipeline(pipeline);
+          const material = glass ? (image ? imageGlassPipeline : glassPipeline) : (image ? imagePipeline : pipeline);
+          pass.setPipeline(material);
           pass.setBindGroup(0, bindGroup);
+          if (glass) pass.setBindGroup(1, glass);
+          if (image) pass.setBindGroup(2, image);
           pass.setVertexBuffer(0, instanceBuffer!);
           pass.draw(6, count, 0, start);
         };
         let cursor = rectStart;
         let batchStart = cursor;
+        let batchImage: GPUBindGroup | undefined;
+        const visibleGlassArea = {
+          x: (scissor.x - 2) / viewportData[2], y: (scissor.y - 2) / viewportData[3],
+          width: (scissor.width + 4) / viewportData[2], height: (scissor.height + 4) / viewportData[3],
+        };
+        const switchImage = (image: GPUBindGroup | undefined) => {
+          if (image === batchImage) return;
+          drawRectangles(batchStart, cursor - batchStart, batchImage);
+          batchStart = cursor;
+          batchImage = image;
+        };
         for (const rect of layer.rectangles) {
-          if (shadowFor(rect)) cursor++;
-          if (hasGlass(rect)) {
+          const image = rect.fillEnabled !== false && rect.fill?.type === 'image'
+            ? imageAssets.get(rect.fill.assetId) : undefined;
+          if (shadowFor(rect)) {
+            switchImage(rect.shadow ? undefined : image);
+            cursor++;
+          }
+          switchImage(image);
+          const filterRadius = glassFilterRadius(rect);
+          if (filterRadius !== undefined) {
             // Finish everything behind this shape, including its shadow and any
             // earlier text/icons, before taking a snapshot. A separate pass avoids
             // sampling the active render attachment and preserves painter's order.
-            drawRectangles(batchStart, cursor - batchStart);
-            pass.end();
-            encoder.copyTextureToTexture({ texture: target }, { texture: backdropTexture! }, [pixelWidth, pixelHeight]);
-            pass = beginPass('load');
-            pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
-            pass.setPipeline(glassPipeline);
-            pass.setBindGroup(0, bindGroup);
-            pass.setBindGroup(1, backdropBindings!);
-            pass.setVertexBuffer(0, instanceBuffer!);
-            pass.draw(6, 1, 0, cursor);
+            drawRectangles(batchStart, cursor - batchStart, batchImage);
+            const transform = rect.transform ?? IDENTITY;
+            const bounds = transformBounds(transform, rect);
+            if (invert(transform) && intersectRects(visibleGlassArea, bounds)) {
+              pass.end();
+              const { a, b, c, d } = transform;
+              const scaleX = viewportData[2], scaleY = viewportData[3];
+              const footprint = 1 + filterRadius * Math.hypot(a * scaleX, b * scaleY, c * scaleX, d * scaleY);
+              const backdrop = glassBackdrop.capture(encoder, target.texture, footprint, timer, {
+                x: bounds.x * scaleX, y: bounds.y * scaleY,
+                width: bounds.width * scaleX, height: bounds.height * scaleY,
+              });
+              pass = beginPass('load');
+              pass.setScissorRect(scissor.x, scissor.y, scissor.width, scissor.height);
+              drawRectangles(cursor, 1, image, backdrop);
+            }
             batchStart = cursor + 1;
           }
           cursor++;
         }
-        drawRectangles(batchStart, cursor - batchStart);
+        drawRectangles(batchStart, cursor - batchStart, batchImage);
         rasterRenderer.render(pass, index);
         rectStart += instances;
       });
+      switchClips(noClipFrames);
       pass.end();
       timer.resolve(encoder);
       device.queue.submit([encoder.finish()]);
@@ -410,10 +535,12 @@ export async function createRenderer(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      imageAssets.destroy();
       rasterRenderer.destroy();
       timer.destroy();
       instanceBuffer?.destroy();
-      backdropTexture?.destroy();
+      glassBackdrop.destroy();
+      for (const target of clipTargets) target.texture.destroy();
       viewportBuffer.destroy();
       context.unconfigure();
       device.destroy();

@@ -5,7 +5,6 @@ import { themeColor } from '../theme.ts';
 import { uiLayers, type UiOverlay } from '../ui.ts';
 import { containsPoint } from '../ui/action-toolbar-layout.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
-import { layoutThemeToolbar } from '../ui/theme-toolbar-layout.ts';
 import { createAccordionPreview } from './accordion-preview.ts';
 import { createButtonPreview } from './button-preview.ts';
 import { createComponentNavigation } from './component-navigation.ts';
@@ -23,8 +22,9 @@ type ComponentPreview = {
   destroy(): void;
 };
 
-/** The catalog stays in place while the selected preview scrolls. */
-export function createComponentsScreen(surface: HTMLElement, onPageChange?: (page: ComponentPage) => void, motion?: Motion) {
+/** The page selector stays in place while the selected preview scrolls. */
+export function createComponentsScreen(surface: HTMLElement, onPageChange?: (page: ComponentPage) => void, motion?: Motion,
+  historyToolbarTop?: () => number | undefined) {
   const events = new AbortController();
   const scene: Scene = { background: { type: 'solid', color: themeColor('canvas-background') }, children: [] };
   const workspace = () => layoutComponentWorkspace(surface.clientWidth, surface.clientHeight);
@@ -39,8 +39,8 @@ export function createComponentsScreen(surface: HTMLElement, onPageChange?: (pag
   }, motion);
   const viewport = () => {
     const preview = workspace().preview;
-    const { panel } = layoutThemeToolbar(surface.clientWidth, surface.clientHeight);
-    return { ...preview, height: Math.min(preview.height, Math.max(0, panel.y - preview.y)) };
+    const bottom = historyToolbarTop?.();
+    return bottom === undefined ? preview : { ...preview, height: Math.max(0, Math.min(preview.height, bottom - preview.y)) };
   };
   const previews: Record<ComponentPage, ComponentPreview> = {
     button: createButtonPreview(surface, viewport, motion),
@@ -50,13 +50,8 @@ export function createComponentsScreen(surface: HTMLElement, onPageChange?: (pag
     accordion: createAccordionPreview(surface, viewport, motion),
   };
   function syncNavigation() {
-    const { navigation: bounds, horizontal, navigationViewport } = workspace();
-    // Compact menus share the preview's vertical clearance above its floating actions.
-    const bottom = horizontal ? Math.min(navigationViewport.y + navigationViewport.height,
-      layoutThemeToolbar(surface.clientWidth, surface.clientHeight).panel.y) : navigationViewport.y + navigationViewport.height;
-    navigation.update(bounds, page, active, horizontal, {
-      ...navigationViewport, height: Math.max(0, bottom - navigationViewport.y),
-    });
+    const { navigation: bounds, navigationViewport } = workspace();
+    navigation.update(bounds, page, active, navigationViewport);
   }
   function syncPage() {
     syncNavigation();

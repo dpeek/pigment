@@ -1,6 +1,6 @@
 import type { Color } from '../core/color.ts';
 import type { Rect } from '../core/geometry.ts';
-import type { Paint } from '../core/paint.ts';
+import type { Paint, RectFill } from '../core/paint.ts';
 import type { RectNode, Scene, SceneNode } from '../scene.ts';
 import type { PaintPickerChange } from '../ui/color-picker.ts';
 import { DEFAULT_DROP_SHADOW } from '../scene.ts';
@@ -14,6 +14,7 @@ export type AppearanceChange =
   | { kind: 'enabled'; target: AppearanceTarget; enabled: boolean }
   | { kind: 'color'; target: AppearanceTarget; stop: 0 | 1; color: Color }
   | { kind: 'paintMode'; target: PaintTarget; mode: Paint['type'] }
+  | { kind: 'imageSource'; target: 'fill'; assetId: string }
   | { kind: 'opacity'; target: AppearanceTarget; opacity: number }
   | { kind: 'strokeWidth'; width: number }
   | { kind: 'shadowDimension'; property: ShadowDimension; value: number };
@@ -25,7 +26,7 @@ function defaultColor(target: AppearanceTarget): Color {
 }
 
 /** Return the retained paint, including while the target is disabled. */
-export function getPaint(node: SceneNode, target: AppearanceTarget): Paint | undefined {
+export function getPaint(node: SceneNode, target: AppearanceTarget): RectFill | undefined {
   if (node.type === 'frame') return undefined;
   if (node.type !== 'rect') return target === 'fill' ? node.fill : undefined;
   if (target === 'shadow') return node.dropShadow && { type: 'solid', color: node.dropShadow.color };
@@ -42,14 +43,15 @@ export function isPaintEnabled(node: SceneNode, target: AppearanceTarget): boole
 
 export function getPaintColor(node: SceneNode, target: AppearanceTarget, stop: 0 | 1 = 0): Color {
   const paint = getPaint(node, target);
-  return paint && paint.type !== 'linear-gradient' ? paint.color
-    : paint?.type === 'linear-gradient' ? paint.colors[stop] : defaultColor(target);
+  if (!paint || paint.type === 'image') return defaultColor(target);
+  return paint.type === 'linear-gradient' ? paint.colors[stop] : paint.color;
 }
 
 /** The brightest alpha stop is the paint's opacity; stop ratios are retained. */
 export function getPaintOpacity(node: SceneNode, target: AppearanceTarget): number {
   const paint = getPaint(node, target);
   if (!paint) return defaultColor(target).a * 100;
+  if (paint.type === 'image') return (paint.opacity ?? 1) * 100;
   return (paint.type !== 'linear-gradient' ? paint.color.a : Math.max(paint.colors[0].a, paint.colors[1].a)) * 100;
 }
 
@@ -76,6 +78,7 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
     case 'enabled': return typeof change.enabled === 'boolean';
     case 'color': return validPaintChange(change) && (change.target !== 'shadow' || change.stop === 0);
     case 'paintMode': return validPaintChange(change) && ['fill', 'stroke'].includes(change.target);
+    case 'imageSource': return change.target === 'fill' && typeof change.assetId === 'string' && change.assetId.trim().length > 0;
     case 'opacity': return Number.isFinite(change.opacity) && change.opacity >= 0 && change.opacity <= 100;
     default: return false;
   }
@@ -90,7 +93,7 @@ function replacePaint(node: RectNode, target: PaintTarget, paint: Paint): RectNo
     : { ...node, stroke: { ...node.stroke!, paint } };
 }
 
-function editPaint(paint: Paint, change: PaintPickerChange, alternate: Paint | undefined, size: Pick<Rect, 'width' | 'height'>): Paint {
+function editPaint(paint: Paint, change: PaintPickerChange, alternate: RectFill | undefined, size: Pick<Rect, 'width' | 'height'>): Paint {
   if (change.kind === 'paintMode') {
     if (paint.type === change.mode) return paint;
     if (alternate?.type === change.mode) return alternate;
@@ -163,6 +166,24 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     return sameColor(shadow.color, color) ? node : { ...node, dropShadow: { ...shadow, color: { ...color } } };
   }
   const paint = getPaint(node, change.target)!;
+  if (change.kind === 'imageSource') {
+    if (paint.type === 'image') {
+      return paint.assetId === change.assetId ? node : { ...node, fill: { ...paint, assetId: change.assetId } };
+    }
+    return { ...node, fill: { type: 'image', assetId: change.assetId, opacity: getPaintOpacity(node, 'fill') / 100 },
+      fillAlternate: paint };
+  }
+  if (paint.type === 'image') {
+    if (change.kind === 'opacity') {
+      const opacity = change.opacity / 100;
+      return opacity === (paint.opacity ?? 1) ? node : { ...node, fill: { ...paint, opacity } };
+    }
+    if (change.kind !== 'paintMode') return node;
+    const color = { ...defaultColor('fill'), a: paint.opacity ?? 1 };
+    const fill = node.fillAlternate?.type === change.mode ? node.fillAlternate
+      : editPaint({ type: 'solid', color }, change, undefined, node);
+    return { ...node, fill, fillAlternate: paint };
+  }
   if (change.kind === 'paintMode' || change.kind === 'color') {
     const alternate = change.target === 'fill' ? node.fillAlternate : node.strokeAlternate;
     const replacement = editPaint(paint, change, alternate, node);

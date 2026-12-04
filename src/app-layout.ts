@@ -1,7 +1,8 @@
 import type { Rect } from './core/geometry.ts';
 import type { IconId } from './icons/index.ts';
 import { resolveIconButtonSize } from './ui/button-size.ts';
-import { resolveListRowSize } from './ui/list-row-layout.ts';
+import { ACCORDION_PANEL_INSET, accordionHeaderHeight, isCompactAccordionViewport } from './ui/accordion-layout.ts';
+import { resolveSelectSize } from './ui/select-layout.ts';
 import { uiMetrics } from './ui/metrics.ts';
 import { inspectorLabelStyle } from './ui/typography.ts';
 import { layoutActionToolbarAtCorner } from './ui/action-toolbar-layout.ts';
@@ -58,46 +59,49 @@ export function appWorkspaceBounds(width: number, height: number): Rect {
   return appContentBounds(width, height);
 }
 
-/** Floating component list, live preview and theme inspector share a responsive workspace. */
+export function componentPreviewContent(viewport: Pick<Rect, 'x' | 'width'>) {
+  const margin = Math.min(viewport.width / 4, viewport.width < 480 ? 16 : 28);
+  const width = Math.min(960, viewport.width - 2 * margin);
+  return { left: viewport.x + (viewport.width - width) / 2, margin, width };
+}
+
+/** A page picker sits above the preview. Compact theme controls occupy a single rail. */
 export function layoutComponentWorkspace(width: number, height: number) {
   const content = appContentBounds(width, height);
-  const navContent = appNavigationContentBounds(width, height);
-  const switcher = layoutScreenNavigation(width, height).bounds;
-  const rowHeight = resolveListRowSize(inspectorLabelStyle).height;
-  const shortLandscape = content.width >= 400 && content.height < 400;
-  const stacked = content.width < 560 && !shortLandscape;
-  const workspace = { ...content };
-  let theme: Rect;
-  if (stacked) {
-    // Reserve the switcher and picker first, then keep at least half the remainder for the preview.
-    const themeHeight = Math.min(272, Math.max(184, Math.round(0.4 * content.height)),
-      Math.max(0, content.height - navContent.y - rowHeight - 12) / 2);
-    workspace.height -= themeHeight;
-    theme = { ...content, y: workspace.height, height: themeHeight };
-  } else {
-    const themeWidth = Math.min(content.width, content.width < 560 ? 240 : APP_SIDEBAR_WIDTH);
-    workspace.width -= themeWidth;
-    const y = workspace.width < switcher.x + switcher.width + SIDEBAR_GAP ? navContent.y : 0;
-    theme = { x: workspace.width, y, width: themeWidth, height: content.height - y };
+  const frame = appToolbarFrame(width, height);
+  const compact = isCompactAccordionViewport(content.width);
+  const sidebarWidth = Math.min(APP_SIDEBAR_WIDTH, content.width);
+  const workspaceWidth = compact ? content.width : content.width - sidebarWidth;
+  const margin = frame.x;
+  const themeWidth = Math.min(276, Math.max(0, sidebarWidth - margin - Math.min(8, margin)));
+  let theme = { x: workspaceWidth, y: 0, width: sidebarWidth, height: content.height };
+  let themeViewport = { x: content.width - margin - themeWidth, y: margin, width: themeWidth,
+    height: Math.max(0, content.height - 2 * margin) };
+  const toolbarFrame = compact ? frame : appToolbarFrame(width, height, themeViewport);
+  const switcher = layoutScreenNavigation(width, height, toolbarFrame).bounds;
+  const switcherBottom = switcher.y + switcher.height;
+  const toolbarHeight = (resolveIconButtonSize().buttonSize + 2 * uiMetrics.toolbarPadding) * toolbarFrameScale(toolbarFrame);
+  const historyTop = toolbarFrame.y + toolbarFrame.height - toolbarHeight;
+  const contentTop = Math.min(content.height, switcherBottom + SIDEBAR_GAP);
+  if (compact) {
+    const natural = accordionHeaderHeight(inspectorLabelStyle) + 2 * ACCORDION_PANEL_INSET;
+    const right = frame.x + frame.width;
+    const y = right - natural >= switcher.x + switcher.width + 8 ? frame.y : Math.min(content.height, switcherBottom + 8);
+    const room = Math.max(0, historyTop - 8 - y);
+    const gap = Math.min(8, room / 5);
+    const size = Math.min(natural, frame.width, (room - 2 * gap) / 3);
+    theme = themeViewport = { x: right - size, y, width: size, height: 3 * size + 2 * gap };
   }
-
-  const top = Math.min(workspace.height, navContent.y);
-  const themeMargin = Math.min(content.width <= 420 ? 8 : 16, theme.width / 2, theme.height / 2);
-  const themeWidth = Math.min(276, Math.max(0, theme.width - themeMargin - Math.min(8, themeMargin)));
-  const themeViewport = { x: theme.x + theme.width - themeMargin - themeWidth, y: theme.y + themeMargin,
-    width: themeWidth, height: Math.max(0, theme.height - 2 * themeMargin) };
-  const toolbarFrame = appToolbarFrame(width, height, themeViewport, stacked ? 'bottom' : 'right');
-  const navigationViewport = { ...workspace, y: top, height: workspace.height - top };
-  const margin = Math.min(switcher.x, workspace.width / 2);
-  const navigationWidth = Math.min(176, Math.max(0, workspace.width - 2 * margin));
-  const horizontal = stacked || workspace.width < 480 || navigationViewport.height < 32 + 16 + rowHeight * 5 + 4 * 4;
-  const navigation = { x: margin, y: top, width: navigationWidth,
-    height: Math.min(navigationViewport.height, horizontal ? rowHeight : 32 + 16 + rowHeight * 5 + 4 * 4) };
-  if (horizontal) {
-    const y = Math.min(workspace.height, navigation.y + navigation.height + 12);
-    return { navigation, preview: { ...workspace, y, height: workspace.height - y }, theme, themeViewport, toolbarFrame, horizontal, navigationViewport };
-  }
-  const x = navigation.x + navigation.width + 12;
-  return { navigation, preview: { x, y: top, width: Math.max(0, workspace.width - x), height: workspace.height - top },
-    theme, themeViewport, toolbarFrame, horizontal, navigationViewport };
+  const page = componentPreviewContent({ x: 0, width: workspaceWidth });
+  const select = resolveSelectSize();
+  const navigationRight = compact ? Math.max(page.left, theme.x - 8) : workspaceWidth;
+  const navigationViewport = { x: 0, y: contentTop, width: navigationRight, height: Math.max(0, historyTop - contentTop) };
+  const fieldHeight = Math.min(select.height, navigationViewport.height);
+  const pickerWidth = Math.min(11 * select.iconSize, page.width, navigationRight - page.left);
+  // Keep the first preview controls clear of the rail, even after scrolling.
+  const top = Math.min(content.height, compact ? Math.max(contentTop, theme.y + theme.height - fieldHeight) : contentTop);
+  const navigation = { x: page.left, y: top, width: pickerWidth, height: Math.min(fieldHeight, Math.max(0, historyTop - top)) };
+  const y = navigation.y + navigation.height;
+  return { navigation, navigationViewport, preview: { x: 0, y, width: workspaceWidth, height: content.height - y },
+    theme, themeViewport, toolbarFrame };
 }

@@ -1,5 +1,7 @@
 import type { Motion } from '../core/motion.ts';
+import type { ToolbarLayout } from './toolbar-layout';
 import { intersectRects, type Point } from '../core/geometry.ts';
+import { editorPanelHit } from './panel-layout';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { createAccordion } from '../ui/accordion.ts';
 import { fontForRole, inspectorLabelStyle } from '../ui/typography.ts';
@@ -22,7 +24,7 @@ const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 /** Contextual arrangement controls share the editor's GPU visuals and native semantics. */
 export function createArrangementPanel(
   surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>, layerCount: () => number = () => 3,
-  layersExpansion: () => number | boolean = () => 1, motion?: Motion,
+  layersExpansion: () => number | boolean = () => 1, motion?: Motion, toolbarLayout?: () => ToolbarLayout,
 ) {
   const fills = createInteractionFills(motion);
   const events = new AbortController();
@@ -62,9 +64,10 @@ export function createArrangementPanel(
       && (!action.startsWith('distribute-') || state.selectionCount >= 3);
   }
   function layout() {
-    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), layersExpansion(), accordion.expansion);
+    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), layersExpansion(), accordion.expansion,
+      toolbarLayout?.().panelViewport);
     offset = current.scroll.offset;
-    accordion.update(visible() ? current.header : undefined, undefined, undefined, current.panel);
+    accordion.update(visible() ? current.header : undefined, undefined, undefined, current.panel, current.popover);
     return current;
   }
   function syncButtons(): void {
@@ -140,14 +143,14 @@ export function createArrangementPanel(
       syncButtons();
       layout();
     },
-    hit(point: Point): boolean { return visible() && containsPoint(layout().panel, point); },
+    hit(point: Point): boolean { return visible() && editorPanelHit(layout(), point); },
     clearHover(): void { pointer = undefined; },
     handlePointer(event: PointerEvent): boolean {
       if (pressed && event.pointerId !== pressed.pointerId) return true;
       if (!visible()) return false;
       const current = layout();
       const point = pointFromEvent(event);
-      const inside = containsPoint(current.panel, point);
+      const inside = editorPanelHit(current, point);
       if (!accordion.expanded) return inside;
       pointer = inside ? point : undefined;
       const hover = pointer && pickArrangementButton(current, pointer)?.action;
@@ -184,7 +187,7 @@ export function createArrangementPanel(
     },
     handleWheel(event: WheelEvent): boolean {
       const point = pointFromEvent(event);
-      if (!visible() || !containsPoint(layout().panel, point)) return false;
+      if (!visible() || !editorPanelHit(layout(), point)) return false;
       event.preventDefault();
       if (!accordion.expanded || state?.gesture !== null || pressed || event.ctrlKey || event.metaKey || event.altKey) return true;
       const current = layout();
@@ -201,7 +204,7 @@ export function createArrangementPanel(
       if (accordion.expansion === 0) return panel;
       const rectangles: RectNode[] = [];
       const tooltipTargets: TooltipTarget[] = [];
-      const icons = current.buttons.map((button) => {
+      const icons = current.buttons.flatMap((button) => {
         const active = enabled(button.action);
         if (active && !pressed && fieldFitsClip(button, current.clip)) tooltipTargets.push({
           id: buttons.get(button.action)!.id, anchor: button, label: ARRANGEMENT_LABELS[button.action],
@@ -219,6 +222,7 @@ export function createArrangementPanel(
           stroke: focused === button.action && active ? { width: 2, paint: { type: 'solid', color: UI_TEXT_COLOR } } : undefined,
         });
         const size = Math.max(0, Math.min(inspectorIconSize, button.width - 4, button.height - 4));
+        if (size === 0) return [];
         return { source: iconCatalog[button.icon], x: button.x + (button.width - size) / 2,
           y: button.y + (button.height - size) / 2, width: size, height: size,
           color: active ? UI_TEXT_COLOR : { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * 0.4 } };

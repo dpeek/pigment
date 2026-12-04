@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createMotion } from '../src/core/motion.ts';
 import { themeColor } from '../src/theme.ts';
 import { transformPoint } from '../src/core/geometry.ts';
-import { layoutAccordionWidth } from '../src/ui/accordion-layout.ts';
+import { layoutAccordionPopover } from '../src/ui/accordion-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { inspectorLabelStyle, resetTypography, updateTypography } from '../src/ui/typography.ts';
 
@@ -17,6 +17,7 @@ class ElementStub extends EventTarget {
     super(); this.tagName = tagName; this.style = {}; this.attributes = new Map(); this.children = [];
   }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  removeAttribute(name) { this.attributes.delete(name); }
   append(...children) { for (const child of children) { this.children.push(child); child.parent = this; } }
   contains(element) { return this === element || this.children.some((child) => child.contains(element)); }
   matches() { return false; }
@@ -26,7 +27,11 @@ class ElementStub extends EventTarget {
 
 function stubDocument(t) {
   const previous = new Map(['document', 'OffscreenCanvas'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  globalThis.document = { createElement: (tag) => new ElementStub(tag), activeElement: null };
+  const owner = new EventTarget();
+  owner.defaultView = new EventTarget();
+  owner.createElement = (tag) => Object.assign(new ElementStub(tag), { ownerDocument: owner });
+  owner.activeElement = null;
+  globalThis.document = owner;
   globalThis.OffscreenCanvas = class { getContext() { return { measureText(text) { return { width: text.length * 7 }; } }; } };
   t.after(() => {
     for (const [name, descriptor] of previous) {
@@ -113,57 +118,86 @@ test('the leading icon stays fixed while the trailing chevron rotates, reverses 
   section.destroy();
 });
 
-test('compact headers show one centered icon and animate back from the current width on a second tap', (t) => {
+test('mobile icons stay in place, switch popovers and dismiss on outside press or Escape', (t) => {
   stubDocument(t);
-  let now = 0, width = 390;
-  const motion = createMotion(() => {}, () => now);
-  const section = createAccordion(document.createElement('div'), {
-    id: 'compact', label: 'Properties', icon: 'sliders-horizontal', initiallyExpanded: true, viewportWidth: () => width, motion,
-  });
-  const open = { x: 100, y: 60, width: 260, height: 160 };
-  const draw = () => {
-    const progress = section.expansion;
-    const panel = layoutAccordionWidth({ ...open, height: 32 + 128 * progress }, width, progress, 32);
-    section.update({ ...panel, height: 32 }, undefined, undefined, panel);
-    return section.layer;
-  };
-  const closed = draw();
-  assert.equal(section.trigger.attributes.get('aria-expanded'), 'false');
-  assert.equal(section.trigger.textContent, 'Properties');
+  let width = 390, nested = false;
+  const rail = { x: 346, y: 68, width: 36, height: 36 };
+  const viewport = { x: 8, y: 60, width: 374, height: 550 };
+  function create(id, label, anchor) {
+    const accordion = createAccordion(document.createElement('div'), {
+      id, label, icon: 'sliders-horizontal', initiallyExpanded: true, viewportWidth: () => width,
+      ownsPopoverEvent: () => nested,
+    });
+    const popup = layoutAccordionPopover(anchor, viewport, 180);
+    const draw = () => {
+      accordion.update(anchor, anchor, viewport, anchor, accordion.expanded ? popup : undefined);
+      return accordion.layer;
+    };
+    t.after(() => accordion.destroy());
+    return { accordion, popup, draw, tap: () => accordion.trigger.dispatchEvent(new Event('click')) };
+  }
+  const layers = create('layers', 'Layers', rail);
+  const properties = create('properties', 'Properties', { ...rail, y: 112 });
+  const closed = layers.draw();
+  properties.draw();
   assert.deepEqual(closed.labels, []);
   assert.deepEqual(closed.icons.map((icon) => icon.source), [iconCatalog['sliders-horizontal']]);
-  assert.equal(closed.icons[0].x + closed.icons[0].width / 2, open.x + open.width - 16);
+  assert.equal(closed.icons[0].x + closed.icons[0].width / 2, rail.x + rail.width / 2);
+  layers.tap();
+  const open = layers.draw();
+  assert.deepEqual(open.rectangles[0], closed.rectangles[0]);
+  assert.deepEqual(open.icons, closed.icons);
+  assert.ok(open.rectangles.some((rect) => rect.id === 'layers-popover' && rect.x + rect.width < rail.x));
+  assert.equal(open.labels[0].text, 'Layers');
+  assert.equal(layers.accordion.trigger.attributes.get('aria-haspopup'), 'dialog');
+  assert.equal(layers.accordion.content.attributes.get('role'), 'dialog');
+  assert.equal(document.activeElement, layers.accordion.content);
 
-  const tap = () => section.trigger.dispatchEvent(new Event('click'));
-  tap();
-  motion.sample(now = 35);
-  const midway = draw();
-  const panel = midway.rectangles[0];
-  assert.ok(panel.width > 32 && panel.width < open.width && panel.height > 32 && panel.height < open.height);
-  assert.equal(panel.x + panel.width, open.x + open.width);
-  assert.equal(midway.icons.length, 1);
-  assert.ok(midway.labels[0].color.a > 0 && midway.labels[0].color.a < themeColor('text').a);
-  tap();
-  assert.deepEqual(draw().rectangles[0], panel);
-  motion.sample(now += 140);
-  assert.deepEqual(draw().rectangles[0], closed.rectangles[0]);
+  function press(clientX, clientY) {
+    document.defaultView.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX, clientY }));
+  }
+  const escape = () => document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+  press(layers.popup.x + 1, layers.popup.y + 24);
+  assert.equal(layers.accordion.expanded, true);
+  properties.tap();
+  properties.draw();
+  assert.equal(layers.accordion.expanded, false);
+  assert.equal(layers.accordion.content.hidden, true);
+  nested = true;
+  press(0, 0);
+  escape();
+  assert.equal(properties.accordion.expanded, true);
+  nested = false;
+  escape();
+  assert.equal(properties.accordion.expanded, false);
+  assert.equal(document.activeElement, properties.accordion.trigger);
+  layers.tap();
+  layers.draw();
+  press(0, 0);
+  assert.equal(layers.accordion.expanded, false);
+  layers.tap();
+  layers.tap();
+  assert.equal(layers.accordion.expanded, false);
+
   width = 560;
-  assert.equal(draw().icons.length, 2);
-  assert.equal(section.expanded, true);
-  tap();
+  assert.equal(layers.draw().icons.length, 2);
+  assert.equal(layers.accordion.expanded, true);
+  assert.equal(layers.accordion.content.attributes.get('role'), 'region');
   width = 559;
-  assert.equal(draw().icons.length, 1);
-  assert.equal(section.expanded, false);
-  motion.setReducedMotion(true);
-  tap();
-  assert.equal(draw().rectangles[0].width, open.width);
-  assert.equal(section.layer.labels[0].text, 'Properties');
-  width = 800;
-  assert.equal(section.expanded, false);
-  width = 390;
-  assert.equal(section.expanded, true);
-  section.destroy();
-  motion.destroy();
+  assert.equal(layers.accordion.expanded, false);
+  layers.tap();
+  layers.accordion.update(undefined);
+  assert.equal(layers.accordion.expanded, false);
+});
+
+test('mobile popovers fit beside either rail and stay within short or narrow viewports', () => {
+  const viewport = { x: 8, y: 60, width: 304, height: 210 };
+  const rail = { x: 276, y: 236, width: 36, height: 30 };
+  assert.deepEqual(layoutAccordionPopover(rail, viewport, 300), { x: 8, y: 60, width: 260, height: 210 });
+  assert.deepEqual(layoutAccordionPopover({ ...rail, x: 8 }, viewport, 100, 190, 'right'),
+    { x: 52, y: 170, width: 190, height: 100 });
+  assert.deepEqual(layoutAccordionPopover({ ...rail, x: 8 }, viewport, 100, 190),
+    { x: 52, y: 170, width: 190, height: 100 });
 });
 
 test('hidden, clipped and destroyed disclosures release active motion', (t) => {

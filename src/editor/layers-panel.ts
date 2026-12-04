@@ -13,11 +13,12 @@ import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout';
 import { inspectorLabelStyle } from '../ui/typography';
 import { renderListRow } from '../ui/list-row';
 import { layoutListRowContent, resolveListRowSize } from '../ui/list-row-layout';
+import { editorPanelHit } from './panel-layout';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
 import { layerRowBounds, layerRowsClip, LAYER_ROW_HEIGHT, LAYER_ROW_STRIDE, layoutLayers, pickLayerRow, visibleLayerRange,
   layerInsertionY, layerDragScrollVelocity } from './layers-layout';
-import { containsPoint } from './toolbar-layout';
+import { containsPoint, type ToolbarLayout } from './toolbar-layout';
 import type { EditorActions, EditorViewState } from './view';
 import type { EditorOptions } from './editor';
 import { fitLabel } from '../ui/text';
@@ -33,7 +34,7 @@ const LAYER_TYPE_LABELS = { rect: 'Rectangle', text: 'Text', icon: 'Icon', frame
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */
 export function createLayersPanel(surface: SVGSVGElement,
   actions: Pick<EditorActions, 'selectLayers' | 'moveLayers' | 'renameLayer'>, options: EditorOptions = {},
-  onDragChange?: (dragging: boolean) => void) {
+  onDragChange?: (dragging: boolean) => void, toolbarLayout?: () => ToolbarLayout) {
   const host = document.querySelector<HTMLElement>('#editor-inspector')!;
   const semanticList = document.querySelector<HTMLDivElement>('#editor-layers')!;
   const rowFills = createInteractionFills(options.motion);
@@ -41,6 +42,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     id: 'editor-layers-trigger', label: 'Layers', icon: 'layers', initiallyExpanded: true, labelStyle: inspectorLabelStyle,
     viewportWidth: () => surface.clientWidth,
     motion: options.motion, surfaceId: 'ui-layers-panel', shadow: 'panel',
+    ownsPopoverEvent: (event) => event.type === 'keydown' && (!!rename || !!drag),
     onChange(expanded) {
       if (!expanded) {
         rowFills.clear();
@@ -257,7 +259,7 @@ export function createLayersPanel(surface: SVGSVGElement,
   semanticList.setAttribute('aria-multiselectable', 'true');
 
   function layout() {
-    const result = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, accordion.expansion);
+    const result = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, accordion.expansion, toolbarLayout?.().panelViewport);
     offset = result.scroll.offset;
     return result;
   }
@@ -278,7 +280,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     const index = nodes.findIndex((node) => node.id === id);
     if (index < 0) return;
     // Selection can change on the canvas while the tree is closed. Reveal it at the expanded height.
-    const { scroll } = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset);
+    const { scroll } = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, 1, toolbarLayout?.().panelViewport);
     offset = clampScrollOffset(
       scrollToReveal(offset, index * LAYER_ROW_STRIDE, LAYER_ROW_HEIGHT, scroll.viewport.height),
       scroll.contentHeight, scroll.viewport.height,
@@ -520,7 +522,7 @@ export function createLayersPanel(surface: SVGSVGElement,
       if (focused && !ids.has(focused)) focused = undefined;
       if (pressed && (state.gesture !== null || (pressed.rowId && !ids.has(pressed.rowId)))) release();
       const current = layout();
-      accordion.update(state.active !== false ? current.header : undefined, undefined, undefined, current.panel);
+      accordion.update(state.active !== false ? current.header : undefined, undefined, undefined, current.panel, current.popover);
       // History can change selection while a different row retains keyboard focus.
       // Keep that focus visible so the next key press has an on-screen target.
       if (!drag) {
@@ -529,14 +531,14 @@ export function createLayersPanel(surface: SVGSVGElement,
       }
       if (pointer) updateHover(pointer);
     },
-    hit(point: Point): boolean { return containsPoint(layout().panel, point); },
+    hit(point: Point): boolean { return editorPanelHit(layout(), point); },
     clearHover(): void { hovered = undefined; pointer = undefined; },
     handlePointer(event: PointerEvent): boolean {
       if (pressed && event.pointerId !== pressed.pointerId) return true;
       if (pressed && event.type === 'pointerdown') release();
       const current = layout();
       const point = pointFromEvent(event);
-      const inside = containsPoint(current.panel, point);
+      const inside = editorPanelHit(current, point);
       if (!accordion.expanded) return inside;
       pointer = inside || pressed ? point : undefined;
       updateHover(point);
@@ -616,7 +618,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     handleWheel(event: WheelEvent): boolean {
       const point = pointFromEvent(event);
       const current = layout();
-      if (!containsPoint(current.panel, point)) return false;
+      if (!editorPanelHit(current, point)) return false;
       event.preventDefault();
       if (!accordion.expanded || state.gesture !== null || drag) return true;
       release();
@@ -632,7 +634,7 @@ export function createLayersPanel(surface: SVGSVGElement,
       positionRename();
       const current = layout();
       if (drag) updateDragTarget();
-      accordion.update(state.active !== false ? current.header : undefined, undefined, undefined, current.panel);
+      accordion.update(state.active !== false ? current.header : undefined, undefined, undefined, current.panel, current.popover);
       const panel = accordion.layer;
       if (accordion.expansion === 0) return panel;
       const rowsLayer: UiLayer = { rectangles: [], labels: [], icons: [], clip: layerRowsClip(current) };

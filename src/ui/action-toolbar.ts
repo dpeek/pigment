@@ -22,6 +22,8 @@ type Options<Action extends string> = {
   id: string;
   buttons: ReadonlyMap<Action, HTMLButtonElement>;
   layout: () => ActionToolbarLayout<Action>;
+  /** Semantic toolbar elements in the same order as the painted panels. */
+  semanticGroups?: readonly HTMLElement[];
   activate: (action: Action) => void;
   defaultAction?: Action;
   motion?: Motion;
@@ -36,12 +38,14 @@ export function createActionToolbar<Action extends string>(
   const events = new AbortController();
   const fills = createInteractionFills(options.motion);
   const paintId = (action: Action) => `${options.id}-${action}`;
+  const appliedOrientations: string[] = [];
   let items = new Map<Action, ActionToolbarItem<Action>>();
   let busy = false;
   let pointer: Point | undefined;
   let focused: Action | undefined;
   let pressed: { pointerId: number; action?: Action } | undefined;
   let keyPress: { action: Action; key: string } | undefined;
+
   const visible = (action: Action) => items.has(action) && !items.get(action)!.hidden;
   const enabled = (action: Action) => !busy && visible(action) && !items.get(action)!.disabled;
   function activate(action: Action): void {
@@ -168,6 +172,13 @@ export function createActionToolbar<Action extends string>(
     },
     get overlay(): UiOverlay {
       const layout = options.layout();
+      options.semanticGroups?.forEach((group, index) => {
+        const orientation = layout.panelOrientations?.[index] ?? layout.orientation ?? 'horizontal';
+        if (orientation !== appliedOrientations[index]) {
+          group.setAttribute('aria-orientation', orientation);
+          appliedOrientations[index] = orientation;
+        }
+      });
       const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
       const rectangles: UiRect[] = (layout.panels ?? [layout.panel]).map((panel, index) =>
         renderToolbarPanel(index === 0 ? options.id : `${options.id}-secondary`, panel));
@@ -181,9 +192,13 @@ export function createActionToolbar<Action extends string>(
         const focusVisible = button.action === focused && element.matches(':focus-visible');
         const paintable = button.width > 0 && button.height > 0;
         const isEnabled = enabled(button.action);
+        const vertical = button.orientation === 'vertical';
         if (isEnabled && !pressed && !keyPress && paintable) tooltipTargets.push({
           id: element.id, label: item.label, shortcut: item.shortcut,
-          anchor: { x: button.x, width: button.width, y: layout.panel.y, height: layout.panel.height },
+          anchor: vertical
+            ? { x: button.hitBounds.x, width: button.hitBounds.width, y: button.y, height: button.height }
+            : { x: button.x, width: button.width, y: button.hitBounds.y, height: button.hitBounds.height },
+          side: vertical ? (button.hitBounds.x + button.hitBounds.width / 2 < surface.clientWidth / 2 ? 'right' : 'left') : undefined,
           hovered: button.action === hover, focused: focusVisible,
         });
         const isHover = button.action === hover && isEnabled;

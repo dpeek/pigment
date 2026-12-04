@@ -1,7 +1,8 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { BUTTON_SIZES } from '../ui/button-size.ts';
 import type { ButtonSize } from '../ui/button-size.ts';
-import { comparisonPage, layoutComparisonControls, layoutComparisonGrid, layoutSpecimen } from './comparison-grid-layout.ts';
+import { componentPreviewContent } from '../app-layout.ts';
+import { layoutComparisonControls, layoutComparisonGrid, layoutSpecimen } from './comparison-grid-layout.ts';
 
 export { BUTTON_SIZES };
 export type { ButtonSize };
@@ -32,7 +33,6 @@ export function fixedDimension({ columns, rows }: ButtonComparison): ButtonDimen
 
 export type ButtonPreviewMeasurements = {
   buttons: Record<ButtonSize, Record<ButtonVariant, Pick<Rect, 'width' | 'height'>>>;
-  titleHeight: number;
   controlHeight: number;
   labelWidths: Record<ButtonValue, number>;
 };
@@ -47,7 +47,7 @@ export function layoutButtonPreview(viewport: Rect, offset: Point, comparison: B
     return { ...specimen, row, column, natural: measured.buttons[specimen.size][specimen.variant] };
   }));
 
-  const page = comparisonPage(viewport, measured.titleHeight);
+  const page = componentPreviewContent(viewport);
   const [columnControl, rowControl, fixedControl] = layoutComparisonControls(page, measured.controlHeight, 3);
   const controls = { columns: columnControl, rows: rowControl, fixed: fixedControl };
   const tableTop = controls.fixed.field.y + controls.fixed.field.height + 20;

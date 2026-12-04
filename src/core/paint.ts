@@ -39,6 +39,16 @@ export type LiquidGlassPaint = {
 
 export type Paint = SolidPaint | LinearGradientPaint | LiquidGlassPaint;
 
+/** A registered image covers the rectangle, cropped about its center. */
+export type ImagePaint = {
+  type: 'image';
+  assetId: string;
+  /** Multiplies source alpha, from 0 to 1. Defaults to 1. */
+  opacity?: number;
+};
+
+export type RectFill = Paint | ImagePaint;
+
 /** Project onto the gradient axis and clamp; a zero-length axis selects stop 0. */
 export function gradientPosition(point: Point, start: Point, end: Point): number {
   const dx = end.x - start.x;

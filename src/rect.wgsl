@@ -4,6 +4,8 @@ struct Viewport {
 }
 
 @group(0) @binding(0) var<uniform> viewport: Viewport;
+@group(2) @binding(0) var imageTexture: texture_2d<f32>;
+@group(2) @binding(1) var imageSampler: sampler;
 
 // Two triangles cover each rectangle.
 const TRIANGLE_CORNERS = array<vec2f, 6>(
@@ -187,10 +189,47 @@ fn rectangleColor(input: VertexOutput, fill: vec4f, stroke: vec4f) -> vec4f {
   return compositeStroke(displayFill, displayStroke, coverage.x, coverage.y) * input.blurAndOpacity.y;
 }
 
+fn sampleStroke(input: VertexOutput) -> vec4f {
+  return sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
+}
+
+fn sampleImageFill(input: VertexOutput) -> vec4f {
+  let sourceSize = vec2f(textureDimensions(imageTexture));
+  let rectSize = input.shape.xy;
+  let scale = max(rectSize.x / sourceSize.x, rectSize.y / sourceSize.y);
+  // Extend the edge texels into the padded antialiasing and shadow fringe.
+  let point = clamp(input.paintPoint, vec2f(0), rectSize);
+  let uv = (point - rectSize * 0.5) / (sourceSize * scale) + 0.5;
+  let pixel = textureSample(imageTexture, imageSampler, uv);
+  let rgb = select(pixel.rgb, input.color0.rgb * pixel.a, input.gradient.x > 0.0);
+  return vec4f(rgb, pixel.a) * input.color0.a;
+}
+
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
   let fill = sampleLinearGradient(input.paintPoint, input.gradient.xy, input.gradient.zw, input.color0, input.color1);
-  let stroke = sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
-  return rectangleColor(input, fill, stroke);
+  return rectangleColor(input, fill, sampleStroke(input));
+}
+
+@fragment
+fn imageFragment(input: VertexOutput) -> @location(0) vec4f {
+  return rectangleColor(input, sampleImageFill(input), sampleStroke(input));
+}
+
+fn frameCoverage(input: VertexOutput) -> f32 {
+  let distance = roundedRectDistance(input.paintPoint, input.shape.xy, input.shape.z);
+  return distanceToCoverage(distance, fwidth(distance));
+}
+
+@fragment
+fn clipMaskFragment(input: VertexOutput) -> @location(0) vec4f {
+  return vec4f(0, 0, 0, frameCoverage(input));
+}
+
+@fragment
+fn clipAddFragment(input: VertexOutput) -> @location(0) vec4f {
+  // Same pixel grid as the parent target, including at fractional camera zoom.
+  let subtree = textureLoad(imageTexture, vec2i(input.position.xy), 0);
+  return subtree * frameCoverage(input);
 }
 

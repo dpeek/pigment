@@ -32,6 +32,7 @@ class ElementStub extends EventTarget {
   closest(selector) {
     const matches = selector.split(',').some((part) => {
       if (part === 'button') return this.tagName === 'button';
+      if (part === '[role="toolbar"]') return this.attributes.get('role') === 'toolbar';
       if (part === 'button:not([data-path-point])') return this.tagName === 'button' && !this.dataset.pathPoint;
       if (part === '[contenteditable=true]') return this.attributes.get('contenteditable') === 'true';
       if (part.startsWith('#')) return this.id === part.slice(1);
@@ -1281,8 +1282,38 @@ test('Select finishes an open pen path while switching screens cancels an unfini
   assert.equal(iconCatalog.select.graphic, drawing);
 });
 
+test('icon toolbars announce each orientation and anchor tooltips to the corresponding panel after resizing', (t) => {
+  const { surface, editor, rect } = setup(t);
+  const [modes, actions] = ['select', 'reset'].map((action) => appearanceControl(surface, `icon-editor-${action}`).parent);
+  for (const [width, actionOrientation] of [[559, 'vertical'], [560, 'horizontal'], [390, 'vertical']]) {
+    surface.clientWidth = width;
+    const targets = uiLayers(editor.overlay).flatMap((layer) => layer.tooltipTargets ?? []);
+    assert.equal(modes.attributes.get('aria-orientation'), 'horizontal');
+    assert.equal(actions.attributes.get('aria-orientation'), actionOrientation);
+    const select = targets.find((target) => target.id === 'icon-editor-select');
+    assert.equal(select.side ?? 'top', 'top');
+    assert.equal(select.anchor.y, rect('icon-editor-toolbar').y);
+    const reset = targets.find((target) => target.id === 'icon-editor-reset');
+    const actionPanel = rect('icon-editor-toolbar-secondary');
+    if (actionOrientation === 'vertical') {
+      assert.equal(reset.side, 'left');
+      assert.equal(reset.anchor.x, actionPanel.x);
+      assert.equal(reset.anchor.width, actionPanel.width);
+    } else {
+      assert.equal(reset.side ?? 'top', 'top');
+      assert.equal(reset.anchor.y, actionPanel.y);
+    }
+  }
+});
+
 function appearanceControl(surface, id) {
   return [...descendants(surface), ...descendants(document.body)].find((child) => child.id === id);
+}
+
+function changeCheckbox(input, checked) {
+  input.checked = checked;
+  input.indeterminate = false;
+  input.dispatchEvent(new Event('change'));
 }
 
 function inputKey(input, key) {
@@ -1291,7 +1322,7 @@ function inputKey(input, key) {
   }));
 }
 
-test('compact icon panel headers expand from the right edge and release canvas input beside them', (t) => {
+test('compact icon triggers stay in place while their separate popovers take and release canvas input', (t) => {
   let now = 0;
   const motion = createMotion(() => {}, () => now);
   const { editor, surface, click, rect, wheel } = setup(t, motion, 390);
@@ -1308,28 +1339,100 @@ test('compact icon panel headers expand from the right edge and release canvas i
     assert.equal(parseFloat(trigger.style.left), header.x);
     assert.equal(parseFloat(trigger.style.width), header.width);
   }
+  const rails = () => [rect('icon-preview-panel'), rect('icon-path-appearance')].map(({ x, y, width, height }) => ({ x, y, width, height }));
+  const closed = rails();
   preview.dispatchEvent(new Event('click'));
-  motion.sample(now = 70);
-  const mid = rect('icon-preview-panel');
-  const tile = uiLayers(editor.overlay).find((layer) => layer.labels.some((label) => label.text === 'select'));
-  assert.ok(mid.width > 36 && mid.width < 160);
-  assert.equal(mid.x + mid.width, 382);
-  assert.equal(tile.clip.x, mid.x + 2);
-  assert.equal(tile.clip.width, mid.width - 4);
   motion.sample(now = 160);
-  const open = rect('icon-preview-panel');
-  assert.equal(open.width, 160);
+  const open = rect('icon-preview-trigger-popover');
+  assert.deepEqual(rails(), closed);
+  assert.equal(open.width, 276);
+  assert.equal(open.x + open.width + 8, closed[0].x);
+  const tile = uiLayers(editor.overlay).find((layer) => layer.labels.some((label) => label.text === 'select'));
+  assert.equal(tile.clip.x, open.x + 2);
+  assert.equal(tile.clip.width, open.width - 4);
   assert.equal(properties.attributes.get('aria-expanded'), 'false');
   assert.equal(appearanceControl(surface, 'icon-path-fill').disabled, true);
-  assert.deepEqual(rect('icon-artboard'), board);
-  const besideHeader = { x: open.x + 8, y: open.y + 8 };
-  wheel(besideHeader, { deltaX: 12 });
+  const insidePreview = { x: open.x + 8, y: open.y + 8 };
+  wheel(insidePreview, { deltaX: 12 });
   assert.equal(surface.dataset.cameraX, '0');
-  preview.dispatchEvent(new Event('click'));
+  properties.dispatchEvent(new Event('click'));
   motion.sample(now = 320);
-  assert.equal(rect('icon-preview-panel').width, 36);
-  wheel(besideHeader, { deltaX: 12 });
+  assert.equal(preview.attributes.get('aria-expanded'), 'false');
+  assert.equal(rect('icon-preview-trigger-popover'), undefined);
+  const appearance = rect('icon-path-properties-trigger-popover');
+  assert.equal(appearance.x + appearance.width + 8, closed[1].x);
+  const fill = rect('icon-path-fill-box');
+  const enabled = appearanceControl(surface, 'icon-path-fill').checked;
+  click({ x: fill.x + fill.width / 2, y: fill.y + fill.height / 2 });
+  assert.equal(document.activeElement, appearanceControl(surface, 'icon-path-fill'));
+  assert.notEqual(appearanceControl(surface, 'icon-path-fill').checked, enabled);
+  assert.deepEqual(rails(), closed);
+  assert.deepEqual(rect('icon-artboard'), board);
+  properties.dispatchEvent(new Event('click'));
+  motion.sample(now = 480);
+  wheel(insidePreview, { deltaX: 12 });
   assert.equal(surface.dataset.cameraX, '-12');
+});
+
+test('phone icon controls leave room for the expanded inspectors as handle modes and history appear', (t) => {
+  const { surface, drawing, screenPoint, click, rect, toolbarPoint } = setup(t, undefined, 390);
+  updateIconGraphic('select', pairedHandlesGraphic(drawing));
+  const initial = rect('icon-editor-toolbar-secondary');
+  const board = rect('icon-artboard');
+  click(screenPoint({ x: 12, y: 12 }));
+  for (const id of ['icon-preview-trigger', 'icon-path-properties-trigger']) {
+    appearanceControl(surface, id).dispatchEvent(new Event('click'));
+  }
+  function checkClearance() {
+    const column = rect('icon-editor-toolbar-secondary');
+    assert.ok(column.y < initial.y);
+    assert.equal(column.y + column.height, initial.y + initial.height);
+    for (const id of ['icon-preview-panel', 'icon-path-appearance']) {
+      const panel = rect(id);
+      assert.equal(panel.width, panel.height);
+      assert.ok(panel.y + panel.height + 8 <= column.y);
+    }
+    assert.deepEqual(rect('icon-artboard'), board);
+  }
+  checkClearance();
+  const aligned = rect('icon-editor-toolbar-handles-aligned'), mirrored = rect('icon-editor-toolbar-handles-mirrored');
+  assert.equal(aligned.x, mirrored.x);
+  assert.ok(aligned.y + aligned.height < mirrored.y);
+  click(toolbarPoint('handles-aligned'));
+  assert.equal(iconCatalog.select.graphic.shapes[0].path[1].handleMode, 'aligned');
+  checkClearance();
+  click(toolbarPoint('undo'));
+  assert.ok(rect('icon-editor-toolbar-redo'));
+  checkClearance();
+});
+
+test('a short phone Properties popover scrolls to the stroke width without moving the trigger or camera', (t) => {
+  const { surface, click, pointer, rect, wheel } = setup(t, undefined, 390);
+  click();
+  surface.clientHeight = 220;
+  const trigger = appearanceControl(surface, 'icon-path-properties-trigger');
+  void rect('icon-path-appearance');
+  trigger.dispatchEvent(new Event('click'));
+  const rail = rect('icon-path-appearance');
+  const popup = rect('icon-path-properties-trigger-popover');
+  const thumb = rect('icon-path-scrollbar');
+  assert.ok(thumb && thumb.y > popup.y);
+  const input = appearanceControl(surface, 'icon-path-stroke-width');
+  wheel({ x: popup.x + 20, y: thumb.y + 4 }, { deltaY: 500 });
+  const field = rect('icon-path-stroke-width');
+  assert.ok(field.y > popup.y && field.y + field.height <= popup.y + popup.height);
+  assert.equal(input.disabled, false);
+  assert.equal(surface.dataset.cameraY, '0');
+  assert.deepEqual(rect('icon-path-appearance'), rail);
+  assert.ok(rect('icon-path-scrollbar').y > thumb.y);
+  const scrolled = rect('icon-path-scrollbar');
+  const grab = { x: scrolled.x + 2, y: scrolled.y + 4 };
+  pointer('pointerdown', grab);
+  pointer('pointerup', { x: grab.x, y: thumb.y + 4 });
+  assert.deepEqual(rect('icon-path-scrollbar'), thumb);
+  input.focus();
+  assert.ok(rect('icon-path-scrollbar').y > thumb.y);
+  assert.equal(document.activeElement, input);
 });
 
 test('Preview and Properties collapse independently with clipped content and a stable artboard', (t) => {
@@ -1349,7 +1452,8 @@ test('Preview and Properties collapse independently with clipped content and a s
     const modes = rect('icon-editor-toolbar'), actions = rect('icon-editor-toolbar-secondary');
     assert.equal(modes.x, toolbarFrame.x);
     assert.ok(Math.abs(actions.x + actions.width - toolbarFrame.x - toolbarFrame.width) < 1e-9);
-    assert.ok(actions.x + actions.width <= originalPreview.x - 8 + 1e-9);
+    assert.equal(actions.x + actions.width, originalPreview.x + originalPreview.width);
+    assert.ok(actions.y >= rect('icon-path-appearance').y + rect('icon-path-appearance').height + 8);
   };
   assertToolbarFrame();
   const previewLayer = () => uiLayers(editor.overlay).find((layer) => layer.labels.some((label) => label.text === 'select'));
@@ -1462,7 +1566,7 @@ test('collapsing panels commits appearance edits and releases an active field sc
 });
 
 test('appearance toggles target the selected anchor path and retain its disabled fill and stroke', (t) => {
-  const { editor, surface, drawing, click, action } = setup(t);
+  const { editor, surface, drawing, click, key } = setup(t);
   const original = { ...drawing, shapes: [
     { ...drawing.shapes[0], fill: 'evenodd', stroke: { width: 3.5, cap: 'butt', join: 'miter', miterLimit: 4 } },
     { path: [{ type: 'move', to: { x: 3, y: 18 } }, { type: 'line', to: { x: 17, y: 18 } }],
@@ -1472,9 +1576,12 @@ test('appearance toggles target the selected anchor path and retain its disabled
   click();
   const toggle = (id) => {
     void editor.overlay;
-    const button = appearanceControl(surface, id);
-    assert.ok(button && !button.disabled && !button.hidden, `${id} is editable`);
-    button.dispatchEvent(new Event('click'));
+    const input = appearanceControl(surface, id);
+    assert.ok(input && !input.disabled && !input.hidden, `${id} is editable`);
+    assert.equal(input.type, 'checkbox');
+    input.focus();
+    assert.equal(key(' ', {}, input).defaultPrevented, false, 'Space reaches the focused native input');
+    changeCheckbox(input, !input.checked);
   };
   toggle('icon-path-fill');
   assert.equal(iconCatalog.select.graphic.shapes[0].fill, undefined);
@@ -1488,9 +1595,12 @@ test('appearance toggles target the selected anchor path and retain its disabled
   toggle('icon-path-stroke');
   assert.deepEqual(iconCatalog.select.graphic.shapes[0].stroke, original.shapes[0].stroke);
   assert.equal(iconCatalog.select.graphic.shapes[1], original.shapes[1]);
-  action('undo');
+  const stroke = appearanceControl(surface, 'icon-path-stroke');
+  assert.equal(key('z', { metaKey: true }, stroke).defaultPrevented, true);
   assert.equal(iconCatalog.select.graphic.shapes[0].stroke, undefined);
-  action('redo');
+  assert.equal(stroke.checked, false);
+  assert.equal(key('z', { metaKey: true, shiftKey: true }, stroke).defaultPrevented, true);
+  assert.equal(stroke.checked, true);
   assert.deepEqual(iconCatalog.select.graphic.shapes[0].stroke, original.shapes[0].stroke);
 });
 
@@ -1538,13 +1648,16 @@ test('appearance supports mixed selected paths and stays inactive during a pen d
   const appearance = editor.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'icon-path-fill-box'));
   assert.deepEqual(appearance.icons.map((icon) => icon.source), [iconCatalog.minus, iconCatalog.check]);
   const fill = appearanceControl(surface, 'icon-path-fill');
-  assert.equal(fill.attributes.get('aria-checked'), 'mixed');
+  assert.equal(fill.checked, false);
+  assert.equal(fill.indeterminate, true);
   const width = appearanceControl(surface, 'icon-path-stroke-width');
   assert.equal(width.placeholder, 'Mixed');
-  fill.dispatchEvent(new Event('click'));
+  changeCheckbox(fill, true);
   assert.equal(iconCatalog.select.graphic.shapes[0].fill, 'nonzero');
   assert.equal(iconCatalog.select.graphic.shapes[1].fill, 'evenodd');
   void editor.overlay;
+  assert.equal(fill.checked, true);
+  assert.equal(fill.indeterminate, false);
   width.focus();
   width.value = '3.25';
   width.dispatchEvent(new Event('input'));
@@ -1558,7 +1671,7 @@ test('appearance supports mixed selected paths and stays inactive during a pen d
   click(screenPoint({ x: 4, y: 16 }));
   void editor.overlay;
   assert.ok(fill.hidden || fill.disabled);
-  fill.dispatchEvent(new Event('click'));
+  changeCheckbox(fill, false);
   assert.equal(iconCatalog.select.graphic, edited, 'disabled appearance controls cannot mutate a pen draft or its document');
 });
 

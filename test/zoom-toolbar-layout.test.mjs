@@ -4,7 +4,7 @@ import { MAX_ZOOM, MIN_ZOOM } from '../src/core/camera.ts';
 import { appToolbarFrame, layoutScreenNavigation } from '../src/app-layout.ts';
 import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
 import { layoutEditorPanels } from '../src/editor/panel-layout.ts';
-import { floatingPanelViewport, layoutEditorTopChrome, layoutZoomToolbarBounds, resolveZoomToolbarSize } from '../src/editor/top-chrome-layout.ts';
+import { layoutEditorTopChrome, resolveZoomToolbarSize } from '../src/editor/top-chrome-layout.ts';
 import { layoutZoomToolbar } from '../src/editor/zoom-toolbar-layout.ts';
 import { pickActionToolbarButton } from '../src/ui/action-toolbar-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
@@ -35,11 +35,9 @@ test('zoom anchors above the inspector in the top-right corner and clears naviga
   const narrowNavigation = layoutScreenNavigation(260, 568, narrow.toolbarFrame).bounds;
   assert.ok(narrow.zoomBounds.y >= narrowNavigation.y + narrowNavigation.height + 8);
   assert.equal(narrow.zoomBounds.x + narrow.zoomBounds.width, 252);
-  assert.equal(narrow.panelViewport.y, narrow.zoomBounds.y + narrow.zoomBounds.height + 8);
-  assert.equal(narrow.panelViewport.y + narrow.panelViewport.height,
-    floatingPanelViewport(260, 568).y + floatingPanelViewport(260, 568).height);
-  assert.ok(floatingPanelViewport(260, 568).y < narrow.panelViewport.y,
-    'screens without zoom retain their original floating stack position');
+  const { panels: narrowTools, panelViewport } = layoutToolbar(260, 568);
+  assert.equal(panelViewport.y, narrow.zoomBounds.y + narrow.zoomBounds.height + 8);
+  assert.equal(panelViewport.y + panelViewport.height + 8, Math.min(...narrowTools.map((panel) => panel.y)));
 });
 
 test('camera limits hide unavailable zoom actions while percentage sizing and the reserved stack stay fixed', () => {
@@ -71,17 +69,18 @@ test('camera limits hide unavailable zoom actions while percentage sizing and th
 });
 
 test('the compact Back navigation leaves room for zoom beside it in a narrow icon editor', () => {
-  const frame = appToolbarFrame(300, 568);
-  const normal = layoutZoomToolbarBounds(300, 568, frame);
-  assert.equal(normal.y, frame.y);
-  const navigation = layoutScreenNavigation(300, 568, frame, true);
+  const normal = layoutEditorTopChrome(260, 568);
+  const { toolbarFrame: frame, navigation: back, zoomBounds: contextual } = layoutEditorTopChrome(260, 568, true);
+  assert.deepEqual(frame, normal.toolbarFrame);
+  assert.ok(normal.zoomBounds.y > frame.y);
+  const navigation = layoutScreenNavigation(260, 568, frame, true);
   assert.deepEqual(navigation.buttons.map(({ action }) => action), ['back']);
-  const contextual = layoutZoomToolbarBounds(300, 568, frame, [], navigation.bounds);
-  assert.equal(contextual.y, navigation.bounds.y);
-  assert.ok(contextual.x >= navigation.bounds.x + navigation.bounds.width + 8);
+  assert.deepEqual(back, navigation.bounds);
+  assert.equal(contextual.y, back.y);
+  assert.ok(contextual.x >= back.x + back.width + 8);
   assert.equal(contextual.width, resolveZoomToolbarSize().width);
   assert.equal(contextual.x + contextual.width, frame.x + frame.width);
-  assert.equal(overlaps(contextual, navigation.bounds), false);
+  assert.equal(overlaps(contextual, back), false);
 });
 
 test('zoom and accordion bounds stay clear of navigation and bottom actions at live sizes and tiny viewports', (t) => {
@@ -93,7 +92,8 @@ test('zoom and accordion bounds stay clear of navigation and bottom actions at l
       updateMetric('toolbarPadding', padding);
       for (const [width, height] of [[1280, 720], [704, 805], [556, 400], [390, 720], [260, 568], [180, 240],
         [1280, 100], [320, 80], [12, 20], [0, 0]]) {
-        const { panelViewport, toolbarFrame } = layoutEditorTopChrome(width, height);
+        const { toolbarFrame } = layoutEditorTopChrome(width, height);
+        const { panels: bottomTools, panelViewport } = layoutToolbar(width, height);
         const navigation = layoutScreenNavigation(width, height, toolbarFrame).bounds;
         for (const count of [0, 100]) {
           const { layers, detail } = layoutEditorPanels(width, height, count);
@@ -116,7 +116,7 @@ test('zoom and accordion bounds stay clear of navigation and bottom actions at l
             assert.equal(overlaps(rect, navigation), false);
           }
           assert.equal(overlaps(current.panel, panelViewport), false);
-          for (const bottom of layoutToolbar(width, height).panels) {
+          for (const bottom of bottomTools) {
             assert.equal(overlaps(current.panel, bottom), false);
             assert.equal(overlaps(panelViewport, bottom), false);
           }

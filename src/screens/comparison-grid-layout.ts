@@ -1,24 +1,18 @@
+import type { componentPreviewContent } from '../app-layout.ts';
 import { intersectRects } from '../core/geometry.ts';
 import type { Point, Rect } from '../core/geometry.ts';
 import { clampScrollOffset, layoutScrollContainer } from '../ui/scroll-container.ts';
 
 type Size = Pick<Rect, 'width' | 'height'>;
 
-export function comparisonPage(viewport: Rect, measuredTitleHeight: number) {
-  const margin = Math.min(viewport.width / 4, viewport.width < 480 ? 16 : 28);
-  const width = Math.min(960, Math.max(0, viewport.width - 2 * margin));
-  const left = viewport.x + (viewport.width - width) / 2;
-  return { left, margin, width, titleHeight: Math.ceil(measuredTitleHeight) };
-}
-
 /** Lay out the axis selectors and, when present, the fixed-value control beneath the title. */
-export function layoutComparisonControls(page: ReturnType<typeof comparisonPage>, fieldHeight: number, count: 2 | 3) {
+export function layoutComparisonControls(page: ReturnType<typeof componentPreviewContent>, fieldHeight: number, count: 2 | 3) {
   const gap = 12, labelHeight = 14, labelGap = 8;
   const columns = page.width >= 364 ? count : page.width >= 164 ? 2 : 1;
   const fieldWidth = Math.min(152, (page.width - (columns - 1) * gap) / columns);
   return Array.from({ length: count }, (_, index) => {
     const x = page.left + index % columns * (fieldWidth + gap);
-    const y = page.margin + page.titleHeight + 20 + Math.floor(index / columns) * (labelHeight + labelGap + fieldHeight + gap);
+    const y = page.margin + Math.floor(index / columns) * (labelHeight + labelGap + fieldHeight + gap);
     const singleInLastRow = index === count - 1 && index % columns === 0;
     const width = singleInLastRow ? Math.min(152, page.width) : fieldWidth;
     return { label: { x, y, width, height: labelHeight }, field: { x, y: y + labelHeight + labelGap, width, height: fieldHeight } };
@@ -36,8 +30,8 @@ type GridSpec<Value extends string> = {
 
 /** Scroll measured specimens under pinned axis labels while sufficient space is available. */
 export function layoutComparisonGrid<Value extends string>(viewport: Rect, offset: Point,
-  page: ReturnType<typeof comparisonPage>, tableTop: number, spec: GridSpec<Value>) {
-  const { width, left, margin, titleHeight } = page;
+  page: ReturnType<typeof componentPreviewContent>, tableTop: number, spec: GridSpec<Value>) {
+  const { width, left, margin } = page;
   const headerWidth = Math.ceil(Math.max(64, spec.rowLabelWidth + 24));
   const cellWidth = Math.max(76, Math.ceil(spec.columnLabelWidth + 24), spec.specimen.width + 32,
     (width - headerWidth) / spec.columns.length);
@@ -47,7 +41,6 @@ export function layoutComparisonGrid<Value extends string>(viewport: Rect, offse
   const tableHeight = headerHeight + spec.rows.length * cellHeight;
   const scroll = layoutScrollContainer(viewport, tableTop + tableHeight + margin, Number.isFinite(offset.y) ? offset.y : 0);
   const pageTop = viewport.y - scroll.offset;
-  const heading = { x: left, y: pageTop + margin, width, height: titleHeight };
 
   const horizontal = {
     maximum: Math.max(0, tableWidth - width),
@@ -76,7 +69,7 @@ export function layoutComparisonGrid<Value extends string>(viewport: Rect, offse
   const bodyLeft = headerX + headerWidth, bodyTop = headerY + headerHeight;
   const bodyWidth = Math.max(0, matrixBounds.x + tableWidth - bodyLeft);
   const bodyHeight = Math.max(0, matrixBounds.y + tableHeight - bodyTop);
-  return { viewport, heading, columnHeaders, rowHeaders, matrixBounds, matrixClip: clip(matrixBounds),
+  return { viewport, columnHeaders, rowHeaders, matrixBounds, matrixClip: clip(matrixBounds),
     corner, cornerClip: clip(corner), bodyClip: clip({ x: bodyLeft, y: bodyTop, width: bodyWidth, height: bodyHeight }),
     columnHeaderClip: clip({ x: bodyLeft, y: headerY, width: bodyWidth, height: headerHeight }),
     rowHeaderClip: clip({ x: headerX, y: bodyTop, width: headerWidth, height: bodyHeight }), scroll, horizontal };
