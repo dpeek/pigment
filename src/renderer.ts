@@ -8,7 +8,7 @@ import { IDENTITY, compose, intersectRects, invert, transformBounds } from './co
 import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
-import { IMAGE_CENTER, type Paint, type RectFill } from './core/paint';
+import { glassProfile, glassValue, IMAGE_CENTER, type Paint, type RectFill } from './core/paint';
 import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
 import type { DropShadow, FrameNode, Scene, SceneNode } from './scene';
@@ -25,7 +25,7 @@ import { GpuTimer } from './gpu-timer';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
 // affine basis, translation, radius + stroke width, stroke paint, blur + opacity,
-// checkerboard, fill/stroke glass parameters (enabled, refraction, blur),
+// checkerboard, fill/stroke glass parameters (profile, refraction/bend, blur),
 // and fill/stroke optics (bevel width, magnification, dispersion, specular).
 // Solid paints use identical stops and a zero-length line; absent paints are zeroed.
 // Core geometry types stay independent of this packed representation.
@@ -61,8 +61,12 @@ function glassFilterRadius(rect: RenderRect): number | undefined {
     if (paint?.type !== 'liquid-glass' || paint.color.a <= 0) continue;
     // Adjacent pixels can bend in opposite directions. Bound both derivative axes
     // (including the outer color channels) so even a clear rim can use the mip chain.
-    const displacement = finite(paint.refraction, 12) * (1 + finite(paint.dispersion, 0.035, 0, 0.25));
-    radius = Math.max(radius ?? 0, finite(paint.blur, 1.5) + 2 * Math.SQRT2 * displacement);
+    const lens = glassProfile(paint) === 'lens';
+    const bend = Math.abs(glassValue(paint, 'bend'));
+    const pull = lens ? bend * Math.min(rect.width, rect.height) * glassValue(paint, 'depth') / 4 : bend;
+    const split = glassValue(paint, 'dispersion') * (lens ? 0.2 : 1);
+    const displacement = pull * (1 + split);
+    radius = Math.max(radius ?? 0, glassValue(paint, 'frost') + 2 * Math.SQRT2 * displacement);
   }
   return radius;
 }
@@ -342,9 +346,9 @@ export async function createRenderer(
 
   function writeGlass(offset: number, opticsOffset: number, paint?: RectFill): void {
     const glass = paint?.type === 'liquid-glass' ? paint : undefined;
-    instanceData.set(glass ? [1, finite(glass.refraction, 12), finite(glass.blur, 1.5)] : [0, 0, 0], offset);
-    instanceData.set(glass ? [finite(glass.bevelWidth, 0.18, 0.02, 0.5), finite(glass.magnification, 1, 1, 2),
-      finite(glass.dispersion, 0.035, 0, 0.25), finite(glass.specular, 1, 0, 2)] : [0, 1, 0, 0], opticsOffset);
+    instanceData.set(glass ? [glassProfile(glass) === 'lens' ? 2 : 1, glassValue(glass, 'bend'), glassValue(glass, 'frost')] : [0, 0, 0], offset);
+    instanceData.set(glass ? [glassValue(glass, 'depth'), glassValue(glass, 'zoom'),
+      glassValue(glass, 'dispersion'), glassValue(glass, 'rim')] : [0, 1, 0, 0], opticsOffset);
   }
 
   function writeRect(

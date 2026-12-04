@@ -210,7 +210,8 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
     const colorOnly = button.target === 'shadow' || (button.target !== 'background' && !isBoxNode(node));
     semanticButtons.get(button.id)?.setAttribute('aria-expanded', 'true');
     const rectFill = button.target === 'fill' && isBoxNode(node);
-    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], rectFill ? 'rect-fill' : colorOnly ? 'color' : 'paint',
+    const mode = rectFill ? 'rect-fill' : button.target === 'stroke' ? 'rect-stroke' : colorOnly ? 'color' : 'paint';
+    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], mode,
       rectFill ? node : undefined);
   }
 

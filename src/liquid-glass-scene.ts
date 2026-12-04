@@ -45,10 +45,10 @@ export function createLiquidGlassScene(viewportWidth: number, viewportHeight: nu
       dropShadow: { offsetX: 0, offsetY: 10, blur: 22, color: color(0x060d2b, 0.14) },
     },
     {
-      ...rect('glass-orb', 572, 352, 112, 112, {
-        type: 'liquid-glass', color: color(0xd9fff3), refraction: 24, blur: 0.2,
-        bevelWidth: 0.38, magnification: 1.16, dispersion: 0.06, specular: 1.2,
+      ...rect('glass-orb', 370, 352, 112, 112, {
+        type: 'liquid-glass', profile: 'lens', color: color(0xffffff),
       }, 56),
+      name: 'Lens orb',
       dropShadow: { offsetX: 0, offsetY: 8, blur: 14, color: color(0x060d2b, 0.14) },
     },
     {

@@ -1,7 +1,7 @@
 import type { Color } from '../core/color.ts';
 import type { Rect } from '../core/geometry.ts';
-import { IMAGE_CENTER } from '../core/paint.ts';
-import type { Paint, RectFill } from '../core/paint.ts';
+import { editGlassPaint, IMAGE_CENTER, isValidGlassPaintChange } from '../core/paint.ts';
+import type { GlassPaintChange, Paint, RectFill } from '../core/paint.ts';
 import type { BoxNode, FrameNode, RectNode, Scene, SceneNode } from '../scene.ts';
 import type { ImagePlacementChange, PaintPickerChange } from '../ui/color-picker.ts';
 import { DEFAULT_DROP_SHADOW, isBoxNode } from '../scene.ts';
@@ -15,6 +15,7 @@ export type AppearanceChange =
   | { kind: 'enabled'; target: AppearanceTarget; enabled: boolean }
   | { kind: 'color'; target: AppearanceTarget; stop: 0 | 1; color: Color }
   | { kind: 'paintMode'; target: PaintTarget; mode: Paint['type'] }
+  | (GlassPaintChange & { target: PaintTarget })
   | { kind: 'imageSource'; target: 'fill'; assetId: string }
   | (ImagePlacementChange & { target: 'fill' })
   | { kind: 'opacity'; target: AppearanceTarget; opacity: number }
@@ -78,6 +79,8 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
     case 'enabled': return typeof change.enabled === 'boolean';
     case 'color': return validPaintChange(change) && (change.target !== 'shadow' || change.stop === 0);
     case 'paintMode': return validPaintChange(change) && ['fill', 'stroke'].includes(change.target);
+    case 'glassProfile':
+    case 'glassSetting': return ['fill', 'stroke'].includes(change.target) && isValidGlassPaintChange(change);
     case 'imageSource': return change.target === 'fill' && typeof change.assetId === 'string' && change.assetId.trim().length > 0;
     case 'imageFit': return change.target === 'fill' && (change.fit === 'cover' || change.fit === 'contain');
     case 'imagePosition': return change.target === 'fill' && !!change.position
@@ -96,11 +99,15 @@ function replacePaint(node: BoxNode, target: PaintTarget, paint: Paint): BoxNode
     : { ...node, stroke: { ...node.stroke!, paint } };
 }
 
-function editPaint(paint: Paint, change: PaintPickerChange, alternate: RectFill | undefined, size: Pick<Rect, 'width' | 'height'>): Paint {
+function editPaint(paint: Paint, change: PaintPickerChange, alternate: RectFill | undefined, size: Pick<Rect, 'width' | 'height'>, allowLens = false): Paint {
+  if (change.kind === 'glassProfile' || change.kind === 'glassSetting') {
+    return allowLens && paint.type === 'liquid-glass' ? editGlassPaint(paint, change) : paint;
+  }
   if (change.kind === 'paintMode') {
     if (paint.type === change.mode) return paint;
     if (alternate?.type === change.mode) return alternate;
     const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
+    if (change.mode === 'liquid-glass' && allowLens) return { type: 'liquid-glass', profile: 'lens', color: { ...color } };
     if (change.mode !== 'linear-gradient') return { type: change.mode, color: { ...color } };
     return {
       type: 'linear-gradient', start: { x: 0, y: size.height / 2 }, end: { x: size.width, y: size.height / 2 },
@@ -202,15 +209,15 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     if (change.kind !== 'paintMode') return node;
     const color = { ...defaultColor('fill'), a: paint.opacity ?? 1 };
     const fill = node.fillAlternate?.type === change.mode ? node.fillAlternate
-      : editPaint({ type: 'solid', color }, change, undefined, node);
+      : editPaint({ type: 'solid', color }, change, undefined, node, true);
     return { ...node, fill, fillAlternate: paint };
   }
-  if (change.kind === 'paintMode' || change.kind === 'color') {
+  if (change.kind === 'paintMode' || change.kind === 'color' || change.kind === 'glassProfile' || change.kind === 'glassSetting') {
     const alternate = change.target === 'fill' ? node.fillAlternate : node.strokeAlternate;
-    const replacement = editPaint(paint, change, alternate, node);
+    const replacement = editPaint(paint, change, alternate, node, true);
     if (replacement === paint) return node;
     const changed = replacePaint(node, change.target, replacement);
-    if (change.kind === 'color') return changed;
+    if (change.kind !== 'paintMode') return changed;
     return change.target === 'fill' ? { ...changed, fillAlternate: paint } : { ...changed, strokeAlternate: paint };
   }
   const alpha = change.opacity / 100;

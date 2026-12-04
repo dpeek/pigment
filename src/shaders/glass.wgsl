@@ -1,11 +1,9 @@
-// Backdrop lens inspired by liquidGL's two-part bevel, corner blending,
-// magnification, dispersion and tint ordering. Copyright (c) NaughtyDuk (MIT).
-// See docs/licenses/liquidGL.txt. Lighting and filtering are adapted for a
-// deterministic editor material; all distances remain in local CSS pixels.
+// Classic optics take inspiration from liquidGL (docs/licenses/liquidGL.txt).
+// The Lens profile adapts Glisse's circular bevel, spectral sampling and rim
+// lighting. Copyright (c) 2026 Kelvin Zhang (MIT), see docs/licenses/glisse.txt.
 @group(1) @binding(0) var glassBackdrop: texture_2d<f32>;
 @group(1) @binding(1) var glassSampler: sampler;
 
-// Green uses the center projection; red and blue are displaced by ±chroma.
 struct GlassLens {
   projection: vec4f, // center.xy, chroma.xy in backdrop pixels
   dx: vec4f,
@@ -15,24 +13,28 @@ struct GlassLens {
   edge: f32,
 }
 
-fn softenedBackdrop(pixel: vec2f, opticalX: vec2f, opticalY: vec2f, frost: mat2x2f) -> vec3f {
+fn softenedBackdrop(pixel: vec2f, opticalX: vec2f, opticalY: vec2f, frost: mat2x2f, spectralWidth: f32) -> vec3f {
   let dimensions = vec2f(textureDimensions(glassBackdrop));
   let uv = pixel / dimensions;
-  if (all(frost[0] == vec2f(0)) && all(frost[1] == vec2f(0))) {
+  let hasFrost = any(frost[0] != vec2f(0)) || any(frost[1] != vec2f(0));
+  if (!hasFrost && spectralWidth == 0.0) {
     return textureSampleGrad(glassBackdrop, glassSampler, uv, opticalX / dimensions, opticalY / dimensions).rgb;
   }
   // Convolve the projected pixel footprint with the material's frost. Adding
   // their covariances preserves the narrow axis even on a rotated or sheared lens.
   let x = vec4f(opticalX.x, opticalY.x, frost[0].x, frost[1].x);
   let y = vec4f(opticalX.y, opticalY.y, frost[0].y, frost[1].y);
-  let xx = dot(x, x);
+  // Each spectral tap covers a band so wide dispersion blends without stripes.
+  let variance = spectralWidth * spectralWidth;
+  let xx = dot(x, x) + variance;
   let xy = dot(x, y);
-  let yy = dot(y, y);
+  let yy = dot(y, y) + variance;
   // Symmetric square root of the 2x2 covariance gives the sampler its two axes.
   let area = sqrt(max(xx * yy - xy * xy, 0.0));
   let scale = inverseSqrt(max(xx + yy + 2.0 * area, 1e-12)) / dimensions;
   let dx = vec2f(xx + area, xy) * scale;
   let dy = vec2f(xy, yy + area) * scale;
+  if (!hasFrost) { return textureSampleGrad(glassBackdrop, glassSampler, uv, dx, dy).rgb; }
   let diagonal = 0.68 * (frost[0] + frost[1]) / dimensions;
   let otherDiagonal = 0.68 * (frost[0] - frost[1]) / dimensions;
   return (2.0 * textureSampleGrad(glassBackdrop, glassSampler, uv, dx, dy).rgb
@@ -73,13 +75,26 @@ fn projectGlass(input: VertexOutput, settings: vec3f, optics: vec4f) -> GlassLen
   let centered = input.paintPoint - size * 0.5;
   let radius = clampCornerRadius(size, input.shape.z);
   let depth = max(0.0, -roundedRectDistance(input.paintPoint, size, radius));
-  let bevelWidth = max(min(size.x, size.y) * optics.x, 1e-3);
+  let isLens = settings.x == 2.0;
+  let halfShortSide = min(size.x, size.y) * 0.5;
+  let bevelWidth = max(halfShortSide * optics.x * select(2.0, 1.0, isLens), 1e-3);
   let edge = 1.0 - smoothstep(0.0, bevelWidth, depth);
-  let centerFade = smoothstep(0.1, 0.45, length(centered) / max(min(size.x, size.y), 1e-3));
-  // A gentle broad bend plus a tight rolled lip gives the rim a sense of thickness.
-  let bend = (0.3 * edge + 0.7 * pow(edge, 8.0)) * centerFade;
-  let direction = glassRefractionDirection(input.paintPoint, size, radius);
-  let refraction = glassToPixels(input, direction * settings.y * bend);
+  var localRefraction: vec2f;
+  var split = optics.z;
+  if (isLens) {
+    let fraction = clamp(depth / bevelWidth, 0.0, 1.0);
+    let pull = settings.y * bevelWidth * 0.5 * (1.0 - sqrt((2.0 - fraction) * fraction));
+    // The optical normal turns into the sides across the wider of the corner and bevel.
+    let turn = min(max(radius, bevelWidth), halfShortSide);
+    localRefraction = -glassNormal(input.paintPoint, size, turn) * pull;
+    split *= -0.2;
+  } else {
+    // A broad radial bend with a narrow rolled lip near the edge.
+    let centerFade = smoothstep(0.1, 0.45, length(centered) / max(min(size.x, size.y), 1e-3));
+    let bend = (0.3 * edge + 0.7 * pow(edge, 8.0)) * centerFade;
+    localRefraction = glassRefractionDirection(input.paintPoint, size, radius) * settings.y * bend;
+  }
+  let refraction = glassToPixels(input, localRefraction);
   let magnified = input.position.xy + glassToPixels(input, centered * (1.0 / optics.y - 1.0));
 
   // Fade back to the unmoved sample when refraction leaves the available canvas,
@@ -89,7 +104,7 @@ fn projectGlass(input: VertexOutput, settings: vec3f, optics: vec4f) -> GlassLen
   let outside = max(-displaced, displaced - dimensions);
   let boundaryFade = 1.0 - smoothstep(0.0, 4.0, max(outside.x, outside.y));
   let pixel = clamp(magnified + refraction * boundaryFade, vec2f(0.5), dimensions - vec2f(0.5));
-  lens.projection = vec4f(pixel, refraction * optics.z * boundaryFade);
+  lens.projection = vec4f(pixel, refraction * split * boundaryFade);
   lens.depth = depth;
   lens.bevelWidth = bevelWidth;
   lens.edge = edge;
@@ -105,18 +120,40 @@ fn glassLens(input: VertexOutput, settings: vec3f, optics: vec4f) -> GlassLens {
   return lens;
 }
 
-fn sampleLiquidGlass(input: VertexOutput, lens: GlassLens, tint: vec4f, blur: f32, optics: vec4f) -> vec4f {
+fn glassRay(lens: GlassLens, frost: mat2x2f, offset: f32, spectralWidth: f32) -> vec3f {
+  let p = lens.projection;
+  return softenedBackdrop(p.xy + p.zw * offset, lens.dx.xy + lens.dx.zw * offset, lens.dy.xy + lens.dy.zw * offset, frost, spectralWidth);
+}
+
+fn sampleLiquidGlass(input: VertexOutput, lens: GlassLens, tint: vec4f, settings: vec3f, optics: vec4f) -> vec4f {
   let size = input.shape.xy;
   let radius = clampCornerRadius(size, input.shape.z);
   let depth = lens.depth;
   let bevelWidth = lens.bevelWidth;
   let edge = lens.edge;
-  let frost = mat2x2f(glassToPixels(input, vec2f(blur, 0)), glassToPixels(input, vec2f(0, blur)));
-  let p = lens.projection;
-  var color = softenedBackdrop(p.xy, lens.dx.xy, lens.dy.xy, frost);
-  if (any(p.zw != vec2f(0)) || any(lens.dx.zw != vec2f(0)) || any(lens.dy.zw != vec2f(0))) {
-    color.r = softenedBackdrop(p.xy - p.zw, lens.dx.xy - lens.dx.zw, lens.dy.xy - lens.dy.zw, frost).r;
-    color.b = softenedBackdrop(p.xy + p.zw, lens.dx.xy + lens.dx.zw, lens.dy.xy + lens.dy.zw, frost).b;
+  let isLens = settings.x == 2.0;
+  let frost = mat2x2f(glassToPixels(input, vec2f(settings.z, 0)), glassToPixels(input, vec2f(0, settings.z)));
+  let spread = length(lens.projection.zw);
+  let spectralWidth = select(0.0, max(0.0, spread / 3.0 - 1.0), isLens);
+  var color = glassRay(lens, frost, 0.0, spectralWidth);
+  if (isLens) {
+    if (spread >= 0.2) {
+      // Overlapping wavelength bands give the strong spread a continuous spectrum.
+      let red = glassRay(lens, frost, 1.0, spectralWidth);
+      let orange = glassRay(lens, frost, 2.0 / 3.0, spectralWidth);
+      let yellow = glassRay(lens, frost, 1.0 / 3.0, spectralWidth);
+      let cyan = glassRay(lens, frost, -1.0 / 3.0, spectralWidth);
+      let blue = glassRay(lens, frost, -2.0 / 3.0, spectralWidth);
+      let violet = glassRay(lens, frost, -1.0, spectralWidth);
+      color = vec3f(
+        (3.0 * red.r + 2.0 * orange.r + yellow.r) / 6.0,
+        (orange.g + 2.0 * yellow.g + 3.0 * color.g + 2.0 * cyan.g + blue.g) / 9.0,
+        (cyan.b + 2.0 * blue.b + 3.0 * violet.b) / 6.0,
+      );
+    }
+  } else if (any(lens.projection.zw != vec2f(0)) || any(lens.dx.zw != vec2f(0)) || any(lens.dy.zw != vec2f(0))) {
+    color.r = glassRay(lens, frost, -1.0, 0.0).r;
+    color.b = glassRay(lens, frost, 1.0, 0.0).b;
   }
   // Dye transmission instead of mixing white into every pixel: white is neutral,
   // dark artwork stays dark, and the reflections added below remain clean white.
@@ -128,6 +165,14 @@ fn sampleLiquidGlass(input: VertexOutput, lens: GlassLens, tint: vec4f, blur: f3
     input.basis.w * normal.x - input.basis.y * normal.y,
     -input.basis.z * normal.x + input.basis.x * normal.y,
   ) * sign(determinant));
+  let alpha = clamp(tint.a, 0.0, 1.0);
+  if (isLens) {
+    let facing = abs(screenNormal.x + screenNormal.y);
+    let lineDepth = depth / (1.22 * sqrt(max(1.0, facing)));
+    let rim = pow(min(1.0, facing), 1.5) * (1.0 - pow(min(lineDepth, 1.0), 1.5));
+    color = mix(color, vec3f(1), optics.w * rim);
+    return vec4f(clamp(color, vec3f(0), vec3f(1)) * alpha, alpha);
+  }
   let facing = dot(screenNormal, normalize(vec2f(-0.55, -0.83)));
   let keyLight = pow(max(facing, 0.0), 4.0);
   let bounceLight = pow(max(-facing, 0.0), 6.0);
@@ -145,7 +190,6 @@ fn sampleLiquidGlass(input: VertexOutput, lens: GlassLens, tint: vec4f, blur: f3
   let shade = edge * (1.0 - max(facing, 0.0)) * 0.045 * optics.w;
   color *= 1.0 - min(shade, 0.15);
   color = mix(color, vec3f(1), clamp((rimReflection + sheen) * optics.w, 0.0, 0.85));
-  let alpha = clamp(tint.a, 0.0, 1.0);
   return vec4f(clamp(color, vec3f(0), vec3f(1)) * alpha, alpha);
 }
 
@@ -155,14 +199,14 @@ fn glassFragment(input: VertexOutput) -> @location(0) vec4f {
   var stroke = sampleStroke(input);
   let fillLens = glassLens(input, input.fillGlass, input.fillOptics);
   let strokeLens = glassLens(input, input.strokeGlass, input.strokeOptics);
-  if (input.fillGlass.x > 0.0) { fill = sampleLiquidGlass(input, fillLens, input.color0, input.fillGlass.z, input.fillOptics); }
-  if (input.strokeGlass.x > 0.0) { stroke = sampleLiquidGlass(input, strokeLens, input.strokeColor0, input.strokeGlass.z, input.strokeOptics); }
+  if (input.fillGlass.x > 0.0) { fill = sampleLiquidGlass(input, fillLens, input.color0, input.fillGlass, input.fillOptics); }
+  if (input.strokeGlass.x > 0.0) { stroke = sampleLiquidGlass(input, strokeLens, input.strokeColor0, input.strokeGlass, input.strokeOptics); }
   return rectangleColor(input, fill, stroke);
 }
 
 @fragment
 fn imageGlassFragment(input: VertexOutput) -> @location(0) vec4f {
   let lens = glassLens(input, input.strokeGlass, input.strokeOptics);
-  let stroke = sampleLiquidGlass(input, lens, input.strokeColor0, input.strokeGlass.z, input.strokeOptics);
+  let stroke = sampleLiquidGlass(input, lens, input.strokeColor0, input.strokeGlass, input.strokeOptics);
   return rectangleColor(input, sampleImageFill(input), stroke);
 }

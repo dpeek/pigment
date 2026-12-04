@@ -20,25 +20,26 @@ See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction 
 Open `/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
 card, pill, or orb across the colorful artwork to see the background bend through it.
 To apply the effect to your own rectangle or frame, choose **Glass** in its
-Fill or Stroke picker. The color controls its tint and opacity fades the whole effect.
-The demo uses actual scene pixels behind each shape, with a clear center, a broad
-bend and narrow rolled bevel, RGB dispersion, and white surface reflections.
-The optics take inspiration from [liquidGL](https://github.com/naughtyduk/liquidGL);
-see [the source attribution and MIT notice](docs/licenses/liquidGL.txt).
-It is a visual experiment, not a physical
-glass simulation. A glass stroke samples preceding layers, including the shape's
-shadow, before its own fill is drawn. Text and icons retain solid paints.
+Fill or Stroke picker. **Lens** is the default for new glass paints. It adapts
+[Glissé](https://glisse.kelvinzhang.com/)'s circular bevel, inward refraction and
+spectral color separation. The orb uses Lens. The card and pill use **Classic**,
+Pigment's broader rolled rim inspired by [liquidGL](https://github.com/naughtyduk/liquidGL).
+Existing paints without a profile use Classic. Both profiles sample the actual
+scene pixels behind the shape. A glass stroke can also sample the shape's fill.
+See the MIT notices for [Glissé](docs/licenses/glisse.txt) and [liquidGL](docs/licenses/liquidGL.txt).
 
-The scene API also accepts `{ type: 'liquid-glass', color, refraction: 12, blur: 1.5 }`.
-Refraction and blur are measured in local CSS pixels; omitting them uses those defaults.
-Optional paint settings tune the lens without adding inspector controls:
+The picker exposes **Depth**, **Bend**, **Dispersion**, **Zoom**, **Frost**, and **Rim**.
+Depth sets the width of the bend. In Lens it is a fraction of half the shorter side,
+and Bend scales the pull with that depth. A negative Bend reverses the pull.
+Dispersion sets color separation, Zoom magnifies around the center, Frost softens
+the backdrop in local pixels, and Rim controls the highlight. Tint and opacity
+apply to both profiles. Use the shape's Width and Height to resize the lens.
+Picker changes preview on canvas and commit as one undo step with **Done**.
 
-| Setting | Default | Range | Effect |
-| --- | --- | --- | --- |
-| `bevelWidth` | `0.18` | `0.02–0.5` | Fraction of the shorter side occupied by the bevel |
-| `magnification` | `1` | `1–2` | Enlargement around the shape center |
-| `dispersion` | `0.035` | `0–0.25` | Color separation along the refraction vector |
-| `specular` | `1` | `0–2` | White reflections and edge highlights; zero disables lighting |
+The scene API accepts `{ type: 'liquid-glass', profile: 'lens', color, lens: { depth: 0.55, bend: 1.7, dispersion: 1.4, zoom: 1.29, frost: 0, rim: 0.8 } }`.
+Omit `lens` to use those defaults. Classic uses the optional `bevelWidth`, `refraction`,
+`dispersion`, `magnification`, `blur`, and `specular` fields. Classic refraction and
+blur default to 12 and 1.5 local pixels. Each profile retains its settings when switching.
 
 White tint preserves the backdrop; colored tints dye transmission before highlights.
 Each visible lens snapshots the layers behind it and prefilters the region it can

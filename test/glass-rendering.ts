@@ -128,6 +128,25 @@ export async function verifyGlassRendering(): Promise<void> {
       assertPixel('dispersion colored the flat center', dispersed, 80, 90,
         ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 1);
 
+      const lensPaint: LiquidGlassPaint = {
+        type: 'liquid-glass', color: glass.color, profile: 'lens', lens: { bend: 3, zoom: 1, dispersion: 0, rim: 0 },
+      };
+      const edgeBackdrop = [rectangle('edge-red', 0, 0, 40, 180, solid(1, 0, 0)),
+        rectangle('edge-blue', 40, 0, 200, 180, solid(0, 0, 1))];
+      const inward = await capture([...edgeBackdrop, { ...card, fill: lensPaint }]);
+      assertPixel('Lens bend did not pull the backdrop inward', inward, 28, 90, ([r, , b]) => b > r + 120);
+      const shallow = await capture([...edgeBackdrop, { ...card, fill: { ...lensPaint, lens: { ...lensPaint.lens, depth: 0.05 } } }]);
+      assertPixel('Lens depth did not narrow the bevel', shallow, 28, 90, ([r, , b]) => r > b + 120);
+      const spectral = await capture([...stripes, { ...card, fill: { ...lensPaint, lens: { ...lensPaint.lens, dispersion: 2 } } }]);
+      let spectralPixels = 0;
+      for (let index = 0; index < spectral.data.length; index += 4) {
+        const [r, g, b] = spectral.data.subarray(index, index + 3);
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 12) spectralPixels++;
+      }
+      if (spectralPixels < 40 * pixelRatio ** 2) throw new Error(`Glass (${pixelRatio}×): Lens spectrum did not separate the channels`);
+      assertPixel('Lens dispersion colored the flat center', spectral, 80, 90,
+        ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 1);
+
       // Frost must filter each dispersed channel. Sampling sharp red/blue after
       // blurring green produces visibly sharper colored contours at the rim.
       const fineStripes = Array.from({ length: 120 }, (_, index) => rectangle(`fine-${index}`, index * 2, 0, 2, 180,

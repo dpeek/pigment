@@ -1,5 +1,6 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import type { ImageFit, RectFill } from '../core/paint.ts';
+import { GLASS_SETTINGS } from '../core/paint.ts';
+import type { GlassProfile, GlassSetting, ImageFit, RectFill } from '../core/paint.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { appContentBounds } from '../app-layout.ts';
@@ -12,9 +13,10 @@ export const imagePositions = positionNames.map((name, index) => ({
   position: { x: (index % 3) / 2, y: Math.floor(index / 3) / 2 },
 }));
 export type ImagePlacementPart = ImageFit | typeof imagePositions[number]['part'];
-export type ColorPickerPart = 'solid' | 'linear' | 'glass' | 'image' | 'replace' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel' | ImagePlacementPart | `swatch:${ColorTokenId}`;
+export type ColorPickerPart = 'solid' | 'linear' | 'glass' | 'image' | 'replace' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel'
+  | ImagePlacementPart | GlassProfile | GlassSetting | `swatch:${ColorTokenId}`;
 export type ColorPickerToolbarBounds = { top: number; bottomPanels: readonly Rect[] };
-export type ColorPickerLayoutOptions = { solidOnly?: boolean; allowImage?: boolean; imagePlacement?: boolean; imageError?: boolean; toolbars?: ColorPickerToolbarBounds };
+export type ColorPickerLayoutOptions = { solidOnly?: boolean; allowImage?: boolean; imagePlacement?: boolean; imageError?: boolean; glassControls?: boolean; toolbars?: ColorPickerToolbarBounds };
 export type ColorPickerLayout = {
   panel: Rect;
   header: Rect;
@@ -23,6 +25,10 @@ export type ColorPickerLayout = {
   glass?: Rect;
   image?: Rect;
   error?: Rect;
+  glassControls?: {
+    profiles: Record<GlassProfile, Rect>;
+    sliders: { part: GlassSetting; bounds: Rect }[];
+  };
   placement?: {
     sizingLabel: Rect; alignmentLabel: Rect; grid: Rect;
     controls: { part: ImagePlacementPart; bounds: Rect }[];
@@ -41,6 +47,14 @@ export type ColorPickerLayout = {
 
 function pickerContent(mode: RectFill['type'], scale: number, padding: number, doneWidth: number, options: ColorPickerLayoutOptions, colorAreaHeight = 156, swatchGap = 4, innerWidth = 220) {
   const action = (id: string) => box(id, { width: 'fill', height: 28 * scale });
+  const showGlassControls = mode === 'liquid-glass' && options.glassControls;
+  const opticalRows = [];
+  if (showGlassControls) {
+    for (let index = 0; index < GLASS_SETTINGS.length; index += 2) {
+      opticalRows.push(row(GLASS_SETTINGS.slice(index, index + 2).map((part) =>
+        box(part, { width: 'fill', height: 32 * scale })), { width: 'fill', gap: swatchGap * 3 }));
+    }
+  }
   return column([
     box('header', { width: 'fill', height: 32 * scale }),
     column([
@@ -50,6 +64,10 @@ function pickerContent(mode: RectFill['type'], scale: number, padding: number, d
         box('glass', { width: 'fill', height: 28 * scale }),
         ...(options.allowImage ? [box('image', { width: 'fill', height: 28 * scale })] : []),
       ], { width: 'fill', gap: swatchGap })] : []),
+      ...(showGlassControls ? [column([
+        row([action('classic'), action('lens')], { width: 'fill', gap: swatchGap }),
+        ...opticalRows,
+      ], { width: 'fill', gap: 5 * scale })] : []),
       ...(!options.solidOnly && mode === 'linear-gradient' ? [column([
         box('gradient', { width: 'fill', height: 18 * scale }),
         row([
@@ -71,7 +89,7 @@ function pickerContent(mode: RectFill['type'], scale: number, padding: number, d
           ], { width: Math.min(72 * scale, innerWidth * 0.4), gap: 6 * scale }),
         ], { width: 'fill', gap: Math.min(12 * scale, innerWidth * 0.1) }) : action('replace'),
       ] : [
-        box('sv', { width: 'fill', height: 'fill', intrinsic: { width: 220, height: colorAreaHeight } }),
+        box('sv', { width: 'fill', height: 'fill', intrinsic: { width: 220, height: showGlassControls ? Math.min(96, colorAreaHeight) : colorAreaHeight } }),
         box('hue', { width: 'fill', height: 16 * scale }),
         box('alpha', { width: 'fill', height: 16 * scale }),
         column([
@@ -151,6 +169,10 @@ export function layoutColorPicker(viewportWidth: number, viewportHeight: number,
     ...(!solidOnly && options.allowImage ? { image: bounds('image') } : {}),
     ...(options.imageError ? { error: bounds('error') } : {}),
     ...(placement ? { placement } : {}),
+    ...(mode === 'liquid-glass' && options.glassControls ? { glassControls: {
+      profiles: { classic: bounds('classic'), lens: bounds('lens') },
+      sliders: GLASS_SETTINGS.map((part) => ({ part, bounds: bounds(part) })),
+    } } : {}),
     ...(!solidOnly && mode === 'linear-gradient' ? { gradient: bounds('gradient'), start: bounds('start'), end: bounds('end') } : {}),
     footer: bounds('footer'), done: bounds('done'),
     ...(mode === 'image' ? { preview: bounds('preview'), replace: bounds('replace'), swatches: [] } : {
@@ -171,6 +193,14 @@ export function pickColorPickerPart(layout: ColorPickerLayout, point: Point): Co
   }
   for (const { part, bounds } of layout.placement?.controls ?? []) {
     if (containsFieldPoint(bounds, point)) return part;
+  }
+  if (layout.glassControls) {
+    for (const part of ['classic', 'lens'] as const) {
+      if (containsFieldPoint(layout.glassControls.profiles[part], point)) return part;
+    }
+    for (const { part, bounds } of layout.glassControls.sliders) {
+      if (containsFieldPoint(bounds, point)) return part;
+    }
   }
   return 'panel';
 }

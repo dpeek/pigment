@@ -4,15 +4,15 @@ import type { Motion } from '../core/motion.ts';
 import { colorToHex, hsvToRgb, rgbToHsv } from '../core/color';
 import type { Color, Hsv } from '../core/color';
 import type { Point, Rect } from '../core/geometry';
-import { IMAGE_CENTER } from '../core/paint';
-import type { ImageFit, ImagePaint, ImagePosition, Paint, RectFill } from '../core/paint';
+import { GLASS_CONTROLS, GLASS_PROFILES, GLASS_SETTINGS, glassProfile, glassValue, IMAGE_CENTER } from '../core/paint';
+import type { GlassPaintChange, GlassProfile, GlassSetting, ImageFit, ImagePaint, ImagePosition, Paint, RectFill } from '../core/paint';
 import type { TextLabel, UiOverlay, UiRect } from '../ui';
 import { colorPickerPosition, imagePositions, layoutColorPicker, pickColorPickerPart } from './color-picker-layout';
 import type { ColorPickerPart, ColorPickerToolbarBounds, ImagePlacementPart } from './color-picker-layout';
 import { containsFieldPoint } from './numeric-field-layout';
 import { surfaceRect } from './panel';
 import { paintSwatch } from './paint-swatch';
-import { fitLabel } from './text';
+import { fitLabel, measureText } from './text';
 import { invalidateAppearance } from '../app-invalidation';
 import { colorTokenIds, isColorTokenId, themeColor } from '../theme';
 import type { ColorTokenId } from '../theme';
@@ -21,11 +21,13 @@ type Slider = 'h' | 's' | 'v' | 'a';
 type Press = { pointerId: number; part: ColorPickerPart };
 const MODES = { solid: 'solid', linear: 'linear-gradient', glass: 'liquid-glass', image: 'image' } as const;
 type Mode = keyof typeof MODES;
-type Choice = Mode | 'replace' | 'start' | 'end' | ImagePlacementPart;
+type Choice = Mode | 'replace' | 'start' | 'end' | ImagePlacementPart | GlassProfile;
 const MODE_LABELS: Record<Mode, string> = { solid: 'Solid', linear: 'Linear', glass: 'Glass', image: 'Image' };
+const PROFILE_LABELS: Record<GlassProfile, string> = { classic: 'Classic', lens: 'Lens' };
 export type PaintPickerChange =
   | { kind: 'paintMode'; mode: Paint['type'] }
-  | { kind: 'color'; stop: 0 | 1; color: Color };
+  | { kind: 'color'; stop: 0 | 1; color: Color }
+  | GlassPaintChange;
 export type ImagePlacementChange =
   | { kind: 'imageFit'; fit: ImageFit }
   | { kind: 'imagePosition'; position: ImagePosition };
@@ -83,6 +85,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   semantic.hidden = true;
   (options.semanticParent ?? document.body).append(semantic);
   const sliders = new Map<Slider, HTMLInputElement>();
+  const opticalSliders = new Map<GlassSetting, HTMLInputElement>();
   const choices = new Map<Choice, HTMLButtonElement>();
   const swatches = new Map<ColorTokenId, HTMLButtonElement>();
   let alignmentGroup: HTMLDivElement | undefined;
@@ -93,6 +96,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   let opened = false;
   let solidOnly = !!options.solidOnly;
   let allowImage = false;
+  let allowGlassControls = false;
   let choosingImage = false;
   const imageError = document.createElement('div');
   imageError.id = `${prefix}-image-error`;
@@ -117,7 +121,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   function layout() {
     return layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type,
       { solidOnly, allowImage, imagePlacement: !!options.changeImagePlacement,
-        imageError: !!imageError.textContent, toolbars: options.toolbarBounds?.() });
+        glassControls: allowGlassControls, imageError: !!imageError.textContent, toolbars: options.toolbarBounds?.() });
   }
   function currentColor(): Color { return hsvToRgb(hsv, alpha); }
   function swatchToken(part: string | undefined): ColorTokenId | undefined {
@@ -135,10 +139,19 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
 
   function updateChoices(): void {
     const image = allowImage && paint.type === 'image' ? paint : undefined;
+    const glass = allowGlassControls && paint.type === 'liquid-glass' ? paint : undefined;
+    const profile = glass && glassProfile(glass);
     if (alignmentGroup) alignmentGroup.hidden = !image;
     const activeAlignment = image && imagePositions.find(({ position }) =>
       isSelectedPlacement(image, { kind: 'imagePosition', position }))?.part;
     for (const [key, button] of choices) {
+      if (key === 'classic' || key === 'lens') {
+        button.hidden = !glass;
+        button.disabled = !opened || !glass;
+        button.setAttribute('aria-pressed', String(key === profile));
+        if (!glass) fills.clear(key);
+        continue;
+      }
       if (isPlacement(key)) {
         button.hidden = !image;
         button.disabled = !opened || button.hidden;
@@ -162,6 +175,19 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       element.hidden = paint.type === 'image';
       element.disabled = !opened || element.hidden;
     }
+    for (const [property, input] of opticalSliders) {
+      input.hidden = !glass;
+      input.disabled = !opened || !glass;
+      if (!glass || !profile) continue;
+      const { label, min, max, step, unit = '' } = GLASS_CONTROLS[profile][property];
+      const value = glassValue(glass, property);
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.value = String(Math.min(value, max));
+      input.setAttribute('aria-label', label);
+      input.setAttribute('aria-valuetext', `${value}${unit}`);
+    }
   }
 
   function updateSliders(): void {
@@ -181,9 +207,21 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     updateChoices();
   }
 
+  function previewGlass(change: GlassPaintChange): void {
+    if (!opened || !allowGlassControls || paint.type !== 'liquid-glass') return;
+    const next = options.change(change);
+    if (!opened) return;
+    paint = next;
+    updateChoices();
+  }
+
   function activateChoice(choice: Choice): void {
     if (!opened || solidOnly) return;
     imageError.textContent = '';
+    if (choice === 'classic' || choice === 'lens') {
+      if (paint.type === 'liquid-glass' && glassProfile(paint) !== choice) previewGlass({ kind: 'glassProfile', profile: choice });
+      return;
+    }
     if (isPlacement(choice)) {
       if (paint.type !== 'image' || !options.changeImagePlacement) return;
       const change = placementChoices.get(choice)!;
@@ -240,6 +278,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     if (semantic.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     semantic.hidden = true;
     for (const input of sliders.values()) input.disabled = true;
+    for (const input of opticalSliders.values()) input.disabled = true;
     for (const button of choices.values()) button.disabled = true;
     for (const button of swatches.values()) button.disabled = true;
     doneButton.disabled = true;
@@ -270,6 +309,20 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     for (const [key, label] of [['solid', 'Solid paint'], ['linear', 'Linear gradient paint'], ['glass', 'Liquid glass paint'],
       ['image', 'Image paint'], ['start', 'Start stop (0%)'], ['end', 'End stop (100%)']] as const) {
       if (key !== 'image' || options.chooseImage) addChoice(key, label);
+    }
+    for (const profile of GLASS_PROFILES) addChoice(profile, PROFILE_LABELS[profile]);
+    for (const property of GLASS_SETTINGS) {
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.id = `${prefix}-${property}`;
+      input.disabled = true;
+      input.addEventListener('input', () => {
+        if (paint.type === 'liquid-glass') previewGlass({ kind: 'glassSetting', profile: glassProfile(paint), property, value: Number(input.value) });
+      }, { signal: events.signal });
+      input.addEventListener('focus', () => { focused = property; }, { signal: events.signal });
+      input.addEventListener('blur', () => { if (focused === property) focused = undefined; }, { signal: events.signal });
+      opticalSliders.set(property, input);
+      semantic.append(input);
     }
     if (options.changeImagePlacement) {
       addChoice('cover', 'Fill shape');
@@ -366,6 +419,17 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   }
 
   function apply(part: ColorPickerPart, point: Point): void {
+    if (paint.type === 'liquid-glass') {
+      const slider = layout().glassControls?.sliders.find((slider) => slider.part === part);
+      if (slider) {
+        const profile = glassProfile(paint);
+        const { min, max, step } = GLASS_CONTROLS[profile][slider.part];
+        const amount = colorPickerPosition(slider.bounds, point).x;
+        const value = Number((min + Math.round(amount * (max - min) / step) * step).toFixed(3));
+        if (value !== glassValue(paint, slider.part)) previewGlass({ kind: 'glassSetting', profile, property: slider.part, value });
+        return;
+      }
+    }
     if (part !== 'sv' && part !== 'hue' && part !== 'alpha') return;
     const bounds = layout()[part];
     if (!bounds) return;
@@ -380,7 +444,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     get isOpen() { return opened; },
     get popupBounds() { return opened ? layout().panel : undefined; },
     get pointerId() { return pressed?.pointerId; },
-    open(nextPaint: RectFill, nextAnchor: Rect, nextTitle: string, mode: 'paint' | 'color' | 'rect-fill' = 'paint',
+    open(nextPaint: RectFill, nextAnchor: Rect, nextTitle: string, mode: 'paint' | 'color' | 'rect-fill' | 'rect-stroke' = 'paint',
       targetBounds?: ImageBounds): void {
       close();
       anchor = nextAnchor;
@@ -388,6 +452,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       imageBounds = targetBounds;
       solidOnly = !!options.solidOnly || mode === 'color';
       allowImage = !solidOnly && mode === 'rect-fill' && !!options.chooseImage;
+      allowGlassControls = !solidOnly && (mode === 'rect-fill' || mode === 'rect-stroke');
       if (nextPaint.type === 'image' && !allowImage) throw new Error('Image paint requires a rectangle or frame fill picker.');
       paint = solidOnly && nextPaint.type !== 'image'
         ? { type: 'solid', color: { ...(nextPaint.type === 'linear-gradient' ? nextPaint.colors[0] : nextPaint.color) } } : nextPaint;
@@ -423,14 +488,16 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       const point = pointFromEvent(event);
       hovered = pickColorPickerPart(layout(), point);
       const inside = hovered !== undefined;
-      if (inside || pressed) surface.style.cursor = (pressed?.part ?? hovered) === 'sv' ? 'crosshair'
-        : ['hue', 'alpha'].includes(pressed?.part ?? hovered ?? '') ? 'ew-resize'
+      const part = pressed?.part ?? hovered;
+      const opticalSlider = opticalSliders.get(part as GlassSetting);
+      if (inside || pressed) surface.style.cursor = part === 'sv' ? 'crosshair'
+        : part === 'hue' || part === 'alpha' || opticalSlider ? 'ew-resize'
           : swatchToken(hovered) || choices.has(hovered as Choice) || hovered === 'done' ? 'pointer' : 'default';
       if (event.type === 'pointerdown') {
         if (!inside) return false;
         if (event.isPrimary && event.button === 0) {
           event.preventDefault();
-          surface.focus({ preventScroll: true });
+          (opticalSlider ?? surface).focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, part: hovered! };
           surface.setPointerCapture(event.pointerId);
           apply(pressed.part, point);
@@ -475,6 +542,40 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
           fill: { type: 'solid', color: controlFill(part, selected) } });
         if (bounds.width >= 36) labels.push({ text: MODE_LABELS[part], font,
           x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, align: 'center', color: themeColor('text') });
+      }
+      if (paint.type === 'liquid-glass' && current.glassControls) {
+        const profile = glassProfile(paint);
+        for (const part of GLASS_PROFILES) {
+          const bounds = current.glassControls.profiles[part];
+          rectangles.push({ type: 'rect', id: `ui-glass-profile-${part}`, ...bounds, cornerRadius: 4,
+            fill: { type: 'solid', color: controlFill(part, profile === part) } });
+          labels.push({ text: fitLabel(PROFILE_LABELS[part], bounds.width, font), font,
+            x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, align: 'center', color: themeColor('text') });
+        }
+        for (const { part, bounds } of current.glassControls.sliders) {
+          const { label, min, max, unit = '' } = GLASS_CONTROLS[profile][part];
+          const value = glassValue(paint, part);
+          const valueLabel = fitLabel(`${value}${unit}`, bounds.width * 0.4, font);
+          const labelY = bounds.y + bounds.height * 0.28;
+          const showValue = bounds.width >= 65;
+          labels.push({ text: fitLabel(label, bounds.width * (showValue ? 0.6 : 1), font), font,
+            x: bounds.x, y: labelY, color: themeColor('text') });
+          if (showValue) labels.push({ text: valueLabel, font,
+            x: bounds.x + bounds.width - measureText(valueLabel, font), y: labelY, color: themeColor('text-muted') });
+          const trackHeight = Math.min(4, bounds.height * 0.17);
+          const trackY = bounds.y + bounds.height * 0.75;
+          const thumb = Math.min(10, bounds.height * 0.36, bounds.width);
+          const amount = Math.min(1, (value - min) / (max - min));
+          const travel = (bounds.width - thumb) * amount;
+          const track = { x: bounds.x, y: trackY - trackHeight / 2, width: bounds.width, height: trackHeight };
+          rectangles.push({ type: 'rect', id: `ui-glass-${part}-track`, ...track, cornerRadius: trackHeight / 2,
+            fill: { type: 'solid', color: themeColor('border') } },
+          { type: 'rect', id: `ui-glass-${part}-progress`, ...track, width: travel + thumb / 2, cornerRadius: trackHeight / 2,
+            fill: { type: 'solid', color: themeColor('accent') } },
+          { type: 'rect', id: `ui-glass-${part}-thumb`, x: bounds.x + travel, y: trackY - thumb / 2,
+            width: thumb, height: thumb, cornerRadius: thumb / 2,
+            fill: { type: 'solid', color: themeColor(hovered === part || focused === part ? 'text' : 'accent') } });
+        }
       }
       if (paint.type === 'linear-gradient' && current.gradient && current.start && current.end) {
         rectangles.push(paintSwatch('ui-paint-picker-gradient', current.gradient, paint, 3));
@@ -583,7 +684,9 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         : focused === 's' || focused === 'v' ? current.sv
           : focused === 'solid' || focused === 'linear' || focused === 'glass' || focused === 'image'
             || focused === 'replace' || focused === 'start' || focused === 'end' ? current[focused]
-            : current.placement?.controls.find(({ part }) => part === focused)?.bounds
+            : (focused === 'classic' || focused === 'lens' ? current.glassControls?.profiles[focused] : undefined)
+              ?? current.glassControls?.sliders.find(({ part }) => part === focused)?.bounds
+              ?? current.placement?.controls.find(({ part }) => part === focused)?.bounds
               ?? current.swatches.find(({ token }) => token === swatchToken(focused))?.bounds;
       if (focusBounds) rectangles.push({ type: 'rect', id: 'ui-color-picker-focus', x: focusBounds.x - 2, y: focusBounds.y - 2,
         width: focusBounds.width + 4, height: focusBounds.height + 4, cornerRadius: 4,
