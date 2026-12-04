@@ -35,11 +35,14 @@ export async function verifyImageFillRendering(): Promise<void> {
   const errors: string[] = [];
   const renderer = await createRenderer(canvas, (error) => errors.push(error.message), { pixelRatio: 1 });
   try {
-    const capture = (...children: RectNode[]): ImageData => {
-      renderer.render({ background: solid(0, 0, 0), children });
+    const readback = (): ImageData => {
       const context = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')!;
       context.drawImage(canvas, 0, 0);
       return context.getImageData(0, 0, canvas.width, canvas.height);
+    };
+    const capture = (...children: RectNode[]): ImageData => {
+      renderer.render({ background: solid(0, 0, 0), children });
+      return readback();
     };
     const black = [0, 0, 0], red = [255, 0, 0], blue = [0, 0, 255], yellow = [255, 255, 0];
     expectPixel(capture(wide), 16, 10, black, 'unregistered image');
@@ -57,6 +60,32 @@ export async function verifyImageFillRendering(): Promise<void> {
     const rotated = capture({ ...wide, x: 0, y: 0, transform: { a: 0, b: 1, c: -1, d: 0, tx: 40, ty: 0 } });
     expectPixel(rotated, 32, 8, red, 'rotated left cell');
     expectPixel(rotated, 32, 72, blue, 'rotated right cell');
+
+    const topLeft = { x: 0, y: 0 }, bottomRight = { x: 1, y: 1 };
+    const topCrop = { ...wide, fill: { ...image, position: topLeft } };
+    const bottomCrop = { ...wide, x: 100, id: 'bottom-crop', fill: { ...image, position: bottomRight } };
+    const shared = capture(topCrop, bottomCrop);
+    expectPixel(shared, 48, 16, yellow, 'top crop on shared image');
+    expectPixel(shared, 140, 16, [255, 0, 255], 'bottom crop on shared image');
+    expectPixel(capture({ ...topCrop, width: 16, height: 48 }), 16, 32, red, 'left crop after resize');
+    expectPixel(capture({ ...bottomCrop, width: 16, height: 48 }), 108, 32, blue, 'right crop after resize');
+
+    const contain = { ...image, fit: 'contain' } as const;
+    const rightFit = { ...wide, height: 24, fill: { ...contain, position: bottomRight } };
+    const fitBackground = { ...wide, height: 24, id: 'fit-background', fill: solid(0, 1, 0) };
+    const fit = capture(fitBackground, rightFit);
+    expectPixel(fit, 32, 20, [0, 255, 0], 'wide fit reveals the underlying layer in its left margin');
+    expectPixel(fit, 50, 20, red, 'right-aligned fit starts at the first source column');
+    expectPixel(fit, 84, 20, blue, 'right-aligned fit ends at the last source column');
+    const tallFit = capture({ ...rightFit, width: 40, height: 64 });
+    expectPixel(tallFit, 28, 39, black, 'tall fit leaves the top margin empty');
+    expectPixel(tallFit, 28, 52, yellow, 'bottom-aligned fit includes top source row');
+    expectPixel(tallFit, 28, 68, [255, 0, 255], 'bottom-aligned fit includes bottom source row');
+    const fitShadow = capture({ ...rightFit, dropShadow: {
+      offsetX: 96, offsetY: 0, blur: 0, color: { r: 1, g: 1, b: 0, a: 1 },
+    } });
+    expectPixel(fitShadow, 128, 20, black, 'fit margin casts no shadow');
+    expectPixel(fitShadow, 146, 20, yellow, 'fit shadow follows aligned source pixels');
 
     const card: RectNode = { ...wide, height: 48, cornerRadius: 12, stroke: { width: 4, paint: solid(1, 1, 1) } };
     const backed: RectNode = { ...card, id: 'back', cornerRadius: 0, stroke: undefined, fill: solid(0, 0, 1) };
@@ -83,6 +112,19 @@ export async function verifyImageFillRendering(): Promise<void> {
 
     const replacement = await createImageBitmap(new ImageData(new Uint8ClampedArray([255, 255, 0, 255]), 1, 1));
     renderer.registerImage('other', replacement);
+    const subpixelFit = { ...wide, id: 'fit-aa', x: 8.25, width: 64, height: 16,
+      fill: { ...contain, assetId: 'other' } };
+    expectPixel(capture(subpixelFit), 32, 16, [191, 191, 0], 'antialiased interior fit edge');
+    expectPixel(capture({ ...subpixelFit, width: 16.25 }), 8, 16, [159, 159, 0], 'fractional margin at shape edge');
+    const roundedFit = { ...subpixelFit, cornerRadius: 8, fill: { ...subpixelFit.fill, position: topLeft } };
+    const edge = capture(roundedFit);
+    expectPixel(edge, 8, 8, black, 'rounded fit corner');
+    const roundedCover = capture({ ...roundedFit, fill: { ...roundedFit.fill, fit: 'cover' } });
+    const edgeIndex = 4 * (roundedCover.width * 16 + 8);
+    expectPixel(edge, 8, 16, Array.from(roundedCover.data.subarray(edgeIndex, edgeIndex + 4)), 'aligned edge has single AA coverage');
+    const preview = { ...subpixelFit, checkerboard: { cellSize: 4, light: 0.6, dark: 0.4 } };
+    renderer.render({ background: solid(0, 0, 0), children: [] }, { rectangles: [preview], labels: [], icons: [] });
+    expectPixel(readback(), 21, 17, [102, 102, 102], 'fit preview shows checkerboard through margin');
     const mixed = capture(wide, { ...wide, id: 'other', x: 28, width: 12, fill: { type: 'image', assetId: 'other' } },
       { ...wide, id: 'repeat', x: 92 });
     expectPixel(mixed, 32, 16, yellow, 'overlapping second image');

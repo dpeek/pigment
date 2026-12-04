@@ -32,6 +32,15 @@ function labelBounds(node) {
 }
 
 test('starter scene uses named editable layers and valid shared icons within its authored bounds', () => {
+  const [page] = scene.children;
+  assert.equal(page.type, 'frame');
+  assert.equal(page.fill.type, 'linear-gradient');
+  assert.deepEqual(page.fill.start, { x: 0, y: 0 });
+  assert.deepEqual(page.fill.end, { x: 0, y: page.height });
+  assert.equal(page.cornerRadius, 24);
+  assert.equal(page.clipContent, true);
+  assert.equal(page.dropShadow, undefined);
+  assert.deepEqual(page.children.map((node) => node.id), ['album-artwork', 'track-list', 'glass-player']);
   const ids = entries.map(({ node }) => node.id);
   assert.equal(new Set(ids).size, ids.length, 'layer IDs must remain unambiguous for selection and history');
   for (const { node, world } of entries) {
@@ -55,12 +64,12 @@ test('starter scene uses named editable layers and valid shared icons within its
 test('the full-bleed cover fades below the title, artist and centered Play button', () => {
   const artwork = findNode(scene, 'album-artwork');
   const entries = resolveScene({ ...scene, children: [artwork] });
-  const cover = entries.find(({ node }) => node.id === 'album-surface');
-  const coverBounds = transformBounds(cover.world.transform, cover.world);
+  assert.equal(artwork.type, 'frame');
+  const coverBounds = worldBounds(artwork.id);
   assert.deepEqual(coverBounds, { ...EXAMPLE_SCENE_BOUNDS, height: EXAMPLE_SCENE_BOUNDS.width });
-  assert.deepEqual(cover.node.fill, { type: 'image', assetId: AFTERGLOW_COVER_ID });
+  assert.deepEqual(artwork.fill, { type: 'image', assetId: AFTERGLOW_COVER_ID });
   const shade = entries.find(({ node }) => node.id === 'album-shade');
-  assert.ok(entries.indexOf(shade) > entries.indexOf(cover), 'the fade paints over the image');
+  assert.equal(artwork.children[0], shade.node, 'the fade paints directly over the frame fill');
   assert.equal(shade.node.fill.type, 'linear-gradient');
   assert.equal(shade.node.fill.colors[0].a, 0);
   assert.equal(shade.node.fill.colors[1].a, 1);
@@ -72,8 +81,11 @@ test('the full-bleed cover fades below the title, artist and centered Play butto
   }
   const play = findNode(scene, 'album-play');
   assert.equal(play.type, 'frame');
-  assert.ok(play.children.some((node) => node.type === 'text' && node.text === 'Play'));
-  assert.ok(play.children.some((node) => node.type === 'icon' && node.iconId === 'play'));
+  assert.deepEqual(play.fill, { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } });
+  assert.equal(play.cornerRadius, 16);
+  assert.deepEqual(play.children.map((node) => node.id), ['album-play-icon', 'album-play-label']);
+  assert.equal(play.children[0].iconId, 'play');
+  assert.equal(play.children[1].text, 'Play');
   const button = worldBounds(play.id);
   assert.ok(inside(coverBounds, button));
   assert.equal(button.x + button.width / 2, coverBounds.x + coverBounds.width / 2);
@@ -85,19 +97,16 @@ test('the full-bleed cover fades below the title, artist and centered Play butto
 });
 
 test('the cover has a round glass back button and a glass share and more toolbar', () => {
-  const back = worldBounds('album-back'), actions = worldBounds('album-actions'), cover = worldBounds('album-surface');
+  const back = worldBounds('album-back'), actions = worldBounds('album-actions'), cover = worldBounds('album-artwork');
   assert.ok(inside(cover, back) && inside(cover, actions));
   assert.ok(back.x + back.width < cover.width / 2 && actions.x > cover.width / 2);
   assert.ok(Math.max(back.y + back.height, actions.y + actions.height) < worldBounds('album-title').y);
   for (const [id, icons] of [['album-back', ['back']], ['album-actions', ['share', 'more']]]) {
     const control = findNode(scene, id);
-    const glass = control.children.find((node) => node.type === 'rect' && node.fill?.type === 'liquid-glass');
-    assert.ok(glass, `${id} uses the refractive material`);
-    assert.ok(glass.cornerRadius >= glass.height / 2);
-    if (id === 'album-back') assert.equal(glass.width, glass.height);
-    else assert.ok(glass.width > glass.height);
-    assert.deepEqual(control.children.slice(control.children.indexOf(glass) + 1)
-      .filter((node) => node.type === 'icon').map((node) => node.iconId), icons);
+    assert.equal(control.fill.blur, 2);
+    if (id === 'album-back') assert.equal(control.width, control.height);
+    else assert.ok(control.width > control.height);
+    assert.deepEqual(control.children.map((node) => node.iconId), icons);
   }
 });
 
@@ -149,8 +158,16 @@ test('the track list continues behind and below the floating player', () => {
 
 test('the playback bar matches the corner toolbars and fits its compact controls between the rounded ends', () => {
   const bar = worldBounds('glass-player');
-  assert.deepEqual(worldBounds('playback-glass'), bar);
-  for (const id of ['album-back', 'album-actions']) assert.equal(bar.height, worldBounds(id).height, id);
+  for (const id of ['album-back', 'album-actions', 'glass-player']) {
+    const control = findNode(scene, id);
+    assert.equal(control.type, 'frame', id);
+    assert.equal(control.height, bar.height, id);
+    assert.equal(control.cornerRadius, bar.height / 2, id);
+    assert.equal(control.fill.type, 'liquid-glass', id);
+    assert.equal(control.stroke, undefined, id);
+    assert.deepEqual(control.dropShadow, { offsetX: 0, offsetY: 3, blur: 8,
+      color: { r: 4 / 255, g: 9 / 255, b: 12 / 255, a: 0.32 } }, id);
+  }
 
   const thumbnail = worldBounds('playback-thumbnail'), pause = worldBounds('pause-track');
   for (const control of [thumbnail, pause]) {
@@ -170,36 +187,20 @@ test('the playback bar matches the corner toolbars and fits its compact controls
 
 test('untinted glass samples the finished artwork while its editable playback controls stay above it', () => {
   const ids = entries.map(({ node }) => node.id);
-  const glass = findNode(scene, 'playback-glass');
-  assert.equal(glass.fill.type, 'liquid-glass');
-  const { r, g, b, a } = glass.fill.color;
-  assert.deepEqual([r, g, b], [1, 1, 1]);
-  assert.ok(a > 0);
-  assert.ok(glass.width > glass.height && glass.cornerRadius >= glass.height / 2);
-  for (const id of ['back-glass', 'actions-glass', 'playback-glass']) {
-    assert.equal(findNode(scene, id).stroke, undefined, id);
-  }
-  const glassIndex = ids.indexOf(glass.id);
-  for (const id of ['album-title', 'album-surface', ...ids.filter((id) => /^track-\d+-title$/.test(id))]) {
+  const playback = findNode(scene, 'glass-player');
+  assert.deepEqual(playback.fill.color, { r: 1, g: 1, b: 1, a: 1 });
+  assert.equal(playback.fill.blur, 4);
+  const glassIndex = ids.indexOf(playback.id);
+  for (const id of ['album-title', 'album-artwork', ...ids.filter((id) => /^track-\d+-title$/.test(id))]) {
     const index = ids.indexOf(id);
     assert.ok(index >= 0 && index < glassIndex, `${id} is available in the backdrop`);
   }
-  const playback = findNode(scene, 'glass-player');
-  assert.equal(playback.type, 'frame');
-  const controls = resolveScene({ ...scene, children: playback.children }).map(({ node }) => node);
-  assert.ok(!controls.some((node) => node.id !== glass.id && node.type === 'rect'
-    && inside(worldBounds(node.id), worldBounds(glass.id))), 'no tint layer covers the lens');
-  assert.deepEqual(controls.find((node) => node.id === 'playback-thumbnail')?.fill,
-    { type: 'image', assetId: AFTERGLOW_COVER_ID });
-  assert.ok(controls.every((node) => !/^(progress-|volume-|elapsed-time$|total-time$)/.test(node.id)));
-  assert.deepEqual(controls.filter((node) => node.type === 'icon').map((node) => node.iconId), ['pause']);
-  assert.ok(!controls.some((node) => node.id === 'pause-surface'));
-  assert.ok(ids.indexOf('pause-track') > glassIndex);
+  const controls = playback.children;
+  assert.deepEqual(controls.map((node) => node.id), ['playback-thumbnail', 'playback-title', 'playback-artist', 'pause-track']);
+  assert.deepEqual(controls[0].fill, { type: 'image', assetId: AFTERGLOW_COVER_ID });
+  assert.equal(controls[3].iconId, 'pause');
   const barBounds = transformBounds(playback.transform, playback);
   const [page] = scene.children;
-  assert.equal(page.type, 'frame');
-  assert.equal(page.clipContent, true);
-  assert.ok(page.cornerRadius > 0);
   assert.equal(pickNode(page.children, {
     x: barBounds.x + barBounds.width / 2, y: barBounds.y + barBounds.height / 2,
   })?.id, playback.id, 'the bar is picked as a group before the UI underneath');

@@ -295,12 +295,12 @@ test('geometry resizing changes independent dimensions and enforces aspect and m
   approximately(getNodeMetrics(transformedClamp), { width: 8, height: 8 });
 });
 
-test('geometry resizing keeps fill and stroke gradients proportional to the new bounds', () => {
+for (const kind of ['rect', 'frame']) test(`resizing a ${kind} keeps its fill and stroke gradients proportional to its bounds`, () => {
   const gradient = {
     type: 'linear-gradient', start: { x: 10, y: 12 }, end: { x: 90, y: 48 },
     colors: [{ r: 1, g: 0, b: 0, a: 1 }, { r: 0, g: 0, b: 1, a: 1 }],
   };
-  const node = { ...rect, fill: gradient, cornerRadius: 18,
+  const node = { ...rect, type: kind, ...(kind === 'frame' ? { children: [rect] } : {}), fill: gradient, cornerRadius: 18,
     stroke: { width: 4, paint: { ...gradient, start: { x: 0, y: 30 }, end: { x: 100, y: 30 } } } };
   // Dragging the northwest corner changes origin as well as the dimensions.
   const result = resizeNode(node, 'nw', { x: -90, y: 50 });
@@ -313,6 +313,7 @@ test('geometry resizing keeps fill and stroke gradients proportional to the new 
   assert.equal(result.stroke.paint.colors, gradient.colors);
   assert.equal(result.stroke.width, 4);
   assert.equal(result.transform, node.transform);
+  if (kind === 'frame') assert.equal(result.children, node.children);
 });
 
 test('zoom-aware resizing keeps smaller existing edges stable and clamps ordinary edges to eight screen pixels', () => {

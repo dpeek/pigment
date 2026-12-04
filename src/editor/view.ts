@@ -71,7 +71,7 @@ export type EditorViewState = {
   canUnframeSelection?: boolean;
   ordering?: Partial<Record<OrderingAction, boolean>>;
   tool: EditorTool;
-  gesture: 'move' | 'resize' | 'rotate' | 'draw' | 'pan' | 'marquee' | null;
+  gesture: 'move' | 'resize' | 'rotate' | 'draw' | 'pan' | 'pinch' | 'marquee' | null;
   marquee?: Rect;
   snapGuides?: readonly SnapGuide[];
   propertyEditId?: number;

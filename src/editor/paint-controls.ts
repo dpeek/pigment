@@ -6,7 +6,7 @@ import type { Point, Rect } from '../core/geometry';
 import type { Paint, RectFill } from '../core/paint';
 import type { IconId } from '../icons/index.ts';
 import type { Scene, SceneNode } from '../scene';
-import { DEFAULT_DROP_SHADOW } from '../scene';
+import { DEFAULT_DROP_SHADOW, isBoxNode } from '../scene';
 import { uiLayers } from '../ui';
 import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
@@ -53,7 +53,7 @@ const opacityField = (target: AppearanceTarget): NumericSpec => ({
 const numericSpecs: NumericSpec[] = [
   opacityField('fill'), opacityField('stroke'),
   { id: 'stroke-width', target: 'stroke', label: '', icon: 'stroke-width', accessible: 'Stroke width', minimum: 0, maximum: MAX_PROPERTY_VALUE,
-    layout: (layout) => layout.sections.stroke?.strokeWidth, read: (node) => node.type === 'rect' ? node.stroke?.width ?? 2 : 0,
+    layout: (layout) => layout.sections.stroke?.strokeWidth, read: (node) => isBoxNode(node) ? node.stroke?.width ?? 2 : 0,
     change: (width) => ({ kind: 'strokeWidth', width }) },
   opacityField('shadow'),
   ...([
@@ -61,7 +61,7 @@ const numericSpecs: NumericSpec[] = [
   ] as const).map(([property, id, label, name]): NumericSpec => ({
     id: `shadow-${id}`, target: 'shadow', label, icon: property === 'blur' ? 'blur' : undefined, accessible: `Drop shadow ${name}`,
     minimum: property === 'blur' ? 0 : -MAX_PROPERTY_VALUE, maximum: MAX_PROPERTY_VALUE,
-    layout: (layout) => layout.sections.shadow?.[property], read: (node) => node.type === 'rect' ? (node.dropShadow ?? DEFAULT_DROP_SHADOW)[property] : 0,
+    layout: (layout) => layout.sections.shadow?.[property], read: (node) => isBoxNode(node) ? (node.dropShadow ?? DEFAULT_DROP_SHADOW)[property] : 0,
     change: (value) => ({ kind: 'shadowDimension', property, value }),
   })),
 ];
@@ -97,7 +97,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
 
   function chooseImage(): void {
     const owner = popup;
-    if (owner?.target !== 'fill' || node?.type !== 'rect') return;
+    if (owner?.target !== 'fill' || !isBoxNode(node)) return;
     cancelImageRequest();
     const request = new AbortController();
     imageRequest = request;
@@ -151,6 +151,14 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
   let pickerPaint: RectFill = { type: 'solid', color: { ...BLUE } };
   const picker = createPaintPicker(surface, {
     semanticParent, motion, toolbarBounds, chooseImage,
+    changeImagePlacement(change) {
+      if (popup?.target === 'fill' && isBoxNode(node) && node.fill?.type === 'image') {
+        cancelImageRequest();
+        actions.previewAppearanceEdit({ ...change, target: 'fill' });
+        pickerPaint = node.fill;
+      }
+      return pickerPaint;
+    },
     change(change) {
       cancelImageRequest();
       const target = popup?.target;
@@ -199,10 +207,11 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
     if (sessionId === null) return;
     popup = { target: button.target, nodeId: node?.id, sessionId, buttonId: button.id };
     pickerPaint = button.paint;
-    const colorOnly = button.target === 'shadow' || (button.target !== 'background' && node?.type !== 'rect');
+    const colorOnly = button.target === 'shadow' || (button.target !== 'background' && !isBoxNode(node));
     semanticButtons.get(button.id)?.setAttribute('aria-expanded', 'true');
-    const rectFill = button.target === 'fill' && node?.type === 'rect';
-    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], rectFill ? 'rect-fill' : colorOnly ? 'color' : 'paint');
+    const rectFill = button.target === 'fill' && isBoxNode(node);
+    picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], rectFill ? 'rect-fill' : colorOnly ? 'color' : 'paint',
+      rectFill ? node : undefined);
   }
 
   const groups = new Map(PAINT_TARGETS.map((target) => {

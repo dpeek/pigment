@@ -1,6 +1,6 @@
 import { DEFAULT_TEXT_FAMILY, fontWeightRange, normalizeFontWeight, resolveFontFamily } from '../font.ts';
 import type { FontFamilyId } from '../font.ts';
-import type { RectNode, SceneNode } from '../scene.ts';
+import { isBoxNode, type FrameNode, type RectNode, type SceneNode } from '../scene.ts';
 import { getTextLineHeight, sizeTextNode } from '../text-layout.ts';
 import { getNodeMetrics, getRectCorners, resizeNodeGeometry, setNodeRotation, translateNode } from './geometry.ts';
 
@@ -29,7 +29,7 @@ export function getNodeProperty(node: SceneNode, property: NodeProperty): number
   if (property === 'fontSize') return node.type === 'text' ? node.fontSize : 0;
   if (property === 'fontWeight') return node.type === 'text' ? normalizeFontWeight(resolveFontFamily(node.fontFamily), node.fontWeight) : 0;
   if (property === 'lineHeight') return node.type === 'text' ? getTextLineHeight(node) : 0;
-  if (property === 'cornerRadius') return node.type === 'rect' || node.type === 'frame' ? node.cornerRadius ?? 0 : 0;
+  if (property === 'cornerRadius') return isBoxNode(node) ? node.cornerRadius ?? 0 : 0;
   return node[property];
 }
 
@@ -57,6 +57,7 @@ export function isValidPropertyValue(property: NodeProperty, value: PropertyValu
 
 /** Position edits translate in scene space; size retains the origin and rotation the center. */
 export function setNodeProperty(node: RectNode, property: RectProperty, value: number): RectNode;
+export function setNodeProperty(node: FrameNode, property: RectProperty, value: number): FrameNode;
 export function setNodeProperty(node: SceneNode, property: NodeProperty, value: PropertyValue): SceneNode;
 export function setNodeProperty(node: SceneNode, property: NodeProperty, value: PropertyValue): SceneNode {
   if (!isValidPropertyValue(property, value, node.type === 'text' ? node.fontFamily : undefined)) return node;
@@ -74,7 +75,7 @@ export function setNodeProperty(node: SceneNode, property: NodeProperty, value: 
   }
   if (property === 'rotation') return setNodeRotation(node, value);
   if (property === 'fontSize' || property === 'fontWeight') return node.type === 'text' ? sizeTextNode({ ...node, [property]: value }) : node;
-  if (property === 'cornerRadius') return node.type === 'rect' || node.type === 'frame' ? { ...node, cornerRadius: value } : node;
+  if (property === 'cornerRadius') return isBoxNode(node) ? { ...node, cornerRadius: value } : node;
   return resizeNodeGeometry(node, property === 'width' ? value : node.width, property === 'height' ? value : node.height);
 }
 

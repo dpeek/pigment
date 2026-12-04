@@ -8,10 +8,10 @@ import { IDENTITY, compose, intersectRects, invert, transformBounds } from './co
 import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
-import type { Paint, RectFill } from './core/paint';
+import { IMAGE_CENTER, type Paint, type RectFill } from './core/paint';
 import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
-import type { DropShadow, FrameNode, Scene } from './scene';
+import type { DropShadow, FrameNode, Scene, SceneNode } from './scene';
 import { iconCatalog } from './icons/index.ts';
 import type { TextLabel, UiIcon, UiLayer, UiOverlay, UiRect } from './ui';
 import { UI_SHADOWS, uiLayers } from './ui';
@@ -22,7 +22,6 @@ import { createGlassBackdrop } from './glass-backdrop';
 import type { PathBackend, RasterCacheOptions, RasterRenderer } from './raster-renderer';
 import { layoutText } from './text-layout';
 import { GpuTimer } from './gpu-timer';
-import { resolveScene } from './editor/scene-tree';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
 // affine basis, translation, radius + stroke width, stroke paint, blur + opacity,
@@ -34,22 +33,29 @@ const FLOATS_PER_RECT = 55;
 const BYTES_PER_RECT = FLOATS_PER_RECT * Float32Array.BYTES_PER_ELEMENT;
 const OPAQUE_SURFACE: Paint = { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } };
 
+// Frame shadows, backgrounds and borders may be separated by a whole subtree.
+type RenderRect = UiRect & {
+  shadowOnly?: boolean;
+  frameEdge?: 'clip' | 'underBorder';
+};
+
 function shadowFor(rect: UiRect): DropShadow | undefined {
   if (rect.shadow) return UI_SHADOWS[rect.shadow];
   return rect.dropShadow?.enabled === false ? undefined : rect.dropShadow;
 }
 
-function instanceCount(rectangles: readonly UiRect[]): number {
-  return rectangles.reduce((count, rect) => count + (shadowFor(rect) ? 2 : 1), 0);
+function instanceCount(rectangles: readonly RenderRect[]): number {
+  return rectangles.reduce((count, rect) => count + (shadowFor(rect) && !rect.shadowOnly ? 2 : 1), 0);
 }
 
 function finite(value: number | undefined, fallback: number, minimum = 0, maximum = 1_000_000): number {
   return Number.isFinite(value) ? Math.max(minimum, Math.min(maximum, value!)) : fallback;
 }
 
-function glassFilterRadius(rect: UiRect): number | undefined {
+function glassFilterRadius(rect: RenderRect): number | undefined {
   const fill = rect.fillEnabled !== false ? rect.fill : undefined;
-  const stroke = rect.strokeEnabled !== false && rect.stroke && rect.stroke.width > 0 ? rect.stroke.paint : undefined;
+  const stroke = rect.frameEdge !== 'underBorder' && rect.strokeEnabled !== false && rect.stroke && rect.stroke.width > 0
+    ? rect.stroke.paint : undefined;
   let radius: number | undefined;
   for (const paint of [fill, stroke]) {
     if (paint?.type !== 'liquid-glass' || paint.color.a <= 0) continue;
@@ -61,66 +67,98 @@ function glassFilterRadius(rect: UiRect): number | undefined {
   return radius;
 }
 
-type DocumentLayer = UiLayer & { clipFrames?: readonly FrameNode[] };
+type DocumentLayer = Omit<UiLayer, 'rectangles'> & { rectangles: readonly RenderRect[]; clipFrames?: readonly FrameNode[] };
 const noClipFrames: readonly FrameNode[] = [];
 
 /** Each batch shares a clip stack, and draws rectangles, then icons, then text. */
 export function documentLayers(scene: Scene, camera: Camera, width: number, height: number): DocumentLayer[] {
   const newLayer = (clipFrames: readonly FrameNode[]) => ({
-    rectangles: [] as UiRect[], icons: [] as UiIcon[], labels: [] as TextLabel[], clipFrames,
+    rectangles: [] as RenderRect[], icons: [] as UiIcon[], labels: [] as TextLabel[], clipFrames,
   });
   let layer = newLayer(noClipFrames);
   layer.rectangles.push({ type: 'rect', id: 'background', x: 0, y: 0, width, height, fill: scene.background });
   const layers: DocumentLayer[] = [layer];
   const viewport = { x: -2, y: -2, width: width + 4, height: height + 4 };
   const documentToScreen = cameraTransform(camera);
-  const invisibleClips = new Set<FrameNode>();
-  for (const { world: node, clipFrames } of resolveScene(scene)) {
-    if (clipFrames.some((frame) => invisibleClips.has(frame))) continue;
-    if (node.type === 'frame' && !node.clipContent) continue;
-    const transform = compose(documentToScreen, node.transform ?? IDENTITY);
-    if (node.type === 'frame') {
-      if (node.width <= 0 || node.height <= 0 || !invert(transform) || !intersectRects(transformBounds(transform, node), viewport)) {
-        invisibleClips.add(node);
-      }
-      continue;
-    }
-    if (node.type !== 'rect' && (node.fillEnabled === false || node.fill.color.a === 0)) continue;
-    if (node.type === 'icon' && !intersectRects(transformBounds(transform, node), viewport)) continue;
-    const clips = clipFrames.length ? clipFrames : noClipFrames;
-    if (clips !== layer.clipFrames || (node.type === 'rect' && (layer.icons.length || layer.labels.length))
-      || (node.type === 'icon' && layer.labels.length)) {
+
+  function batch(kind: 'rect' | 'icon' | 'text', clips: readonly FrameNode[]) {
+    if (clips !== layer.clipFrames || (kind === 'rect' && (layer.icons.length || layer.labels.length))
+      || (kind === 'icon' && layer.labels.length)) {
       layer = newLayer(clips);
       layers.push(layer);
     }
-    if (node.type === 'rect') {
-      layer.rectangles.push({ ...node, transform });
-    } else if (node.type === 'icon') {
-      layer.icons.push({ source: iconCatalog[node.iconId], x: node.x, y: node.y, width: node.width, height: node.height,
-        color: node.fill.color, transform });
-    } else {
-      const inverse = invert(transform);
-      if (!inverse) continue;
-      // Skip offscreen lines of long pasted text before allocating coverage textures.
-      const visible = transformBounds(inverse, viewport);
-      visible.x -= node.x;
-      visible.y -= node.y;
-      const { runs, font } = layoutText(node);
-      for (const run of runs) {
-        if (!intersectRects(run.ink, visible)) continue;
-        layer.labels.push({ text: run.text, font, x: node.x + run.x, y: node.y + run.y,
+    return layer;
+  }
+
+  function paintFrame(node: FrameNode, world: Affine2D, transform: Affine2D, clips: readonly FrameNode[]) {
+    const { id, x, y, width, height, cornerRadius } = node;
+    const rect = { type: 'rect', id, x, y, width, height, cornerRadius, transform } as const;
+    const fill = node.fillEnabled === false ? undefined : node.fill;
+    const stroke = node.strokeEnabled !== false && node.stroke && node.stroke.width > 0 ? node.stroke : undefined;
+    const shadow = node.dropShadow?.enabled === false ? undefined : node.dropShadow;
+    // A glass border samples the frame fill even with no children, so those
+    // two paints still need separate draws and a fresh backdrop between them.
+    if (!node.children.length && !(fill && stroke?.paint.type === 'liquid-glass')) {
+      if (fill || stroke) batch('rect', clips).rectangles.push({ ...rect, fill, stroke, dropShadow: shadow });
+      return;
+    }
+    if (shadow && (fill || stroke)) {
+      batch('rect', clips).rectangles.push({ ...rect, fill, stroke, dropShadow: shadow, shadowOnly: true });
+    }
+    let contents = clips;
+    if (node.clipContent) {
+      if (width <= 0 || height <= 0 || !invert(transform) || !intersectRects(transformBounds(transform, node), viewport)) return;
+      contents = [...clips, { ...node, transform: world }];
+    }
+    if (fill) {
+      // Clipped paint shares the group's outer edge. Unclipped paint accounts for
+      // the stroke that will later be drawn over the children.
+      const frameEdge = node.clipContent ? 'clip' : stroke ? 'underBorder' : undefined;
+      batch('rect', contents).rectangles.push({ ...rect, fill, stroke: node.clipContent ? undefined : stroke, frameEdge });
+    }
+    visit(node.children, world, contents);
+    if (stroke) batch('rect', contents).rectangles.push({ ...rect, stroke, frameEdge: node.clipContent ? 'clip' : undefined });
+  }
+
+  function visit(nodes: readonly SceneNode[], parent: Affine2D, clips: readonly FrameNode[]) {
+    for (const node of nodes) {
+      const world = compose(parent, node.transform ?? IDENTITY);
+      const transform = compose(documentToScreen, world);
+      if (node.type === 'frame') {
+        paintFrame(node, world, transform, clips);
+      } else if (node.type === 'rect') {
+        batch('rect', clips).rectangles.push({ ...node, transform });
+      } else if (node.fillEnabled === false || node.fill.color.a === 0) {
+        continue;
+      } else if (node.type === 'icon') {
+        if (!intersectRects(transformBounds(transform, node), viewport)) continue;
+        batch('icon', clips).icons.push({ source: iconCatalog[node.iconId], x: node.x, y: node.y, width: node.width, height: node.height,
           color: node.fill.color, transform });
+      } else {
+        const inverse = invert(transform);
+        if (!inverse) continue;
+        // Skip offscreen lines of long pasted text before allocating coverage textures.
+        const visible = transformBounds(inverse, viewport);
+        visible.x -= node.x;
+        visible.y -= node.y;
+        const { runs, font } = layoutText(node);
+        for (const run of runs) {
+          if (!intersectRects(run.ink, visible)) continue;
+          batch('text', clips).labels.push({ text: run.text, font, x: node.x + run.x, y: node.y + run.y,
+            color: node.fill.color, transform });
+        }
       }
     }
   }
+  visit(scene.children, IDENTITY, noClipFrames);
   return layers;
 }
 
 export type Renderer = {
   render(scene: Scene, overlay?: UiOverlay, camera?: Camera): void;
-  /** Upload or replace a rectangle fill asset. The caller retains ownership of the bitmap. */
+  /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
-  /** Release the texture. Rectangles referencing this ID draw a transparent fill. */
+  /** Release the texture. Layers referencing this ID draw a transparent fill. */
   removeImage(assetId: string): void;
   /** CPU submission time excludes asynchronous GPU execution. */
   getStats(): ReturnType<RasterRenderer['getStats']> & {
@@ -279,11 +317,12 @@ export async function createRenderer(
       return;
     }
     if (paint.type === 'image') {
-      // Identical stops bypass gradient dithering. The otherwise unused gradient.x
-      // tells the image shader to color a shadow from the sampled alpha.
+      // Identical stops bypass gradient dithering. Images reuse the four gradient
+      // coordinates for the shadow-tint flag, contain flag and local alignment.
       const opacity = Math.min(1, Math.max(0, paint.opacity ?? 1));
       const r = tint?.r ?? 0, g = tint?.g ?? 0, b = tint?.b ?? 0;
-      instanceData.set([r, g, b, opacity, r, g, b, opacity, tint ? 1 : 0, 0, 0, 0], offset);
+      instanceData.set([r, g, b, opacity, r, g, b, opacity, tint ? 1 : 0, paint.fit === 'contain' ? 1 : 0,
+        finite(paint.position?.x, IMAGE_CENTER.x, 0, 1), finite(paint.position?.y, IMAGE_CENTER.y, 0, 1)], offset);
       return;
     }
     const color0 = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
@@ -311,7 +350,7 @@ export async function createRenderer(
   function writeRect(
     index: number, x: number, y: number, width: number, height: number,
     fill: RectFill | undefined, transform: Affine2D = IDENTITY, cornerRadius = 0,
-    stroke?: Stroke, shadow?: DropShadow, checkerboard?: UiRect['checkerboard'],
+    stroke?: Stroke, shadow?: DropShadow, checkerboard?: UiRect['checkerboard'], frameEdge?: RenderRect['frameEdge'],
   ): void {
     const offset = index * FLOATS_PER_RECT;
     const { a, b, c, d, tx, ty } = transform;
@@ -322,15 +361,16 @@ export async function createRenderer(
     writePaint(offset + 24, stroke?.paint, shadowColor);
     instanceData[offset + 36] = shadow?.blur ?? 0;
     instanceData[offset + 37] = shadowColor?.a ?? 1;
-    instanceData[offset + 38] = checkerboard?.cellSize ?? 0;
+    // Document surfaces never have a checkerboard; negative cell sizes identify frame edge handling.
+    instanceData[offset + 38] = frameEdge === 'clip' ? -1 : frameEdge === 'underBorder' ? -2 : checkerboard?.cellSize ?? 0;
     instanceData[offset + 39] = checkerboard?.light ?? 0;
     instanceData[offset + 40] = checkerboard?.dark ?? 0;
     // Shadows use the glass opacity as a silhouette, never the refracted backdrop.
     writeGlass(offset + 41, offset + 47, shadow ? undefined : fill);
-    writeGlass(offset + 44, offset + 51, shadow ? undefined : stroke?.paint);
+    writeGlass(offset + 44, offset + 51, shadow || frameEdge === 'underBorder' ? undefined : stroke?.paint);
   }
 
-  function writeNode(index: number, rect: UiRect, transform: Affine2D): number {
+  function writeNode(index: number, rect: RenderRect, transform: Affine2D): number {
     const missingImage = rect.fill?.type === 'image' && !imageAssets.get(rect.fill.assetId);
     const fill = rect.fillEnabled === false || missingImage ? undefined : rect.fill;
     const stroke = rect.strokeEnabled === false ? undefined : rect.stroke;
@@ -339,8 +379,9 @@ export async function createRenderer(
       // UI presets cast from the panel bounds. Document effects follow the painted silhouette.
       writeRect(index++, rect.x + shadow.offsetX, rect.y + shadow.offsetY, rect.width, rect.height,
         rect.shadow ? OPAQUE_SURFACE : fill, transform, rect.cornerRadius, rect.shadow ? undefined : stroke, shadow);
+      if (rect.shadowOnly) return index;
     }
-    writeRect(index, rect.x, rect.y, rect.width, rect.height, fill, transform, rect.cornerRadius, stroke, undefined, rect.checkerboard);
+    writeRect(index, rect.x, rect.y, rect.width, rect.height, fill, transform, rect.cornerRadius, stroke, undefined, rect.checkerboard, rect.frameEdge);
     return index + 1;
   }
 
@@ -489,6 +530,7 @@ export async function createRenderer(
           if (shadowFor(rect)) {
             switchImage(rect.shadow ? undefined : image);
             cursor++;
+            if (rect.shadowOnly) continue;
           }
           switchImage(image);
           const filterRadius = glassFilterRadius(rect);

@@ -4,7 +4,7 @@ import {
 import type { Point } from '../core/geometry.ts';
 import { roundedRectDistance } from '../core/shapes.ts';
 import type { LinearGradientPaint } from '../core/paint.ts';
-import type { RectNode, SceneNode } from '../scene.ts';
+import type { BoxNode, RectNode, SceneNode } from '../scene.ts';
 import { layoutText, sizeTextNode } from '../text-layout.ts';
 
 export type Corner = 'nw' | 'ne' | 'se' | 'sw';
@@ -269,7 +269,6 @@ function resizeGradient(paint: LinearGradientPaint, sx: number, sy: number): Lin
 export function resizeNodeGeometry(node: SceneNode, width: number, height: number, fixHeight = height !== node.height): SceneNode {
   if (![node.width, node.height, width, height].every((value) => Number.isFinite(value) && value > 0)) return node;
   if (width === node.width && height === node.height) return node;
-  if (node.type === 'frame') return { ...node, width, height };
   if (node.type === 'icon') {
     const side = width !== node.width ? width : height;
     return { ...node, width: side, height: side };
@@ -282,7 +281,7 @@ export function resizeNodeGeometry(node: SceneNode, width: number, height: numbe
   const sx = width / node.width;
   const sy = height / node.height;
   if (!Number.isFinite(sx) || !Number.isFinite(sy)) return node;
-  const resized: RectNode = { ...node, width, height };
+  const resized: BoxNode = { ...node, width, height };
   if (node.fill?.type === 'linear-gradient') resized.fill = resizeGradient(node.fill, sx, sy);
   if (node.stroke?.paint.type === 'linear-gradient') {
     resized.stroke = { ...node.stroke, paint: resizeGradient(node.stroke.paint, sx, sy) };

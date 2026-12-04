@@ -20,6 +20,7 @@ import type { UiIcon, UiOverlay } from '../ui';
 import { uiLayers } from '../ui';
 import { UI_TEXT_COLOR } from '../ui/panel';
 import { createActionToolbar } from '../ui/action-toolbar';
+import { createPinchZoom } from '../ui/pinch-zoom';
 import { createZoomToolbar } from '../editor/zoom-toolbar';
 import { createAccordion } from '../ui/accordion.ts';
 import { renderIconTile } from '../ui/icon-tile';
@@ -95,6 +96,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   let penPress: PenPress | undefined;
   let appearanceEdit: { before: HistoryEntry; shapeIndices: number[] } | undefined;
   let gesture: Gesture | undefined;
+  let selectionBeforeTouch: PathPointRef[] = [];
   let hover: PathPointRef | undefined;
   let insertion: ReturnType<typeof hitPathSegment>;
   const buttons = new Map<IconEditorAction, HTMLButtonElement>();
@@ -194,7 +196,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   }
 
   function activate(action: IconEditorAction): void {
-    if (pan) return;
+    if (pan || pinch.active) return;
     appearance.finish(true);
     finishGesture(true);
     if (!enabled(action)) return;
@@ -271,7 +273,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   const appearance = createIconPathAppearance(surface, {
     motion, onExpansionChange: () => refreshPanels(),
     begin() {
-      if (!active || pan || gesture || penPress || tool === 'pen' || appearanceEdit) return false;
+      if (!active || pinch.active || pan || gesture || penPress || tool === 'pen' || appearanceEdit) return false;
       const shapeIndices = selectedShapes();
       if (!shapeIndices.length) return false;
       stopZoom();
@@ -306,11 +308,12 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     const properties = current.appearancePanel;
     appearance.update({ graphic: graphic(), shapeIndices, bounds: properties.body,
       panel: properties.panel, header: properties.header, clip: properties.clip, popover: properties.popover,
-      active, busy: !!pan || !!gesture || !!penPress || tool === 'pen', identity: `${id}:${shapeIndices.join(',')}` });
+      active, busy: pinch.active || !!pan || !!gesture || !!penPress || tool === 'pen', identity: `${id}:${shapeIndices.join(',')}` });
   }
 
   function refreshToolbar(): void {
     const modes = editableHandleAnchors(graphic(), state().selected).map((ref) => pathHandleMode(graphic(), ref));
+    const busy = pinch.active || !!pan || !!gesture || !!penPress || !!appearanceEdit || !active;
     toolbar.update(ACTIONS.map((action) => ({
       action, label: LABELS[action], icon: action,
       selected: action === 'select' || action === 'pen' ? tool === action
@@ -321,8 +324,8 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       shortcut: action === 'select' ? 'V' : action === 'pen' ? 'P'
         : action === 'delete' ? (apple ? '⌫' : 'Del') : action === 'undo' ? (apple ? '⌘Z' : 'Ctrl+Z')
         : action === 'redo' ? (apple ? '⇧⌘Z' : 'Ctrl+Shift+Z') : undefined,
-    })), !!pan || !!gesture || !!penPress || !!appearanceEdit || !active);
-    zoomToolbar.update(camera.zoom, !!pan || !!gesture || !!penPress || !!appearanceEdit || !active);
+    })), busy);
+    zoomToolbar.update(camera.zoom, busy);
   }
 
   function clearCanvasHover(): void {
@@ -341,7 +344,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   function stopZoom(): void { zoomMotion.stop(); zoomViewport = undefined; }
 
   function setZoom(zoom: number): void {
-    if (!active || pan || gesture || penPress || appearanceEdit || appearance.pointerId !== undefined
+    if (!active || pinch.active || pan || gesture || penPress || appearanceEdit || appearance.pointerId !== undefined
       || toolbar.pointerId !== undefined || zoomToolbar.pointerId !== undefined) return;
     appearance.finish(true);
     const { fitBounds } = currentLayout();
@@ -575,13 +578,40 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     else { penClosing = false; refreshSemantics(); }
   }
 
+  const pinch = createPinchZoom(surface, {
+    pointFromEvent,
+    canStart(event, point, firstPointerId) {
+      const owner = pan?.pointerId ?? gesture?.pointerId ?? penPress?.pointerId;
+      if (!active || event.target !== surface || owner !== undefined && owner !== firstPointerId
+        || appearanceEdit || appearance.pointerId !== undefined || toolbar.pointerId !== undefined
+        || zoomToolbar.pointerId !== undefined) return false;
+      const current = currentLayout();
+      return current.scale > 0 && canvasContains(point, current);
+    },
+    begin() {
+      stopZoom();
+      finishPan(true);
+      finishPenPress(false);
+      finishGesture(false);
+      state().selected = selectionBeforeTouch;
+      clearCanvasHover();
+      refreshSemantics();
+      return camera;
+    },
+    update(next) { camera = next; publishCamera(); },
+    end: refreshSemantics,
+  }, events.signal);
+
   surface.addEventListener('pointerdown', (event) => {
-    if (!active || pan || gesture || penPress || !event.isPrimary || event.button !== 0 || (event.target as Element).closest('button')) return;
+    if (!active || pinch.active || pan || gesture || penPress || !event.isPrimary || event.button !== 0
+      || (event.target as Element).closest('button')) return;
     insertion = undefined;
     if (handleUiPointer(event)) return;
     const point = pointFromEvent(event);
     const current = currentLayout();
     if (!canvasContains(point, current) || !(current.scale > 0)) return;
+    // The second finger can turn this press into navigation after selection has changed.
+    if (event.pointerType === 'touch') selectionBeforeTouch = state().selected;
     stopZoom();
     event.preventDefault();
     surface.focus({ preventScroll: true });
@@ -622,7 +652,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     surface.style.cursor = 'crosshair';
   }, { signal: events.signal });
   surface.addEventListener('pointermove', (event) => {
-    if (!active) return;
+    if (!active || pinch.active) return;
     if (pan) {
       if (event.pointerId === pan.pointerId) {
         applyPan(event);
@@ -657,7 +687,8 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     surface.style.cursor = hover ? 'crosshair' : insertion ? 'copy' : 'default';
   }, { signal: events.signal });
   surface.addEventListener('dblclick', (event) => {
-    if (!active || pan || spaceHeld || tool === 'pen' || gesture || event.button !== 0 || (event.target as Element).closest('button')) return;
+    if (!active || pinch.active || pan || spaceHeld || tool === 'pen' || gesture || event.button !== 0
+      || (event.target as Element).closest('button')) return;
     const hit = pickInsertion(pointFromEvent(event));
     if (!hit) return;
     stopZoom();
@@ -717,7 +748,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
   surface.addEventListener('wheel', (event) => {
     if (!active) return;
     event.preventDefault();
-    if (pan || gesture || penPress || appearanceEdit || toolbar.pointerId !== undefined
+    if (pinch.active || pan || gesture || penPress || appearanceEdit || toolbar.pointerId !== undefined
       || zoomToolbar.pointerId !== undefined || appearance.pointerId !== undefined) return;
     const point = pointFromEvent(event), current = currentLayout();
     if (appearance.handleWheel(event)) return;
@@ -737,7 +768,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     stopZoom(); spaceHeld = false; finishPan(false); finishPenPress(false); finishGesture(true);
   }, { signal: events.signal });
   window.addEventListener('keydown', (event) => {
-    if (!active || event.defaultPrevented || event.isComposing) return;
+    if (!active || pinch.active || event.defaultPrevented || event.isComposing) return;
     if (event.target instanceof Element && event.target.closest('#theme-panel,[data-theme-panel]')) return;
     if (event.key === 'Alt' && gesture?.kind === 'points') { preview(gesture.latest, true); return; }
     if (event.key === 'Alt' && penPress) { previewPen(penPress.latest, true); return; }
@@ -812,6 +843,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     updateMotion,
     open(next: IconId) {
       if (id === next) return;
+      pinch.reset();
       stopZoom(); finishPan(true); spaceHeld = false;
       appearance.finish(true);
       cancelPen();
@@ -825,6 +857,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
     },
     setActive(next: boolean) {
       if (!next) {
+        pinch.reset();
         stopZoom(); spaceHeld = false; finishPan(true);
         appearance.finish(true); cancelPen();
         finishGesture(true); hover = undefined; insertion = undefined;
@@ -908,6 +941,7 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       };
     },
     destroy() {
+      pinch.reset();
       zoomMotion.destroy(); spaceHeld = false; finishPan(true);
       appearance.finish(true); cancelPen();
       finishGesture(true);

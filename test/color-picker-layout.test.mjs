@@ -22,6 +22,31 @@ test('rectangle image fills have a preview and replacement action within the pan
   }
 });
 
+test('image sizing, nine alignment targets, replacement and error feedback fit together on compact viewports', () => {
+  for (const [width, height] of [[1280, 720], [320, 568], [320, 240], [120, 200]]) {
+    const anchor = { x: width - 50, y: 70, width: 40, height: 24 };
+    const options = { allowImage: true, imagePlacement: true, imageError: true };
+    const image = layoutColorPicker(width, height, anchor, 'image', options);
+    const { grid, controls, sizingLabel, alignmentLabel } = image.placement;
+    assert.equal(controls.length, 11);
+    assert.ok(image.preview.height > 0 && image.preview.y + image.preview.height < sizingLabel.y);
+    assert.ok(sizingLabel.x + sizingLabel.width < alignmentLabel.x);
+    assert.ok(sizingLabel.y + sizingLabel.height < image.replace.y);
+    assert.ok(image.replace.x + image.replace.width < grid.x);
+    assert.ok(Math.max(grid.y + grid.height, image.replace.y + image.replace.height) < image.error.y);
+    assert.ok(image.error.y + image.error.height < image.done.y);
+    for (const { bounds, part } of controls) {
+      assert.ok(bounds.width > 0 && bounds.height > 0);
+      assert.ok(bounds.x >= image.panel.x && bounds.y >= image.panel.y);
+      assert.ok(bounds.x + bounds.width <= image.panel.x + image.panel.width + 1e-9);
+      assert.ok(bounds.y + bounds.height <= image.panel.y + image.panel.height + 1e-9);
+      assert.equal(pickColorPickerPart(image, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }), part);
+    }
+    assert.equal(layoutColorPicker(width, height, anchor, 'image', { allowImage: true }).placement, undefined);
+    assert.equal(layoutColorPicker(width, height, anchor, 'solid', options).placement, undefined);
+  }
+});
+
 test('all paint modes fit beside their owner or inside compact viewports above the toolbar', () => {
   for (const mode of ['solid', 'linear-gradient', 'liquid-glass']) {
   for (const [width, height] of [[320, 568], [556, 805], [1280, 720], [320, 240]]) {

@@ -1,9 +1,10 @@
 import type { Color } from '../core/color.ts';
 import type { Rect } from '../core/geometry.ts';
+import { IMAGE_CENTER } from '../core/paint.ts';
 import type { Paint, RectFill } from '../core/paint.ts';
-import type { RectNode, Scene, SceneNode } from '../scene.ts';
-import type { PaintPickerChange } from '../ui/color-picker.ts';
-import { DEFAULT_DROP_SHADOW } from '../scene.ts';
+import type { BoxNode, FrameNode, RectNode, Scene, SceneNode } from '../scene.ts';
+import type { ImagePlacementChange, PaintPickerChange } from '../ui/color-picker.ts';
+import { DEFAULT_DROP_SHADOW, isBoxNode } from '../scene.ts';
 import { MAX_PROPERTY_VALUE } from './properties.ts';
 
 export const APPEARANCE_TARGETS = ['fill', 'stroke', 'shadow'] as const;
@@ -15,6 +16,7 @@ export type AppearanceChange =
   | { kind: 'color'; target: AppearanceTarget; stop: 0 | 1; color: Color }
   | { kind: 'paintMode'; target: PaintTarget; mode: Paint['type'] }
   | { kind: 'imageSource'; target: 'fill'; assetId: string }
+  | (ImagePlacementChange & { target: 'fill' })
   | { kind: 'opacity'; target: AppearanceTarget; opacity: number }
   | { kind: 'strokeWidth'; width: number }
   | { kind: 'shadowDimension'; property: ShadowDimension; value: number };
@@ -27,15 +29,13 @@ function defaultColor(target: AppearanceTarget): Color {
 
 /** Return the retained paint, including while the target is disabled. */
 export function getPaint(node: SceneNode, target: AppearanceTarget): RectFill | undefined {
-  if (node.type === 'frame') return undefined;
-  if (node.type !== 'rect') return target === 'fill' ? node.fill : undefined;
+  if (!isBoxNode(node)) return target === 'fill' ? node.fill : undefined;
   if (target === 'shadow') return node.dropShadow && { type: 'solid', color: node.dropShadow.color };
   return target === 'fill' ? node.fill : node.stroke?.paint;
 }
 
 export function isPaintEnabled(node: SceneNode, target: AppearanceTarget): boolean {
-  if (node.type === 'frame') return false;
-  if (node.type !== 'rect') return target === 'fill' && node.fillEnabled !== false;
+  if (!isBoxNode(node)) return target === 'fill' && node.fillEnabled !== false;
   if (target === 'shadow') return !!node.dropShadow && node.dropShadow.enabled !== false;
   return getPaint(node, target) !== undefined
     && (target === 'fill' ? node.fillEnabled : node.strokeEnabled) !== false;
@@ -79,6 +79,9 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
     case 'color': return validPaintChange(change) && (change.target !== 'shadow' || change.stop === 0);
     case 'paintMode': return validPaintChange(change) && ['fill', 'stroke'].includes(change.target);
     case 'imageSource': return change.target === 'fill' && typeof change.assetId === 'string' && change.assetId.trim().length > 0;
+    case 'imageFit': return change.target === 'fill' && (change.fit === 'cover' || change.fit === 'contain');
+    case 'imagePosition': return change.target === 'fill' && !!change.position
+      && [change.position.x, change.position.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
     case 'opacity': return Number.isFinite(change.opacity) && change.opacity >= 0 && change.opacity <= 100;
     default: return false;
   }
@@ -88,7 +91,7 @@ function sameColor(a: Color, b: Color): boolean {
   return a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a;
 }
 
-function replacePaint(node: RectNode, target: PaintTarget, paint: Paint): RectNode {
+function replacePaint(node: BoxNode, target: PaintTarget, paint: Paint): BoxNode {
   return target === 'fill' ? { ...node, fill: paint }
     : { ...node, stroke: { ...node.stroke!, paint } };
 }
@@ -124,10 +127,11 @@ export function setBackgroundPaint(scene: Scene, change: PaintPickerChange, view
 
 /** Immutable appearance changes preserve geometry and inactive paint settings. */
 export function setAppearance(node: RectNode, change: AppearanceChange): RectNode;
+export function setAppearance(node: FrameNode, change: AppearanceChange): FrameNode;
 export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode;
 export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode {
-  if (node.type === 'frame' || !isValidAppearanceChange(change)) return node;
-  if (node.type !== 'rect') {
+  if (!isValidAppearanceChange(change)) return node;
+  if (!isBoxNode(node)) {
     if (!('target' in change) || change.target !== 'fill') return node;
     if (change.kind === 'enabled') return { ...node, fillEnabled: change.enabled };
     if (node.fillEnabled === false) return node;
@@ -172,6 +176,23 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     }
     return { ...node, fill: { type: 'image', assetId: change.assetId, opacity: getPaintOpacity(node, 'fill') / 100 },
       fillAlternate: paint };
+  }
+  if (change.kind === 'imageFit') {
+    if (paint.type !== 'image' || change.fit === (paint.fit ?? 'cover')) return node;
+    const fill = { ...paint };
+    if (change.fit === 'cover') delete fill.fit;
+    else fill.fit = change.fit;
+    return { ...node, fill };
+  }
+  if (change.kind === 'imagePosition') {
+    if (paint.type !== 'image') return node;
+    const { x, y } = change.position;
+    const current = paint.position ?? IMAGE_CENTER;
+    if (x === current.x && y === current.y) return node;
+    const fill = { ...paint };
+    if (x === IMAGE_CENTER.x && y === IMAGE_CENTER.y) delete fill.position;
+    else fill.position = { x, y };
+    return { ...node, fill };
   }
   if (paint.type === 'image') {
     if (change.kind === 'opacity') {

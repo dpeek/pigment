@@ -5,7 +5,7 @@ import type { Stroke } from './core/stroke';
 import type { IconId } from './icons/index.ts';
 import type { FontFamilyId } from './font.ts';
 
-/** Offsets and blur are measured in the casting rectangle's local pixels. */
+/** Offsets and blur are measured in the casting shape's local pixels. */
 export type DropShadow = {
   offsetX: number;
   offsetY: number;
@@ -27,8 +27,7 @@ type NodeBounds = Rect & {
   transform?: Affine2D;
 };
 
-export type RectNode = NodeBounds & {
-  type: 'rect';
+type BoxAppearance = {
   /** Local CSS pixels; defaults to 0 and clamps to half the shorter side. */
   cornerRadius?: number;
   /** Omit for an outline without a fill. */
@@ -37,7 +36,7 @@ export type RectNode = NodeBounds & {
   fillAlternate?: RectFill;
   /** False hides the fill while retaining its paint for later re-enabling. */
   fillEnabled?: boolean;
-  /** Inset border, painted over the fill. */
+  /** Inset border, painted over the fill and any frame children. */
   stroke?: Stroke;
   /** Inactive stroke paint mode; independent of fill and the stroke width. */
   strokeAlternate?: Paint;
@@ -46,6 +45,8 @@ export type RectNode = NodeBounds & {
   /** A disabled shadow retains its settings. An omitted shadow casts nothing. */
   dropShadow?: DropShadow;
 };
+
+export type RectNode = NodeBounds & BoxAppearance & { type: 'rect' };
 
 export const TEXT_SIZING_MODES = ['auto-width', 'auto-height', 'fixed'] as const;
 export type TextSizing = typeof TEXT_SIZING_MODES[number];
@@ -75,21 +76,23 @@ export type IconNode = NodeBounds & {
 };
 
 /**
- * Transparent, fixed bounds around a subtree. Children inherit only the frame's
- * transform: changing its x/y/width/height resizes the bounds without moving or
- * scaling their contents.
+ * Fixed bounds around a subtree, transparent by default. Children inherit the
+ * frame's transform. Resizing its bounds leaves their local geometry intact.
  */
-export type FrameNode = NodeBounds & {
+export type FrameNode = NodeBounds & BoxAppearance & {
   type: 'frame';
   /** Clip descendants to the frame outline. Defaults to false. */
   clipContent?: boolean;
-  /** Radius of the clip in local CSS pixels. Defaults to 0. */
-  cornerRadius?: number;
   /** Painter's order within this frame. */
   children: SceneNode[];
 };
 
-export type SceneNode = RectNode | TextNode | IconNode | FrameNode;
+export type BoxNode = RectNode | FrameNode;
+export type SceneNode = BoxNode | TextNode | IconNode;
+
+export function isBoxNode(node: SceneNode | undefined): node is BoxNode {
+  return node?.type === 'rect' || node?.type === 'frame';
+}
 
 export type Scene = {
   /** Drawn as a viewport-sized rectangle before the children. */

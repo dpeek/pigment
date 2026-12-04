@@ -198,7 +198,7 @@ export function createPropertiesInspector(
       field.update(displayedNode && layout ? getNodeProperty(displayedNode, property) : 0,
         layout, fieldClip, disabled || !displayedNode, displayedNode?.id, automatic ? 'Auto' : undefined);
     }
-    paints.update(showContent && node?.type !== 'frame' ? target : undefined, current.appearance, current.clip, current.popover ?? current.panel, disabled, editId);
+    paints.update(showContent ? target : undefined, current.appearance, current.clip, current.popover ?? current.panel, disabled, editId);
     return current;
   }
 

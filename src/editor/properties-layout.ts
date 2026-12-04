@@ -76,8 +76,8 @@ function propertiesContent(type: PropertiesType): LayoutNode {
     row([box('background-title', { width: 'fill', height: 20 })], { width: 'fill', padding: 4 }),
     fieldBox('background-paint'),
   ], { id: 'appearance', width: 'fill' });
-  const sections = type === 'frame' ? [] : [paintSection('fill')];
-  if (type === 'rect') sections.push(
+  const sections = [paintSection('fill')];
+  if (type === 'rect' || type === 'frame') sections.push(
     paintSection('stroke', [fieldBox('stroke-width')]),
     paintSection('shadow', [
       row([fieldBox('shadow-offset-x'), fieldBox('shadow-offset-y')], { width: 'fill', gap: GAP }),
@@ -87,7 +87,7 @@ function propertiesContent(type: PropertiesType): LayoutNode {
   return column([
     geometry(type),
     column(sections, { id: 'appearance', width: 'fill', gap: GAP }),
-  ], { width: 'fill', gap: sections.length > 0 ? GAP : 0 });
+  ], { width: 'fill', gap: GAP });
 }
 
 function propertyFields(result: LayoutResult, type: SceneNode['type']): PropertyFieldLayout[] {
@@ -130,8 +130,8 @@ export function layoutPropertiesPanel(
       title: findLayout(content, 'background-title').bounds,
       input: findLayout(content, 'background-paint').bounds,
     };
-  } else if (type !== 'frame') appearance.sections.fill = paintBounds(content, 'fill');
-  if (type === 'rect') {
+  } else appearance.sections.fill = paintBounds(content, 'fill');
+  if (type === 'rect' || type === 'frame') {
     appearance.sections.stroke = { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') };
     appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };
   }

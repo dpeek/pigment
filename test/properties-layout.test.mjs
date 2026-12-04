@@ -7,22 +7,24 @@ import { editorPanelViewport, EDITOR_PANEL_GAP } from '../src/editor/panel-layou
 import { snapshotMetrics, restoreMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { insetAccordionPanel } from '../src/ui/accordion-layout.ts';
 
-test('frame geometry pairs rotation and radius above Clip content on desktop and mobile', () => {
+test('frame geometry and Clip content precede Fill, Stroke and Drop shadow on desktop and mobile', () => {
   for (const [width, height] of [[1280, 800], [320, 568]]) {
     const result = layoutPropertiesPanel(width, height, 0, 5, 'frame');
     assert.deepEqual(result.fields.map(({ property }) => property), ['x', 'y', 'width', 'height', 'rotation', 'cornerRadius']);
-    assert.deepEqual(result.appearance.sections, {});
+    const { fill, stroke, shadow } = result.appearance.sections;
     assert.deepEqual(result.sizing, []);
     assert.equal(result.iconSelector, undefined);
-    assert.equal(result.scroll.contentHeight, 152);
     const [rotation, radius] = result.fields.slice(-2).map((field) => field.row);
     assert.equal(rotation.y, radius.y);
     assert.equal(rotation.width, radius.width);
     assert.equal(rotation.x + rotation.width + 8, radius.x);
     assert.ok(fieldFitsClip(rotation, result.clip) && fieldFitsClip(radius, result.clip));
     assert.equal(radius.y + radius.height + 8, result.clipContent.y);
-    const surface = result.popover ?? result.panel;
-    assert.equal(result.clipContent.y + result.clipContent.height, surface.y + surface.height - 2);
+    assert.equal(result.clipContent.y + result.clipContent.height + 8, fill.bounds.y);
+    assert.equal(fill.bounds.y + fill.bounds.height + 8, stroke.bounds.y);
+    assert.equal(stroke.bounds.y + stroke.bounds.height + 8, shadow.bounds.y);
+    const bottom = layoutPropertiesPanel(width, height, result.scroll.maximum, 5, 'frame');
+    assert.ok(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip));
   }
 });
 

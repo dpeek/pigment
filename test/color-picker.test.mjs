@@ -48,6 +48,7 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
   const surface = new ElementStub('svg');
   const picker = createPaintPicker(surface, {
     ...config,
+    changeImagePlacement: config.changeImagePlacement && ((change) => paint = config.changeImagePlacement(change, paint)),
     change(change) {
       changes.push(change);
       if (change.kind === 'color') {
@@ -65,8 +66,9 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
     close(commit) { closes.push(commit); },
   });
   const anchor = { x: 764, y: 100, width: 220, height: 32 };
-  picker.open(paint, anchor, 'Fill', config.allowImage ? 'rect-fill' : 'paint');
-  const layout = () => layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type, config);
+  picker.open(paint, anchor, 'Fill', config.allowImage ? 'rect-fill' : 'paint', config.imageBounds);
+  const layout = () => layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type,
+    { ...config, imagePlacement: !!config.changeImagePlacement });
   const button = (suffix) => descendants(document.body).find((child) => child.id === `${config.idPrefix ?? 'editor-color-picker'}-${suffix}`);
   function pointer(type, point, extra = {}) {
     return picker.handlePointer(Object.assign(new Event(type, { cancelable: true }), {
@@ -319,4 +321,56 @@ test('choosing Image defers changing a color fill until import succeeds and keep
   button('image').dispatchEvent(new Event('click'));
   assert.equal(button('image-error').textContent, '');
   assert.equal(requests, 2);
+});
+
+test('pointer and keyboard image placement update the selected rectangle preview and selection indicators', (t) => {
+  const image = { type: 'image', assetId: 'art', opacity: 0.8 };
+  const edits = [];
+  const imageBounds = { width: 300, height: 100, cornerRadius: 12 };
+  const { picker, paint, layout, pointer, button } = setup(t, image, {
+    idPrefix: 'fill', allowImage: true, imageBounds, chooseImage() {},
+    changeImagePlacement(change, current) {
+      edits.push(change);
+      return change.kind === 'imageFit' ? { ...current, fit: change.fit } : { ...current, position: change.position };
+    },
+  });
+  const isPressed = (id) => button(id).attributes.get('aria-pressed') === 'true';
+  const rect = (suffix) => picker.overlay.layers[0].rectangles.find((rect) => rect.id === `ui-paint-picker-${suffix}`);
+  const preview = rect('image-preview'), area = layout().preview;
+  assert.equal(preview.width / preview.height, 3);
+  assert.equal(preview.cornerRadius, imageBounds.cornerRadius * preview.width / imageBounds.width);
+  assert.equal(preview.x + preview.width / 2, area.x + area.width / 2);
+  assert.equal(preview.y + preview.height / 2, area.y + area.height / 2);
+  assert.equal(isPressed('cover'), true);
+  assert.equal(isPressed('position-center'), true);
+  assert.equal(button('position-center').tabIndex, 0);
+  assert.equal(button('position-bottom-right').tabIndex, -1);
+  for (const choice of ['contain', 'position-bottom-right']) {
+    const { bounds } = layout().placement.controls.find(({ part }) => part === choice);
+    const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    pointer('pointerdown', point);
+    pointer('pointerup', point);
+    assert.equal(isPressed(choice), true);
+    assert.deepEqual(rect(choice).fill.color, themeColor('accent'));
+  }
+  const expected = { ...image, fit: 'contain', position: { x: 1, y: 1 } };
+  assert.deepEqual(paint(), expected);
+  assert.deepEqual(rect('image-preview').fill, expected);
+  assert.equal(button('position-bottom-right').tabIndex, 0);
+  assert.equal(button('position-center').tabIndex, -1);
+  const arrow = Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowUp' });
+  button('position-bottom-right').dispatchEvent(arrow);
+  assert.equal(arrow.defaultPrevented, true);
+  assert.equal(document.activeElement, button('position-right'));
+  assert.equal(isPressed('position-right'), true);
+  button('position-right').dispatchEvent(new Event('click'));
+  assert.deepEqual(edits, [
+    { kind: 'imageFit', fit: 'contain' },
+    { kind: 'imagePosition', position: { x: 1, y: 1 } },
+    { kind: 'imagePosition', position: { x: 1, y: 0.5 } },
+  ]);
+  button('solid').dispatchEvent(new Event('click'));
+  assert.equal(button('contain').hidden, true);
+  assert.equal(button('position-right').disabled, true);
+  assert.equal(rect('alignment-grid'), undefined);
 });

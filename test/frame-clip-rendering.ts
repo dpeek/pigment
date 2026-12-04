@@ -52,6 +52,36 @@ export async function verifyFrameClipRendering(): Promise<void> {
     }
     if (edgePixels < 8) throw new Error('Frame clip lacks an antialiased edge');
 
+    const border = { width: 5, paint: blue };
+    const geometry = { x: frame.x, y: frame.y, width: frame.width, height: frame.height, cornerRadius: frame.cornerRadius };
+    const emptyRect: RectNode = { type: 'rect', id: 'reference', ...geometry, fill: red, stroke: border };
+    const reference = capture([emptyRect]);
+    const patch: RectNode = { ...flood, x: 34, y: 22, width: 20, height: 20, fill: green };
+    const withPatch = capture([emptyRect, patch]);
+    for (const clipContent of [true, false]) {
+      const painted = capture([{ ...frame, clipContent, fill: red, stroke: border, children: [patch] }]);
+      for (let y = 0; y < painted.height; y++) for (let x = 0; x < painted.width; x++) {
+        const i = 4 * (y * painted.width + x);
+        checkPixel(painted, x, y, withPatch.data.subarray(i, i + 3), 'frame fill and border coverage');
+      }
+      const fullBleed = capture([{ ...frame, clipContent, fill: blue, stroke: border, children: [flood] }]);
+      checkPixel(fullBleed, 17 * dpr, 35 * dpr, [0, 0, 255], 'border covers child');
+      checkPixel(fullBleed, 40 * dpr, 35 * dpr, [255, 0, 0], 'child covers fill');
+      checkPixel(fullBleed, 2, 2, clipContent ? [0, 0, 0] : [255, 0, 0], 'optional child clip');
+      if (clipContent) {
+        for (let i = 0; i < reference.data.length; i += 4) {
+          checkPixel(fullBleed, (i / 4) % reference.width, Math.floor(i / 4 / reference.width), reference.data.subarray(i, i + 3),
+            'full-bleed child and foreground border share one outer edge');
+        }
+      }
+    }
+
+    const shadowed: FrameNode = { ...frame, fill: green, children: [patch],
+      dropShadow: { offsetX: 12, offsetY: 2, blur: 0, color: red.color } };
+    checkPixel(capture([shadowed]), 84 * dpr, 35 * dpr, [255, 0, 0], 'own shadow extends beyond content clip');
+    checkPixel(capture([{ ...frame, id: 'parent', width: 66, children: [shadowed] }]), 84 * dpr, 35 * dpr, [0, 0, 0],
+      'ancestor clips frame shadow');
+
     // Clipped content already contains the backdrop. Blending it over that
     // backdrop a second time would brighten the blue channel under translucent red.
     const dimBlue: SolidPaint = { ...blue, color: { ...blue.color, a: 0.5 } };
@@ -64,6 +94,11 @@ export async function verifyFrameClipRendering(): Promise<void> {
     // Check the intersection of two independent local outlines under parent and camera transforms.
     const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 255]), 1, 1));
     try { renderer.registerImage('pixel', bitmap); } finally { bitmap.close(); }
+    const fitted: FrameNode = { ...frame, fill: { type: 'image', assetId: 'pixel', fit: 'contain', position: { x: 1, y: 0 } },
+      children: [patch] };
+    const imageFill = capture([fitted]);
+    checkPixel(imageFill, 20 * dpr, 40 * dpr, [0, 0, 0], 'frame image Fit leaves transparent margin');
+    checkPixel(imageFill, 65 * dpr, 40 * dpr, [255, 0, 0], 'frame image Fit aligns to right');
     const innerTransform = compose(translation(7, 8), rotation(-0.4));
     const outerTransform = compose(translation(20, 10), rotation(0.25));
     const inner: FrameNode = { ...frame, id: 'inner', x: 3, y: 3, width: 52, height: 31,
@@ -92,6 +127,26 @@ export async function verifyFrameClipRendering(): Promise<void> {
     const before = [{ ...flood, fill: blue }, stripe];
     const after = { ...flood, id: 'later', x: 10, y: 28, width: 20, height: 8 };
     const children = [glass, label, icon];
+    const glassFrame = capture([...before, { ...frame, fill: glass.fill, children: [patch] }]);
+    const glassRect = capture([...before, { ...emptyRect, fill: glass.fill, stroke: undefined }, patch]);
+    for (let i = 0; i < glassRect.data.length; i += 4) {
+      checkPixel(glassFrame, (i / 4) % glassRect.width, Math.floor(i / 4 / glassRect.width), glassRect.data.subarray(i, i + 3),
+        'glass frame samples backing scene');
+    }
+    // A magnifying glass border reads a child stripe that lies outside the border itself.
+    const glassBorder = { width: 8, paint: { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 },
+      refraction: 0, blur: 0, magnification: 1.5, specular: 0 } } as const;
+    const childStripe = { ...stripe, x: frame.x + 11, width: 10 };
+    const magnifiedBorder: FrameNode = { ...frame, fill: blue, stroke: glassBorder, children: [childStripe] };
+    const borderResult = capture([magnifiedBorder]);
+    const emptyGlassFrame = capture([{ ...magnifiedBorder, children: [] }]);
+    checkPixel(emptyGlassFrame, 19 * dpr, 36 * dpr, [0, 0, 255], 'glass border sees empty frame fill');
+    const expectedBorder = capture([{ ...emptyRect, fill: blue, stroke: undefined }, childStripe,
+      { ...emptyRect, fill: undefined, stroke: glassBorder }]);
+    const borderX = 19 * dpr, borderY = 36 * dpr, borderIndex = 4 * (borderY * borderResult.width + borderX);
+    if (expectedBorder.data[borderIndex + 1] < 100) throw new Error('Glass border fixture must refract the green child');
+    checkPixel(borderResult, borderX, borderY, expectedBorder.data.subarray(borderIndex, borderIndex + 3), 'glass stroke sees child');
+
     const unmasked = capture([...before, ...children, after]);
     const withoutFrame = capture([...before, after]);
     const clipped = capture([...before, { ...frame, children }, after]);

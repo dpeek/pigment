@@ -12,13 +12,23 @@ const node = {
   fill: gradient, stroke: { width: 4, paint: { type: 'solid', color: colors[1] } },
 };
 
-test('transparent frames have no appearance targets and reject paint edits', () => {
-  const frame = { type: 'frame', id: 'frame', x: 0, y: 0, width: 200, height: 100, children: [node] };
+test('frames start transparent and can paint each surface while preserving descendants and clipping', () => {
+  const frame = freeze({ type: 'frame', id: 'frame', x: 0, y: 0, width: 200, height: 100,
+    clipContent: true, cornerRadius: 12, children: [structuredClone(node)] });
   for (const target of ['fill', 'stroke', 'shadow']) {
     assert.equal(getPaint(frame, target), undefined);
     assert.equal(isPaintEnabled(frame, target), false);
-    assert.equal(setAppearance(frame, { kind: 'enabled', target, enabled: true }), frame);
     assert.equal(setAppearance(frame, { kind: 'color', target, stop: 0, color: colors[0] }), frame);
+    const enabled = setAppearance(frame, { kind: 'enabled', target, enabled: true });
+    const painted = setAppearance(enabled, { kind: 'color', target, stop: 0, color: colors[0] });
+    assert.equal(isPaintEnabled(painted, target), true);
+    assert.deepEqual(getPaintColor(painted, target), colors[0]);
+    assert.equal(painted.children, frame.children);
+    assert.equal(painted.clipContent, true);
+    assert.equal(painted.cornerRadius, 12);
+    const hidden = setAppearance(painted, { kind: 'enabled', target, enabled: false });
+    assert.equal(isPaintEnabled(hidden, target), false);
+    assert.deepEqual(getPaintColor(hidden, target), colors[0]);
   }
   assert.equal(setAppearance(frame, { kind: 'strokeWidth', width: 5 }), frame);
 });
@@ -102,6 +112,32 @@ test('image fills retain their asset on resize and when switching to a color pai
   assert.equal(getPaintOpacity(changed, 'fill'), 25);
   const restored = setAppearance({ ...original, fillAlternate: gradient }, { kind: 'paintMode', target: 'fill', mode: 'linear-gradient' });
   assert.equal(restored.fill, gradient);
+});
+
+test('image framing belongs to the rectangle and honors centered cover defaults', () => {
+  const original = freeze({ ...node, fill: { type: 'image', assetId: 'art', opacity: 0.4 } });
+  const fit = { kind: 'imageFit', target: 'fill', fit: 'contain' };
+  const align = { kind: 'imagePosition', target: 'fill', position: { x: 0.25, y: 1 } };
+  const center = { ...align, position: { x: 0.5, y: 0.5 } };
+  const cover = { ...fit, fit: 'cover' };
+  assert.equal(setAppearance(original, center), original);
+  assert.equal(setAppearance(original, cover), original);
+  const placed = setAppearance(setAppearance(original, fit), align);
+  assert.deepEqual(placed.fill, { ...original.fill, fit: 'contain', position: align.position });
+  assert.notEqual(placed.fill.position, align.position);
+  assert.equal(setAppearance(placed, align), placed);
+  assert.deepEqual(setAppearance(setAppearance(placed, cover), center).fill, original.fill);
+  assert.equal(resizeNodeGeometry(placed, 80, 240).fill, placed.fill);
+  assert.deepEqual(setAppearance(placed, { kind: 'imageSource', target: 'fill', assetId: 'new' }).fill,
+    { ...placed.fill, assetId: 'new' });
+  assert.equal(setAppearance(node, align), node);
+  const disabled = { ...placed, fillEnabled: false };
+  assert.equal(setAppearance(disabled, cover), disabled);
+  for (const invalid of [{ ...fit, fit: 'stretch' }, { ...fit, target: 'stroke' },
+    { ...align, position: { x: NaN, y: 0 } }, { ...align, position: { x: 0.5, y: 1.1 } }]) {
+    assert.equal(isValidAppearanceChange(invalid), false);
+    assert.equal(setAppearance(original, invalid), original);
+  }
 });
 
 test('choosing or replacing an image preserves fill opacity, the previous paint and geometry', () => {

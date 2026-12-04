@@ -488,10 +488,11 @@ test('selecting an image fill previews its asset and keeps opacity and visibilit
   assert.deepEqual(editor.scene.children[0].fill, fill);
 });
 
-test('choose and replace an image on one rectangle, with independent undo and retained opacity', async (t) => {
+for (const type of ['rect', 'frame']) test(`choose and replace an image on a ${type}, retaining opacity and placement through undo`, async (t) => {
   const original = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 } };
-  const shared = { type: 'image', assetId: 'cover', opacity: 0.65 };
-  const nodes = orderingShapes('abc').map((node) => ({ ...node, fill: node.id === 'a' ? original : shared }));
+  const shared = { type: 'image', assetId: 'cover', opacity: 0.65, fit: 'contain', position: { x: 1, y: 0 } };
+  const nodes = orderingShapes('abc').map((node) => ({ ...node, type, ...(type === 'frame' ? { children: [] } : {}),
+    fill: node.id === 'a' ? original : shared }));
   const imports = [];
   const { editor, element, key } = setup(t, nodes, false, undefined, {
     async importImage(file) { imports.push(file.name); return `import-${imports.length}`; },
@@ -527,13 +528,69 @@ test('choose and replace an image on one rectangle, with independent undo and re
   assert.equal(preview.fill.assetId, shared.assetId);
   await choose('editor-paint-picker-replace', 'second.png');
   assert.deepEqual(imports, ['first.png', 'second.png']);
-  assert.deepEqual(fill('b'), { type: 'image', assetId: 'import-2', opacity: 0.65 });
+  assert.deepEqual(fill('b'), { ...shared, assetId: 'import-2' });
   assert.deepEqual(fill('c'), shared);
   key('keydown', 'z', { metaKey: true });
   assert.deepEqual(fill('b'), shared);
   key('keydown', 'z', { metaKey: true, shiftKey: true });
   assert.equal(fill('b').assetId, 'import-2');
   assert.deepEqual(fill('c'), shared);
+});
+
+test('image placement follows rectangle and frame bounds, previews independently, and commits as one undo step', (t) => {
+  const original = { type: 'image', assetId: 'cover', opacity: 0.8 };
+  const [a, b] = orderingShapes('ab');
+  const nodes = [{ ...a, fill: original, width: 264, height: 88 },
+    { ...b, type: 'frame', children: [], fill: original, width: 88, height: 264 }];
+  const { editor, element, key } = setup(t, nodes);
+  const click = (id) => emit(element(id), 'click');
+  const choose = (choice) => click(`editor-paint-picker-${choice}`);
+  const pressed = (choice) => element(`editor-paint-picker-${choice}`).attributes.get('aria-pressed') === 'true';
+  const select = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
+  const fill = (id) => findNode(editor.scene, id).fill;
+  const preview = () => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((r) => r.id === 'ui-paint-picker-image-preview');
+  select('a');
+  click('editor-fill-paint');
+  assert.ok(pressed('cover') && pressed('position-center'), 'legacy image is centered and fills its rectangle');
+  assert.ok(Math.abs(preview().width / preview().height - 3) < 1e-6);
+  choose('contain');
+  choose('position-bottom-left');
+  const placed = { ...original, fit: 'contain', position: { x: 0, y: 1 } };
+  assert.deepEqual(fill('a'), placed);
+  assert.deepEqual(preview().fill, placed);
+  assert.deepEqual(fill('b'), original);
+  assert.ok(pressed('contain') && pressed('position-bottom-left'));
+  click('editor-color-picker-done');
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(fill('a'), original);
+  assert.ok(element('editor-undo').disabled, 'mode and alignment were recorded together');
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.deepEqual(fill('a'), placed);
+
+  select('b');
+  click('editor-fill-paint');
+  assert.ok(Math.abs(preview().width / preview().height - 1 / 3) < 1e-6);
+  choose('contain');
+  choose('position-top-right');
+  choose('cover');
+  assert.deepEqual(fill('b').position, { x: 1, y: 0 }, 'alignment is retained when switching sizing');
+  assert.ok(pressed('cover') && pressed('position-top-right'));
+  key('keydown', 'Escape');
+  assert.deepEqual(fill('b'), original);
+  assert.deepEqual(fill('a'), placed);
+});
+
+test('returning to explicit centered Fill leaves the image and undo history intact', (t) => {
+  const fill = { type: 'image', assetId: 'cover', fit: 'cover', position: { x: 0.5, y: 0.5 } };
+  const { editor, element } = setup(t, [{ ...orderingShapes('a')[0], fill }]);
+  emit(element('editor-layers').children[0], 'click');
+  emit(element('editor-fill-paint'), 'click');
+  for (const choice of ['contain', 'position-top', 'cover', 'position-center']) {
+    emit(element(`editor-paint-picker-${choice}`), 'click');
+  }
+  emit(element('editor-color-picker-done'), 'click');
+  assert.deepEqual(findNode(editor.scene, 'a').fill, fill);
+  assert.equal(element('editor-undo').disabled, true);
 });
 
 test('cancelled, unreadable, and stale image selections leave the scene and history intact', async (t) => {
@@ -2446,7 +2503,7 @@ test('nested layer selection resolves canvas outlines and inspector edits throug
   assert.equal(surface.dataset.selectedId, parent.id, 'a selected descendant is covered by its selected frame');
   assert.equal(surface.dataset.selectedCount, '1');
   for (const id of ['editor-fill-toggle', 'editor-fill-paint', 'editor-stroke-toggle', 'editor-shadow-toggle']) {
-    assert.equal(element(id).hidden, true, `${id} is absent from frame properties`);
+    assert.equal(element(id).hidden, false, `${id} is available for the selected frame`);
   }
   const beforeChild = structuredClone(editor.scene.children[0].children[0]);
   const width = element('editor-property-width');
@@ -2516,6 +2573,37 @@ test('a frame remembers its radius and records one history step for each checkbo
   select('a');
   assert.equal(clip.hidden, true);
   assert.equal(clip.disabled, true);
+});
+
+test('frame stroke and shadow edits round trip in history independently of children', (t) => {
+  const { editor, element, key, select } = treeFixture(t);
+  select('frame');
+  const frame = () => findNode(editor.scene, 'frame');
+  const children = structuredClone(frame().children);
+  const focus = (id) => { const input = element(id); input.focus(); return input; };
+  changeCheckbox(focus('editor-stroke-toggle'), true);
+  const width = focus('editor-stroke-width');
+  width.value = '6'; emit(width, 'input'); emit(width, 'keydown', { key: 'Enter' });
+  emit(focus('editor-stroke-paint'), 'click');
+  emit(element('editor-paint-picker-linear'), 'click');
+  emit(element('editor-color-picker-done'), 'click');
+  assert.equal(frame().stroke.width, 6);
+  assert.equal(frame().stroke.paint.type, 'linear-gradient');
+  assert.equal(frame().fill, undefined);
+  changeCheckbox(focus('editor-shadow-toggle'), true);
+  const blur = focus('editor-shadow-blur');
+  blur.value = '20'; emit(blur, 'input');
+  assert.equal(frame().dropShadow.blur, 20);
+  emit(blur, 'keydown', { key: 'Escape' });
+  assert.equal(frame().dropShadow.blur, 12);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(frame().dropShadow, undefined);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(frame().stroke.paint.type, 'solid');
+  assert.equal(frame().stroke.width, 6);
+  key('keydown', 'z', { metaKey: true, shiftKey: true });
+  assert.equal(frame().stroke.paint.type, 'linear-gradient');
+  assert.deepEqual(frame().children, children);
 });
 
 test('nested text editing places the native input in world coordinates and retains its parent', (t) => {

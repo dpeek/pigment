@@ -10,15 +10,16 @@ beneath its text and icons. The controls are editable artwork.
 The player opens centered in the full canvas with a 24 px inset. Layers and Properties float over it.
 The outer **Afterglow** frame clips the page to 24 px corners. It opens expanded in
 Layers, with the artwork, track list, and player frames collapsed. Double-click a
-frame to edit its contents, or expand it in Layers.
-The editor supports rectangles, text, and icons from the shared catalogue.
+frame to edit its contents, or expand it in Layers. Select **Album artwork** and
+open its Fill picker to replace or reposition the cover.
+The editor supports frames, rectangles, text, and icons from the shared catalogue.
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
 
 Open `/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
 card, pill, or orb across the colorful artwork to see the background bend through it.
-Choose **Glass** in a rectangle's Fill or Stroke picker to apply the same paint to
-your own shapes. The color controls its tint; opacity fades the whole effect.
+To apply the effect to your own rectangle or frame, choose **Glass** in its
+Fill or Stroke picker. The color controls its tint and opacity fades the whole effect.
 The demo uses actual scene pixels behind each shape, with a clear center, a broad
 bend and narrow rolled bevel, RGB dispersion, and white surface reflections.
 The optics take inspiration from [liquidGL](https://github.com/naughtyduk/liquidGL);
@@ -87,9 +88,11 @@ the selection; drag empty space to marquee-select, holding Shift to add. Draggin
 selected anchors moves them together with their attached handles, preserving their
 spacing. Arrow keys nudge the selection
 (Shift for 10 units, Alt or Snap off for 0.1 units). Hold **Space** and drag to pan,
-or use the wheel/trackpad; **Shift+wheel** pans horizontally. Pinch or **Ctrl/⌘+wheel**
-zooms around the pointer. The top-right glass zoom toolbar uses the same animated
-controls as the editor, from **10% to 800%**; **100%** is the fitted artboard size.
+or use the wheel/trackpad; **Shift+wheel** pans horizontally. On a touchscreen, pinch
+to zoom around the midpoint of your fingers, or drag both fingers in the same direction
+to pan. A trackpad pinch or **Ctrl/⌘+wheel** zooms around the pointer. The top-right
+glass zoom toolbar uses the same animated controls as the editor, from **10% to 800%**.
+**100%** is the fitted artboard size.
 Click the percentage to reset zoom while preserving the panned center. Camera changes
 leave path selection and undo history intact; opening another icon starts from its fitted view.
 
@@ -276,8 +279,9 @@ run `npm run fonts:build` with `uv` installed. Use `npm run fonts:build -- --che
 to verify the generated files. See the [font assets and licenses](public/fonts/README.md).
 
 Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
-either direction. **Shift+wheel** scrolls horizontally. Pinch or **Ctrl/⌘+wheel**
-zooms around the pointer, from 10% to 800%. The glass zoom toolbar in the top-right
+either direction. **Shift+wheel** scrolls horizontally. On a touchscreen, pinch the
+canvas to zoom from 10% to 800%, or drag two fingers in the same direction to pan. A trackpad
+pinch or **Ctrl/⌘+wheel** zooms around the pointer. The glass zoom toolbar in the top-right
 corner shows the current percentage. **−** and **+** step through
 zoom levels around the canvas center; click the percentage to return to **100%**.
 Toolbar zooms ease over 180 ms using the shared motion system, with immediate changes
@@ -437,7 +441,7 @@ kept as one undo step. A release outside the interaction surface can still suppl
 the final position; a later hover after a missed release never continues the drag.
 **Escape** or **Undo** during a drag explicitly cancels that in-progress edit.
 
-Select a rectangle to reveal compact geometry fields in the separate Properties panel.
+Select a rectangle or frame to reveal compact geometry fields in the separate Properties panel.
 **X** and **Y** share the first row, **W** and **H** the second, and **Rotation** and **Radius** the third.
 The Rotation and Radius fields have inset icons. Click a value to type,
 use **Tab** to move through fields, and press **Enter**
@@ -473,7 +477,7 @@ fill or a white, 2-unit stroke. Tab and Shift+Tab scroll each focused field into
 view when the Properties panel is shorter than its contents. The panel keeps its
 scroll position separately from document history.
 
-Enable **Drop shadow** below Stroke to cast a shadow from the selected rectangle's
+Enable **Drop shadow** below Stroke to cast a shadow from the selected shape's
 fill and stroke. Click the swatch to change its color, or edit opacity, X and Y
 offsets, and blur. The default is black at 32% opacity, 4 units down, with 12
 units of blur. Offsets and blur use the shape's local units and follow its
@@ -485,11 +489,17 @@ the selected stop uses the same inline saturation/brightness, hue, and opacity c
 as a solid paint. Editing one stop preserves the other and the gradient's coordinates.
 Keyboard focus exposes buttons and native range controls for the same actions.
 
-For a rectangle, choose **Image** in the Fill picker and select a local image file.
+For a rectangle or frame, choose **Image** in the Fill picker and select a local image file.
 Click an existing image fill to preview it and choose **Replace image…**. Importing
 preserves fill opacity and commits one undo step. Each replacement affects only the
-selected rectangle, even when other rectangles use the same artwork. Images use a
-centered cover crop and stay available to Undo and Redo for the editor session.
+selected layer, even when other layers use the same artwork. Images stay
+available to Undo and Redo for the editor session.
+
+In the image picker, **Fill** covers the shape and crops any overflow.
+**Fit** shows the whole image and leaves any extra space transparent. The nine
+positions control which part to keep when cropping, or where the image sits in
+the extra space. The preview uses the shape's proportions. Image fills default
+to centered Fill and keep their placement when the shape is resized or the image is replaced.
 
 Each shape remembers its previous paint separately for Fill and Stroke. Switching
 directly back to a Solid, Linear, or Glass paint restores those settings, including gradient direction and stop alpha;
@@ -626,8 +636,10 @@ Left/Right collapses, expands, or navigates between parents and children.
 Double-click a frame on the canvas to edit inside it, or select a child in Layers.
 New shapes are created in the frame being edited. **Escape** returns to its parent.
 Moving or rotating a frame carries its contents. Resizing changes its fixed bounds.
-Enable **Clip content** in Properties to crop all descendants to those bounds, and
-use **Corner radius** to round the crop in local CSS pixels. Nested frames apply
+In Properties, **Fill** paints behind the children, **Stroke** draws an inset border
+over them, and **Drop shadow** casts from the frame's own fill and stroke.
+**Corner radius** rounds that outline. Enable **Clip content** to crop descendants
+to the same outline. The frame's shadow can extend outside its own clip. Nested frames apply
 their clips in order. Clipped portions are excluded from canvas picking, and
 the Layers panel still gives access to every child. New frames start with clipping
 off and retain their radius when clipping is toggled. Duplicate creates a complete
@@ -776,7 +788,7 @@ The fragment shader reduces visible bands in gradients and soft shadows with
 ordered dithering. An 8×8 pattern of physical pixels mixes neighboring color
 levels to approximate intermediate shades. The pattern stays fixed between frames.
 
-To fill a rectangle with an image, register a decoded bitmap under an asset ID
+To fill a rectangle or frame with an image, register a decoded bitmap under an asset ID
 and reference that ID in the scene. This example uses an image `File` named `file`.
 
 ```ts
@@ -790,14 +802,16 @@ rect.fill = { type: 'image', assetId: 'album-cover', opacity: 1 };
 renderer.render(scene);
 ```
 
-The image scales uniformly to cover the rectangle and crops equally on opposite
-sides. Resizing updates the crop. Rotation and zoom carry the image with the shape.
-Opacity defaults to 1 and multiplies the image's own alpha. All rectangles with
+Images scale uniformly. The optional `fit` field accepts `'cover'` (the default)
+or `'contain'`. A normalized `position` aligns the image along each axis,
+from `{ x: 0, y: 0 }` at the top left to `{ x: 1, y: 1 }` at the bottom right.
+Both axes default to 0.5. Rotation and zoom carry the image with the shape.
+Opacity defaults to 1 and multiplies the image's own alpha. All layers with
 the same ID share one upload. Registering a new bitmap under that ID replaces it
 on the next render. `renderer.removeImage('album-cover')` releases its texture
 and makes that fill transparent on the next render.
 
-Rectangles can also have an inset solid, gradient, or glass stroke.
+Rectangles and frames can also have an inset solid, gradient, or glass stroke.
 
 ```ts
 stroke: {

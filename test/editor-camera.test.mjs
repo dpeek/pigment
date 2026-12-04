@@ -264,6 +264,93 @@ test('Ctrl-wheel zoom anchors the document point while ordinary and Shift wheels
   assert.equal(view.state.canUndo, false);
 });
 
+test('pinching a shape rolls back its drag and keeps the world point under the moving midpoint', (t) => {
+  const { editor, view, pointer } = fixture(t);
+  const first = { pointerType: 'touch', pointerId: 1 };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  pointer('pointerdown', 180, 160, first);
+  pointer('pointermove', 200, 160, first);
+  assert.notDeepEqual(editor.scene, initialScene);
+  pointer('pointerdown', 400, 160, second);
+  assert.equal(view.state.gesture, 'pinch');
+  pointer('pointermove', 600, 160, second);
+  assert.deepEqual(editor.camera, { x: -200, y: -160, zoom: 2 });
+  assert.deepEqual(screenToWorld(editor.camera, { x: 400, y: 160 }), { x: 300, y: 160 });
+  assert.deepEqual(editor.scene, initialScene);
+  assert.deepEqual(view.selectedIds, []);
+  assert.equal(view.state.canUndo, false);
+  pointer('pointerup', 600, 160, second);
+  pointer('pointermove', 220, 180, first);
+  pointer('pointerup', 220, 180, first);
+  assert.equal(view.state.gesture, null);
+  assert.deepEqual(view.selectedIds, []);
+  assert.deepEqual(editor.scene, initialScene);
+  pointer('pointerdown', 200, 160, first);
+  pointer('pointerup', 200, 160, first);
+  assert.deepEqual(view.selectedIds, ['shape']);
+});
+
+test('pinching during rectangle placement preserves the tool and leaves no new shape or undo step', (t) => {
+  const { editor, view, pointer } = fixture(t);
+  view.actions.setTool('rectangle');
+  const first = { pointerType: 'touch' };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  pointer('pointerdown', 400, 400, first);
+  pointer('pointermove', 450, 450, first);
+  assert.equal(editor.scene.children.length, 2);
+  pointer('pointerdown', 550, 450, second);
+  pointer('pointermove', 500, 450, second);
+  assert.equal(editor.camera.zoom, 0.5);
+  pointer('pointerup', 450, 450, first);
+  pointer('pointerup', 500, 450, second);
+  assert.deepEqual(editor.scene, initialScene);
+  assert.equal(view.state.tool, 'rectangle');
+  assert.equal(view.state.canUndo, false);
+});
+
+test('a second touch on editor chrome leaves the first touch in control of its drag', (t) => {
+  const { editor, view, pointer } = fixture(t);
+  view.hitUi = ({ x }) => x > 500;
+  const first = { pointerType: 'touch' };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  pointer('pointerdown', 200, 160, first);
+  pointer('pointerdown', 600, 160, second);
+  pointer('pointermove', 700, 160, second);
+  pointer('pointerup', 700, 160, second);
+  assert.equal(view.state.gesture, 'move');
+  pointer('pointerup', 250, 180, first);
+  assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
+  assert.notDeepEqual(editor.scene, initialScene);
+  assert.equal(view.state.canUndo, true);
+});
+
+test('clamped pinch keeps its focal point and switching screens releases both touches', (t) => {
+  const { editor, view, surface, pointer } = fixture(t);
+  const first = { pointerType: 'touch', pointerId: 1 };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  pointer('pointerdown', 450, 300, first);
+  pointer('pointerdown', 550, 300, second);
+  for (const [right, zoom] of [[1450, MAX_ZOOM], [451, MIN_ZOOM]]) {
+    pointer('pointermove', right, 300, second);
+    assert.equal(editor.camera.zoom, zoom);
+    assert.deepEqual(screenToWorld(editor.camera, { x: (450 + right) / 2, y: 300 }), { x: 500, y: 300 });
+  }
+  const displayed = { ...editor.camera };
+  editor.setActive(false);
+  assert.equal(surface.captures.size, 0);
+  pointer('pointerup', 450, 300, first);
+  pointer('pointerup', 550, 300, second);
+  editor.setActive(true);
+  assert.deepEqual(editor.camera, displayed);
+  assert.equal(view.state.gesture, null);
+  const x = displayed.x + 200 * displayed.zoom;
+  const y = displayed.y + 160 * displayed.zoom;
+  pointer('pointerdown', x, y, first);
+  pointer('pointerup', x, y, first);
+  assert.deepEqual(view.selectedIds, ['shape']);
+  assert.equal(view.state.canUndo, false);
+});
+
 test('zoom actions step from arbitrary wheel magnification through presets and keep the canvas center fixed', (t) => {
   const { editor, view, surface, wheel } = fixture(t);
   const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };

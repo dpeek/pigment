@@ -1,14 +1,20 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import type { RectFill } from '../core/paint.ts';
+import type { ImageFit, RectFill } from '../core/paint.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { appContentBounds } from '../app-layout.ts';
 import { colorTokenIds } from '../theme.ts';
 import type { ColorTokenId } from '../theme.ts';
 
-export type ColorPickerPart = 'solid' | 'linear' | 'glass' | 'image' | 'replace' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel' | `swatch:${ColorTokenId}`;
+const positionNames = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'] as const;
+export const imagePositions = positionNames.map((name, index) => ({
+  part: `position-${name}` as const, label: name.replace('-', ' '),
+  position: { x: (index % 3) / 2, y: Math.floor(index / 3) / 2 },
+}));
+export type ImagePlacementPart = ImageFit | typeof imagePositions[number]['part'];
+export type ColorPickerPart = 'solid' | 'linear' | 'glass' | 'image' | 'replace' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel' | ImagePlacementPart | `swatch:${ColorTokenId}`;
 export type ColorPickerToolbarBounds = { top: number; bottomPanels: readonly Rect[] };
-export type ColorPickerLayoutOptions = { solidOnly?: boolean; allowImage?: boolean; imageError?: boolean; toolbars?: ColorPickerToolbarBounds };
+export type ColorPickerLayoutOptions = { solidOnly?: boolean; allowImage?: boolean; imagePlacement?: boolean; imageError?: boolean; toolbars?: ColorPickerToolbarBounds };
 export type ColorPickerLayout = {
   panel: Rect;
   header: Rect;
@@ -17,6 +23,10 @@ export type ColorPickerLayout = {
   glass?: Rect;
   image?: Rect;
   error?: Rect;
+  placement?: {
+    sizingLabel: Rect; alignmentLabel: Rect; grid: Rect;
+    controls: { part: ImagePlacementPart; bounds: Rect }[];
+  };
   gradient?: Rect;
   start?: Rect;
   end?: Rect;
@@ -29,7 +39,8 @@ export type ColorPickerLayout = {
   | { preview?: never; replace?: never; sv: Rect; hue: Rect; alpha: Rect; swatchLabel: Rect }
 );
 
-function pickerContent(mode: RectFill['type'], scale: number, padding: number, doneWidth: number, options: ColorPickerLayoutOptions, colorAreaHeight = 156, swatchGap = 4) {
+function pickerContent(mode: RectFill['type'], scale: number, padding: number, doneWidth: number, options: ColorPickerLayoutOptions, colorAreaHeight = 156, swatchGap = 4, innerWidth = 220) {
+  const action = (id: string) => box(id, { width: 'fill', height: 28 * scale });
   return column([
     box('header', { width: 'fill', height: 32 * scale }),
     column([
@@ -48,7 +59,17 @@ function pickerContent(mode: RectFill['type'], scale: number, padding: number, d
       ], { width: 'fill', gap: 8 * scale })] : []),
       ...(mode === 'image' ? [
         box('preview', { width: 'fill', height: 'fill', intrinsic: { width: 220, height: colorAreaHeight } }),
-        box('replace', { width: 'fill', height: 28 * scale }),
+        options.imagePlacement ? row([
+          column([
+            box('sizing-label', { width: 'fill', height: 16 * scale }),
+            row([action('cover'), action('contain')], { width: 'fill', gap: swatchGap }),
+            action('replace'),
+          ], { width: 'fill', gap: 6 * scale }),
+          column([
+            box('alignment-label', { width: 'fill', height: 16 * scale }),
+            box('alignment-grid', { width: 'fill', height: Math.min(72 * scale, innerWidth * 0.4) }),
+          ], { width: Math.min(72 * scale, innerWidth * 0.4), gap: 6 * scale }),
+        ], { width: 'fill', gap: Math.min(12 * scale, innerWidth * 0.1) }) : action('replace'),
       ] : [
         box('sv', { width: 'fill', height: 'fill', intrinsic: { width: 220, height: colorAreaHeight } }),
         box('hue', { width: 'fill', height: 16 * scale }),
@@ -108,13 +129,28 @@ export function layoutColorPicker(viewportWidth: number, viewportHeight: number,
   const padding = Math.min(12, width / 2);
   const innerWidth = Math.max(0, width - padding * 2);
   const swatchGap = Math.min(4 * scale, innerWidth / (colorTokenIds.length * 2));
-  const content = layout(pickerContent(mode, scale, padding, Math.min(56, innerWidth), options, 156, swatchGap), panel);
+  const content = layout(pickerContent(mode, scale, padding, Math.min(56, innerWidth), options, 156, swatchGap, innerWidth), panel);
   const bounds = (id: string) => findLayout(content, id).bounds;
+  let placement: ColorPickerLayout['placement'];
+  if (mode === 'image' && options.imagePlacement) {
+    const grid = bounds('alignment-grid');
+    const width = grid.width / 3, height = grid.height / 3;
+    placement = {
+      sizingLabel: bounds('sizing-label'), alignmentLabel: bounds('alignment-label'), grid,
+      controls: [
+        { part: 'cover', bounds: bounds('cover') }, { part: 'contain', bounds: bounds('contain') },
+        ...imagePositions.map(({ part }, i) => ({ part, bounds: {
+          x: grid.x + (i % 3) * width, y: grid.y + Math.floor(i / 3) * height, width, height,
+        } })),
+      ],
+    };
+  }
   return {
     panel, scale, header: bounds('header'),
     ...(!solidOnly ? { solid: bounds('solid'), linear: bounds('linear'), glass: bounds('glass') } : {}),
     ...(!solidOnly && options.allowImage ? { image: bounds('image') } : {}),
     ...(options.imageError ? { error: bounds('error') } : {}),
+    ...(placement ? { placement } : {}),
     ...(!solidOnly && mode === 'linear-gradient' ? { gradient: bounds('gradient'), start: bounds('start'), end: bounds('end') } : {}),
     footer: bounds('footer'), done: bounds('done'),
     ...(mode === 'image' ? { preview: bounds('preview'), replace: bounds('replace'), swatches: [] } : {
@@ -132,6 +168,9 @@ export function pickColorPickerPart(layout: ColorPickerLayout, point: Point): Co
   }
   for (const { token, bounds } of layout.swatches) {
     if (bounds.width > 0 && bounds.height > 0 && containsFieldPoint(bounds, point)) return `swatch:${token}`;
+  }
+  for (const { part, bounds } of layout.placement?.controls ?? []) {
+    if (containsFieldPoint(bounds, point)) return part;
   }
   return 'panel';
 }

@@ -4,10 +4,11 @@ import type { Motion } from '../core/motion.ts';
 import { colorToHex, hsvToRgb, rgbToHsv } from '../core/color';
 import type { Color, Hsv } from '../core/color';
 import type { Point, Rect } from '../core/geometry';
-import type { Paint, RectFill } from '../core/paint';
+import { IMAGE_CENTER } from '../core/paint';
+import type { ImageFit, ImagePaint, ImagePosition, Paint, RectFill } from '../core/paint';
 import type { TextLabel, UiOverlay, UiRect } from '../ui';
-import { colorPickerPosition, layoutColorPicker, pickColorPickerPart } from './color-picker-layout';
-import type { ColorPickerPart, ColorPickerToolbarBounds } from './color-picker-layout';
+import { colorPickerPosition, imagePositions, layoutColorPicker, pickColorPickerPart } from './color-picker-layout';
+import type { ColorPickerPart, ColorPickerToolbarBounds, ImagePlacementPart } from './color-picker-layout';
 import { containsFieldPoint } from './numeric-field-layout';
 import { surfaceRect } from './panel';
 import { paintSwatch } from './paint-swatch';
@@ -20,16 +21,41 @@ type Slider = 'h' | 's' | 'v' | 'a';
 type Press = { pointerId: number; part: ColorPickerPart };
 const MODES = { solid: 'solid', linear: 'linear-gradient', glass: 'liquid-glass', image: 'image' } as const;
 type Mode = keyof typeof MODES;
-type Choice = Mode | 'replace' | 'start' | 'end';
+type Choice = Mode | 'replace' | 'start' | 'end' | ImagePlacementPart;
 const MODE_LABELS: Record<Mode, string> = { solid: 'Solid', linear: 'Linear', glass: 'Glass', image: 'Image' };
 export type PaintPickerChange =
   | { kind: 'paintMode'; mode: Paint['type'] }
   | { kind: 'color'; stop: 0 | 1; color: Color };
+export type ImagePlacementChange =
+  | { kind: 'imageFit'; fit: ImageFit }
+  | { kind: 'imagePosition'; position: ImagePosition };
+const placementChoices = new Map<ImagePlacementPart, ImagePlacementChange>([
+  ['cover', { kind: 'imageFit', fit: 'cover' }], ['contain', { kind: 'imageFit', fit: 'contain' }],
+  ...imagePositions.map(({ part, position }) => [part, { kind: 'imagePosition', position }] as const),
+]);
+function isPlacement(part: Choice): part is ImagePlacementPart {
+  return placementChoices.has(part as ImagePlacementPart);
+}
+function isSelectedPlacement(paint: ImagePaint, change: ImagePlacementChange): boolean {
+  if (change.kind === 'imageFit') return (paint.fit ?? 'cover') === change.fit;
+  const position = paint.position ?? IMAGE_CENTER;
+  return position.x === change.position.x && position.y === change.position.y;
+}
+
+type ImageBounds = Pick<Rect, 'width' | 'height'> & { cornerRadius?: number };
+function previewBounds(area: Rect, target?: ImageBounds): Rect & { cornerRadius: number } {
+  if (!target) return { ...area, cornerRadius: 4 };
+  const scale = target.width > 0 && target.height > 0 ? Math.min(area.width / target.width, area.height / target.height) : 0;
+  const width = target.width * scale, height = target.height * scale;
+  return { x: area.x + (area.width - width) / 2, y: area.y + (area.height - height) / 2,
+    width, height, cornerRadius: (target.cornerRadius ?? 0) * scale };
+}
 export type PaintPickerOptions = {
   motion?: Motion;
   semanticParent?: HTMLElement;
   change(change: PaintPickerChange): RectFill;
   chooseImage?(): void;
+  changeImagePlacement?(change: ImagePlacementChange): RectFill;
   close(commit: boolean): void;
   idPrefix?: string;
   solidOnly?: boolean;
@@ -59,6 +85,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   const sliders = new Map<Slider, HTMLInputElement>();
   const choices = new Map<Choice, HTMLButtonElement>();
   const swatches = new Map<ColorTokenId, HTMLButtonElement>();
+  let alignmentGroup: HTMLDivElement | undefined;
   const doneButton = document.createElement('button');
   doneButton.type = 'button';
   doneButton.textContent = 'Done';
@@ -72,6 +99,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   imageError.setAttribute('role', 'status');
   let anchor: Rect = { x: 0, y: 0, width: 0, height: 0 };
   let title = 'Paint';
+  let imageBounds: ImageBounds | undefined;
   let paint: RectFill = { type: 'solid', color: WHITE };
   let activeStop: 0 | 1 = 0;
   let hsv: Hsv = { h: 0, s: 1, v: 1 };
@@ -88,7 +116,8 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
 
   function layout() {
     return layoutColorPicker(surface.clientWidth, surface.clientHeight, anchor, paint.type,
-      { solidOnly, allowImage, imageError: !!imageError.textContent, toolbars: options.toolbarBounds?.() });
+      { solidOnly, allowImage, imagePlacement: !!options.changeImagePlacement,
+        imageError: !!imageError.textContent, toolbars: options.toolbarBounds?.() });
   }
   function currentColor(): Color { return hsvToRgb(hsv, alpha); }
   function swatchToken(part: string | undefined): ColorTokenId | undefined {
@@ -105,7 +134,20 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   }
 
   function updateChoices(): void {
+    const image = allowImage && paint.type === 'image' ? paint : undefined;
+    if (alignmentGroup) alignmentGroup.hidden = !image;
+    const activeAlignment = image && imagePositions.find(({ position }) =>
+      isSelectedPlacement(image, { kind: 'imagePosition', position }))?.part;
     for (const [key, button] of choices) {
+      if (isPlacement(key)) {
+        button.hidden = !image;
+        button.disabled = !opened || button.hidden;
+        const selected = !!image && isSelectedPlacement(image, placementChoices.get(key)!);
+        button.setAttribute('aria-pressed', String(selected));
+        if (key.startsWith('position-')) button.tabIndex = key === (activeAlignment ?? 'position-center') ? 0 : -1;
+        if (button.hidden) fills.clear(key);
+        continue;
+      }
       const visible = !solidOnly && (key === 'start' || key === 'end' ? paint.type === 'linear-gradient'
         : key === 'replace' ? allowImage && paint.type === 'image' : key !== 'image' || allowImage);
       button.hidden = !visible;
@@ -142,6 +184,14 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
   function activateChoice(choice: Choice): void {
     if (!opened || solidOnly) return;
     imageError.textContent = '';
+    if (isPlacement(choice)) {
+      if (paint.type !== 'image' || !options.changeImagePlacement) return;
+      const change = placementChoices.get(choice)!;
+      if (isSelectedPlacement(paint, change)) return;
+      const next = options.changeImagePlacement(change);
+      if (opened) { paint = next; updateChoices(); }
+      return;
+    }
     if (choice === 'image' || choice === 'replace') {
       const available = choice === 'replace' ? paint.type === 'image' : paint.type !== 'image';
       if (!allowImage || !options.chooseImage || !available) return;
@@ -202,10 +252,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     options.close(commit);
   }
 
-  for (const [key, label] of [['solid', 'Solid paint'], ['linear', 'Linear gradient paint'], ['glass', 'Liquid glass paint'],
-    ['image', 'Image paint'], ['start', 'Start stop (0%)'], ['end', 'End stop (100%)'], ['replace', 'Replace image…']] as const) {
-    if (options.solidOnly) continue;
-    if ((key === 'image' || key === 'replace') && !options.chooseImage) continue;
+  function addChoice(key: Choice, label: string, parent = semantic) {
     const button = document.createElement('button');
     button.type = 'button';
     button.id = `${choicePrefix}-${key}`;
@@ -216,7 +263,44 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     button.addEventListener('focus', () => { focused = key; }, { signal: events.signal });
     button.addEventListener('blur', () => { if (focused === key) focused = undefined; }, { signal: events.signal });
     choices.set(key, button);
-    semantic.append(button);
+    parent.append(button);
+    return button;
+  }
+  if (!options.solidOnly) {
+    for (const [key, label] of [['solid', 'Solid paint'], ['linear', 'Linear gradient paint'], ['glass', 'Liquid glass paint'],
+      ['image', 'Image paint'], ['start', 'Start stop (0%)'], ['end', 'End stop (100%)']] as const) {
+      if (key !== 'image' || options.chooseImage) addChoice(key, label);
+    }
+    if (options.changeImagePlacement) {
+      addChoice('cover', 'Fill shape');
+      addChoice('contain', 'Fit image');
+    }
+    if (options.chooseImage) addChoice('replace', 'Replace image…');
+    if (options.changeImagePlacement) {
+      alignmentGroup = document.createElement('div');
+      alignmentGroup.setAttribute('role', 'group');
+      alignmentGroup.setAttribute('aria-label', 'Image alignment');
+      semantic.append(alignmentGroup);
+      imagePositions.forEach(({ part, label }, i) => {
+        const button = addChoice(part, `Align image ${label}`, alignmentGroup);
+        button.addEventListener('keydown', (event) => {
+          if (event.ctrlKey || event.metaKey || event.altKey) return;
+          const x = i % 3, y = Math.floor(i / 3);
+          const directions: Record<string, number> = {
+            ArrowLeft: i - Math.min(x, 1), ArrowRight: i + Math.min(2 - x, 1),
+            ArrowUp: i - 3 * Math.min(y, 1), ArrowDown: i + 3 * Math.min(2 - y, 1),
+            Home: 0, End: 8,
+          };
+          const index = directions[event.key];
+          if (index === undefined) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const next = imagePositions[index].part;
+          choices.get(next)!.focus({ preventScroll: true });
+          activateChoice(next);
+        }, { signal: events.signal });
+      });
+    }
   }
 
   for (const [key, config] of Object.entries(SLIDERS) as [Slider, typeof SLIDERS[Slider]][]) {
@@ -296,13 +380,15 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
     get isOpen() { return opened; },
     get popupBounds() { return opened ? layout().panel : undefined; },
     get pointerId() { return pressed?.pointerId; },
-    open(nextPaint: RectFill, nextAnchor: Rect, nextTitle: string, mode: 'paint' | 'color' | 'rect-fill' = 'paint'): void {
+    open(nextPaint: RectFill, nextAnchor: Rect, nextTitle: string, mode: 'paint' | 'color' | 'rect-fill' = 'paint',
+      targetBounds?: ImageBounds): void {
       close();
       anchor = nextAnchor;
       title = nextTitle;
+      imageBounds = targetBounds;
       solidOnly = !!options.solidOnly || mode === 'color';
       allowImage = !solidOnly && mode === 'rect-fill' && !!options.chooseImage;
-      if (nextPaint.type === 'image' && !allowImage) throw new Error('Image paint requires a rectangle fill picker.');
+      if (nextPaint.type === 'image' && !allowImage) throw new Error('Image paint requires a rectangle or frame fill picker.');
       paint = solidOnly && nextPaint.type !== 'image'
         ? { type: 'solid', color: { ...(nextPaint.type === 'linear-gradient' ? nextPaint.colors[0] : nextPaint.color) } } : nextPaint;
       activeStop = 0;
@@ -407,11 +493,41 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         }
       }
       if (current.preview && paint.type === 'image') {
-        rectangles.push(paintSwatch('ui-paint-picker-image-preview', current.preview, paint, 4));
+        const preview = previewBounds(current.preview, imageBounds);
+        rectangles.push({ type: 'rect', id: 'ui-paint-picker-preview-surface', ...current.preview, cornerRadius: 4,
+          fill: { type: 'solid', color: themeColor('field-background') } });
+        rectangles.push(paintSwatch('ui-paint-picker-image-preview', preview, paint, preview.cornerRadius));
         rectangles.push({ type: 'rect', id: 'ui-paint-picker-replace', ...current.replace, cornerRadius: 4,
           fill: { type: 'solid', color: controlFill('replace') } });
-        labels.push({ text: 'Replace image…', font, x: current.replace.x + current.replace.width / 2,
+        labels.push({ text: fitLabel('Replace image…', current.replace.width, font), font, x: current.replace.x + current.replace.width / 2,
           y: current.replace.y + current.replace.height / 2, align: 'center', color: themeColor('text') });
+        if (current.placement) {
+          const { grid, sizingLabel, alignmentLabel, controls } = current.placement;
+          for (const [label, bounds] of [['Sizing', sizingLabel], ['Alignment', alignmentLabel]] as const) {
+            labels.push({ text: fitLabel(label, bounds.width, font), font, x: bounds.x,
+              y: bounds.y + bounds.height / 2, color: themeColor('text-muted') });
+          }
+          rectangles.push({ type: 'rect', id: 'ui-paint-picker-alignment-grid', ...grid, cornerRadius: 4,
+            fill: { type: 'solid', color: themeColor('field-background') } });
+          for (const { part, bounds } of controls) {
+            const change = placementChoices.get(part)!;
+            const selected = isSelectedPlacement(paint, change);
+            const inset = change.kind === 'imagePosition' ? Math.min(2, bounds.width / 8, bounds.height / 8) : 0;
+            rectangles.push({ type: 'rect', id: `ui-paint-picker-${part}`, x: bounds.x + inset, y: bounds.y + inset,
+              width: bounds.width - 2 * inset, height: bounds.height - 2 * inset, cornerRadius: 4,
+              fill: { type: 'solid', color: controlFill(part, selected) } });
+            const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+            if (change.kind === 'imageFit') {
+              labels.push({ text: fitLabel(part === 'cover' ? 'Fill' : 'Fit', bounds.width, font),
+                font, x, y, align: 'center', color: themeColor('text') });
+            } else {
+              const radius = Math.min(selected ? 3 : 2, bounds.width / 4, bounds.height / 4);
+              rectangles.push({ type: 'rect', id: `ui-paint-picker-${part}-dot`, x: x - radius, y: y - radius,
+                width: 2 * radius, height: 2 * radius, cornerRadius: radius,
+                fill: { type: 'solid', color: themeColor(selected ? 'text' : 'text-muted') } });
+            }
+          }
+        }
       } else if (!current.preview) {
         rectangles.push({
           type: 'rect', id: 'ui-color-picker-sv', ...current.sv, cornerRadius: 4,
@@ -467,7 +583,8 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
         : focused === 's' || focused === 'v' ? current.sv
           : focused === 'solid' || focused === 'linear' || focused === 'glass' || focused === 'image'
             || focused === 'replace' || focused === 'start' || focused === 'end' ? current[focused]
-            : current.swatches.find(({ token }) => token === swatchToken(focused))?.bounds;
+            : current.placement?.controls.find(({ part }) => part === focused)?.bounds
+              ?? current.swatches.find(({ token }) => token === swatchToken(focused))?.bounds;
       if (focusBounds) rectangles.push({ type: 'rect', id: 'ui-color-picker-focus', x: focusBounds.x - 2, y: focusBounds.y - 2,
         width: focusBounds.width + 4, height: focusBounds.height + 4, cornerRadius: 4,
         stroke: { width: 1, paint: { type: 'solid', color: themeColor('accent') } } });

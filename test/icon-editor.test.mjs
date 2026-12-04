@@ -279,6 +279,73 @@ test('icon camera pan and pointer-anchored zoom move the artboard while preview 
   assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
 });
 
+test('a mobile pinch follows both fingers and rolls back an interrupted anchor drag and its selection', (t) => {
+  const { editor, surface, drawing, anchor, pointer, selected, liveScreenPoint, click, layout } = setup(t, undefined, 390);
+  const first = { pointerType: 'touch', pointerId: 1 };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  click(liveScreenPoint(drawing.shapes[0].path[1].to));
+  const previous = selected();
+  const left = { x: anchor.x + 15, y: anchor.y };
+  const right = { x: left.x + 55, y: left.y };
+  const focus = { x: (left.x + right.x) / 2, y: left.y };
+  const local = { x: (focus.x - layout.artboard.x) / layout.scale, y: (focus.y - layout.artboard.y) / layout.scale };
+  pointer('pointerdown', anchor, first);
+  pointer('pointermove', left, first);
+  assert.notEqual(iconCatalog.select.graphic, drawing);
+  pointer('pointerdown', right, second);
+  assert.equal(iconCatalog.select.graphic, drawing);
+  assert.deepEqual(selected(), previous);
+  const end = { x: right.x + 55, y: right.y };
+  pointer('pointermove', end, second);
+  assert.equal(editor.camera.zoom, 2);
+  nearPoint(liveScreenPoint(local), { x: (left.x + end.x) / 2, y: left.y });
+  const camera = { ...editor.camera };
+  pointer('pointerup', end, second);
+  pointer('pointermove', { x: left.x, y: left.y + 38 }, first);
+  pointer('pointerup', left, first);
+  assert.deepEqual(editor.camera, camera);
+  assert.deepEqual(selected(), previous);
+  assert.equal(surface.captures.size, 0);
+  assert.equal(appearanceControl(surface, 'icon-editor-undo').hidden, true);
+});
+
+test('pinching while drawing preserves earlier pen anchors and single-touch editing resumes after release', (t) => {
+  const { editor, surface, drawing, screenPoint, liveScreenPoint, pointer, click, action, key } = setup(t, undefined, 390);
+  const first = { pointerType: 'touch', pointerId: 1 };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  action('pen');
+  click(screenPoint({ x: 6, y: 10 }), first);
+  const left = screenPoint({ x: 11, y: 10 });
+  const right = screenPoint({ x: 18, y: 10 });
+  pointer('pointerdown', left, first);
+  pointer('pointerdown', right, second);
+  pointer('pointermove', screenPoint({ x: 20, y: 10 }), second);
+  assert.ok(editor.camera.zoom > 1);
+  pointer('pointercancel', left, first);
+  pointer('pointerup', right, second);
+  assert.equal(surface.captures.size, 0);
+  click(liveScreenPoint({ x: 13, y: 15 }), first);
+  key('Enter');
+  assert.deepEqual(iconCatalog.select.graphic.shapes[drawing.shapes.length].path.map((command) => command.to),
+    [{ x: 6, y: 10 }, { x: 13, y: 15 }]);
+});
+
+test('a touch on the icon toolbar keeps its action when another finger touches the canvas', (t) => {
+  const { editor, surface, pointer, toolbarPoint, anchor } = setup(t, undefined, 390);
+  const first = { pointerType: 'touch', pointerId: 1 };
+  const second = { pointerType: 'touch', pointerId: 2, isPrimary: false };
+  const snap = toolbarPoint('snap');
+  const camera = { ...editor.camera };
+  pointer('pointerdown', snap, first);
+  pointer('pointerdown', anchor, second);
+  pointer('pointermove', { x: anchor.x + 30, y: anchor.y }, second);
+  pointer('pointerup', anchor, second);
+  pointer('pointerup', snap, first);
+  assert.deepEqual(editor.camera, camera);
+  void editor.overlay;
+  assert.equal(appearanceControl(surface, 'icon-editor-snap').attributes.get('aria-pressed'), 'false');
+});
+
 test('point drags and curve insertion use the transformed icon coordinates without recording the camera in history', (t) => {
   const { editor, drawing, wheel, liveScreenPoint, pointer, doubleClick, selected, action, rect } = setup(t);
   const originalAnchor = liveScreenPoint(drawing.shapes[0].path[0].to);

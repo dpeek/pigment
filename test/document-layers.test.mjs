@@ -32,7 +32,7 @@ test('nested frame leaves render in painter order using parent and camera transf
   assert.deepEqual(scene, before, 'render preparation leaves the document unchanged');
 });
 
-test('frame bounds never produce painted rectangles and icon culling uses the resolved transform', () => {
+test('unstyled frame bounds never produce painted rectangles and icon culling uses the resolved transform', () => {
   const icon = { type: 'icon', id: 'icon', x: 0, y: 0, width: 24, height: 24, iconId: 'select', fill };
   const scene = { background: fill, children: [
     frame('offscreen', [icon], translation(10000, 0)), frame('empty', [], translation(10, 20)),

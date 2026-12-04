@@ -2,10 +2,13 @@ import { IDENTITY, compose, invert, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
+import { IMAGE_CENTER, type RectFill } from '../core/paint';
 import type { Motion } from '../core/motion';
 import { createZoomMotion, nextZoomLevel } from '../core/zoom-motion.ts';
+import { createPinchZoom } from '../ui/pinch-zoom';
 import type { FrameClock } from '../core/frame-clock';
 import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
+import { isBoxNode } from '../scene';
 import type { IconId } from '../icons';
 import { isFontFamily, normalizeFontWeight, resolveFontFamily } from '../font';
 import type { FontFamilyId } from '../font';
@@ -96,6 +99,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   initial.children = mapNodes(initial.children, (node) => node.type === 'text' ? sizeTextNode(node) : node);
   let scene = structuredClone(initial);
   let selectedIds: string[] = [];
+  // A first touch may select a different layer before a second touch starts zooming.
+  let selectionBeforeTouch = selectedIds;
   let tool: EditorTool = 'select';
   let scopeId: string | null = null;
   let active = true;
@@ -181,7 +186,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
 
   function updateCursor(): void {
     if (!active) { surface.style.cursor = 'default'; return; }
-    if (pan) { surface.style.cursor = 'grabbing'; return; }
+    if (pan || pinch.active) { surface.style.cursor = 'grabbing'; return; }
     if (marquee) { surface.style.cursor = 'crosshair'; return; }
     // Screen-space UI owns its cursor while the pointer is over its controls.
     if (!gesture && hoverPoint && view.hitUi(hoverPoint)) return;
@@ -221,7 +226,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       canFrameSelection: canFrameSelection(scene, selectedIds),
       canUnframeSelection: canUnframeSelection(scene, selectedIds),
       tool,
-      gesture: pan ? 'pan' : marquee ? 'marquee' : gesture?.kind ?? null,
+      gesture: pinch.active ? 'pinch' : pan ? 'pan' : marquee ? 'marquee' : gesture?.kind ?? null,
       marquee: marquee?.dragged ? getDrawBounds(marquee.start, marquee.current) : undefined,
       snapGuides,
       propertyEditId: propertyEdit?.id,
@@ -259,6 +264,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     scene = replaceWorldNodes(scene, nodes);
   }
 
+  function sameFill(original: RectFill | undefined, current: RectFill | undefined): boolean {
+    if (original?.type === 'image' && current?.type === 'image') {
+      const start = original.position ?? IMAGE_CENTER;
+      const end = current.position ?? IMAGE_CENTER;
+      return original.assetId === current.assetId && (original.opacity ?? 1) === (current.opacity ?? 1)
+        && (original.fit ?? 'cover') === (current.fit ?? 'cover') && start.x === end.x && start.y === end.y;
+    }
+    return JSON.stringify(original) === JSON.stringify(current);
+  }
+
   function nodeChanged(original: SceneNode, current: SceneNode): boolean {
     const a = original.transform ?? IDENTITY;
     const b = current.transform ?? IDENTITY;
@@ -266,12 +281,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       .some((key) => Math.abs(original[key] - current[key]) > 1e-9)
       || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const).some((key) => Math.abs(a[key] - b[key]) > 1e-9)
     ) return true;
-    if (original.type === 'frame' || current.type === 'frame') {
-      return original.type !== 'frame' || current.type !== 'frame'
-        || (original.cornerRadius ?? 0) !== (current.cornerRadius ?? 0)
-        || !!original.clipContent !== !!current.clipContent;
-    }
-    if (JSON.stringify(original.fill) !== JSON.stringify(current.fill)
+    if (original.type !== current.type || !sameFill(original.fill, current.fill)
       || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
     if (original.type === 'icon' || current.type === 'icon') {
       return original.type !== 'icon' || current.type !== 'icon' || original.iconId !== current.iconId;
@@ -282,7 +292,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
         || original.fontFamily !== current.fontFamily || original.fontWeight !== current.fontWeight
         || (original.sizing ?? 'auto-width') !== (current.sizing ?? 'auto-width');
     }
-    return Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
+    return (original.type === 'frame' && current.type === 'frame' && !!original.clipContent !== !!current.clipContent)
+      || Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
       || JSON.stringify(original.stroke) !== JSON.stringify(current.stroke)
       || JSON.stringify(original.dropShadow) !== JSON.stringify(current.dropShadow)
       || JSON.stringify(original.fillAlternate) !== JSON.stringify(current.fillAlternate)
@@ -461,10 +472,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (!active) return;
     if (propertyEdit?.kind !== 'appearance' || !isValidAppearanceChange(change)) return;
     propertyEdit.imageImport?.abort();
-    // A paint editor can change both stops and modes in one session. Compose those
-    // changes, while numeric drafts keep their original opacity ratios and values.
-    const base = change.kind === 'color' || change.kind === 'paintMode' || change.kind === 'imageSource'
-      ? worldNode(propertyEdit.original.id) : propertyEdit.original;
+    // Numeric drafts use the original values, e.g. to recover the opacity ratios
+    // of a gradient after passing through zero. Compose successive picker edits.
+    const numeric = change.kind === 'opacity' || change.kind === 'strokeWidth' || change.kind === 'shadowDimension';
+    const base = numeric ? propertyEdit.original : worldNode(propertyEdit.original.id);
     if (!base) return;
     replaceNode(setAppearance(base, change));
     publish();
@@ -474,7 +485,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     const edit = propertyEdit;
     const node = selectedNode();
     if (!active || chooserSignal?.aborted || edit?.kind !== 'appearance' || edit.id !== sessionId
-      || node?.type !== 'rect' || node.id !== edit.original.id || !isPaintEnabled(node, 'fill')) return false;
+      || !isBoxNode(node) || node.id !== edit.original.id || !isPaintEnabled(node, 'fill')) return false;
     edit.imageImport?.abort();
     const request = new AbortController();
     edit.imageImport = request;
@@ -483,7 +494,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       if (!options.importImage) throw new Error('Image import is unavailable.');
       const assetId = await options.importImage(file, signal);
       const current = selectedNode();
-      if (signal.aborted || current?.type !== 'rect' || current.id !== node.id || !isPaintEnabled(current, 'fill')) {
+      if (signal.aborted || !isBoxNode(current) || current.id !== node.id || !isPaintEnabled(current, 'fill')) {
         options.removeImage?.(assetId);
         return false;
       }
@@ -794,7 +805,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }
 
   function setZoom(zoom: number): void {
-    if (!active || gesture || pan || marquee || view.hasUiPointer || view.isLayerDragging) return;
+    if (!active || pinch.active || gesture || pan || marquee || view.hasUiPointer || view.isLayerDragging) return;
     endTextEdit(true);
     endPropertyEdit(true);
     if (zoom === zoomMotion.targetZoom(camera.zoom)) return;
@@ -991,8 +1002,31 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     return true;
   }
 
+  const pinch = createPinchZoom(surface, {
+    pointFromEvent: screenPoint,
+    canStart(event, point, firstPointerId) {
+      if (!active || view.hasUiPointer || view.isLayerDragging || view.hitUi(point)) return false;
+      if (event.target instanceof Element && event.target.closest('input, textarea, button')) return false;
+      const owner = activePointer();
+      return owner === undefined || owner === firstPointerId;
+    },
+    begin() {
+      stopZoom();
+      endPan(true);
+      endGesture(false);
+      endMarquee(false);
+      selectedIds = selectionBeforeTouch;
+      hoverPoint = null;
+      view.clearUiHover();
+      publish();
+      return camera;
+    },
+    update(next) { camera = next; publish(); },
+    end() { publish(); },
+  }, events.signal);
+
   surface.addEventListener('pointerdown', (event) => {
-    if (!active) return;
+    if (!active || pinch.active) return;
     if (!event.isPrimary || event.button !== 0) return;
     const pointerId = activePointer();
     if (pointerId !== undefined) {
@@ -1013,6 +1047,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (view.handleUiPointer(event)) return;
     stopZoom();
     endPropertyEdit(true);
+    if (event.pointerType === 'touch') selectionBeforeTouch = selectedIds;
     event.preventDefault();
     surface.focus({ preventScroll: true });
     if (spaceHeld) {
@@ -1096,7 +1131,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }, { signal: events.signal });
 
   surface.addEventListener('dblclick', (event) => {
-    if (!active || textEdit || tool !== 'select' || spaceHeld || activePointer() !== undefined || event.button !== 0) return;
+    if (!active || pinch.active || textEdit || tool !== 'select' || spaceHeld || activePointer() !== undefined || event.button !== 0) return;
     const point = screenPoint(event);
     if (view.hitUi(point)) return;
     stopZoom();
@@ -1117,7 +1152,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }, { signal: events.signal });
 
   surface.addEventListener('pointermove', (event) => {
-    if (!active) return;
+    if (!active || pinch.active) return;
     const pointerId = activePointer();
     if (pointerId !== undefined) {
       if (event.pointerId !== pointerId) return;
@@ -1153,7 +1188,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }, { signal: events.signal });
 
   surface.addEventListener('pointerup', (event) => {
-    if (!active) return;
+    if (!active || pinch.active) return;
     if (finishPointer(event) || gesture || pan || marquee) return;
     hoverPoint = screenPoint(event);
     if (view.handleUiPointer(event)) updateCursor();
@@ -1181,7 +1216,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (!active) return;
     // Prevent page scrolling/zoom even when a captured edit freezes the camera.
     event.preventDefault();
-    if (gesture || pan || marquee || view.handleUiWheel(event)) return;
+    if (pinch.active || gesture || pan || marquee || view.handleUiWheel(event)) return;
     stopZoom();
     hoverPoint = screenPoint(event);
     const unitX = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
@@ -1217,7 +1252,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }, { signal: events.signal });
 
   window.addEventListener('keydown', (event) => {
-    if (!active) return;
+    if (!active || pinch.active) return;
     if (event.isComposing || event.defaultPrevented) return;
     const target = event.target;
     if (target instanceof Element && target.closest('#theme-panel,[data-theme-panel]')) return;
@@ -1361,6 +1396,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       if (active === next) return;
       active = next;
       if (!active) {
+        pinch.reset();
         stopZoom();
         // Switching screens retains the last visible preview and its one undo step.
         // Clear gesture owners before releasing capture or hiding their controls.

@@ -39,12 +39,20 @@ export type LiquidGlassPaint = {
 
 export type Paint = SolidPaint | LinearGradientPaint | LiquidGlassPaint;
 
-/** A registered image covers the rectangle, cropped about its center. */
+export type ImageFit = 'cover' | 'contain';
+export type ImagePosition = Point;
+export const IMAGE_CENTER = { x: 0.5, y: 0.5 } as const;
+
+/** Per-rectangle placement of a registered image. */
 export type ImagePaint = {
   type: 'image';
   assetId: string;
   /** Multiplies source alpha, from 0 to 1. Defaults to 1. */
   opacity?: number;
+  /** Defaults to cover. Contain leaves any unused space transparent. */
+  fit?: ImageFit;
+  /** Alignment in local rectangle axes, from top-left (0, 0) to bottom-right (1, 1). Defaults to center. */
+  position?: ImagePosition;
 };
 
 export type RectFill = Paint | ImagePaint;

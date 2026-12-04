@@ -169,6 +169,18 @@ fn rectangleColor(input: VertexOutput, fill: vec4f, stroke: vec4f) -> vec4f {
     coverage = smoothstep(vec2f(0), vec2f(1), coverage);
   }
   let dither = canvasDither(input.position.xy);
+  if (input.checkerboard.x == -1.0 && coverage.x > 0.0) {
+    // These paints are inside their own frame clip. The clip compositor applies
+    // outer coverage once to the painted surface, children and border together.
+    coverage = vec2f(1.0, coverage.y / coverage.x);
+  }
+  if (input.checkerboard.x == -2.0) {
+    // The foreground border draws after unclipped children. Reserve its share
+    // of each edge pixel so separate source-over draws reproduce one rounded edge.
+    let borderAlpha = stroke.a * (coverage.x - coverage.y);
+    let undercoat = select((coverage.x - borderAlpha) / max(1.0 - borderAlpha, 1e-6), 1.0, coverage.x == 1.0);
+    return ditherPaint(fill, input.color0, input.color1, dither) * undercoat;
+  }
   if (blurWidth > 0.0) {
     let outerFade = coverage.x > 0.0 && coverage.x < 1.0;
     // The inner edge affects shadow opacity only where the stroke adds opacity over the fill.
@@ -193,16 +205,36 @@ fn sampleStroke(input: VertexOutput) -> vec4f {
   return sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
 }
 
+fn intervalCoverage(point: f32, length: f32, pixelWidth: f32) -> f32 {
+  return max(distanceToCoverage(-point, pixelWidth) + distanceToCoverage(point - length, pixelWidth) - 1.0, 0.0);
+}
+
 fn sampleImageFill(input: VertexOutput) -> vec4f {
   let sourceSize = vec2f(textureDimensions(imageTexture));
   let rectSize = input.shape.xy;
-  let scale = max(rectSize.x / sourceSize.x, rectSize.y / sourceSize.y);
+  let ratios = rectSize / sourceSize;
+  let contain = input.gradient.y > 0.0;
+  let scale = select(max(ratios.x, ratios.y), min(ratios.x, ratios.y), contain);
+  let imageSize = sourceSize * scale;
+  let alignment = input.gradient.zw;
+  let origin = (rectSize - imageSize) * alignment;
   // Extend the edge texels into the padded antialiasing and shadow fringe.
   let point = clamp(input.paintPoint, vec2f(0), rectSize);
-  let uv = (point - rectSize * 0.5) / (sourceSize * scale) + 0.5;
+  let uv = (point - origin) / imageSize;
   let pixel = textureSample(imageTexture, imageSampler, uv);
+  // Only the surplus axis has a letterbox. Measure image coverage within the
+  // portion of the pixel inside the rectangle (its outer AA is applied later).
+  let axis = select(1u, 0u, ratios.x > ratios.y);
+  let pos = input.paintPoint[axis];
+  let width = max(fwidth(pos), 2.0 * input.blurAndOpacity.x);
+  var coverage = 1.0;
+  if (contain && ratios.x != ratios.y) {
+    var spans = vec2f(intervalCoverage(pos - origin[axis], imageSize[axis], width), intervalCoverage(pos, rectSize[axis], width));
+    if (input.blurAndOpacity.x > 0.0) { spans = smoothstep(vec2f(0), vec2f(1), spans); }
+    coverage = min(spans.x / max(spans.y, 1e-6), 1.0);
+  }
   let rgb = select(pixel.rgb, input.color0.rgb * pixel.a, input.gradient.x > 0.0);
-  return vec4f(rgb, pixel.a) * input.color0.a;
+  return vec4f(rgb, pixel.a) * (input.color0.a * coverage);
 }
 
 @fragment
