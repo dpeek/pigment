@@ -10,8 +10,8 @@ import { resolveTextStyle, restoreTypography, snapshotTypography, updateTypograp
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createComponentNavigation } = await import('../src/screens/component-navigation.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
-const destinations = ['Typography', 'Button', 'Select', 'Accordion', 'Numeric Field'];
-const destinationIcons = ['case-sensitive', 'square-mouse-pointer', 'chevrons-up-down', 'list-collapse', 'hash'];
+const destinations = ['Typography', 'Button', 'Select', 'Select V2', 'Accordion', 'Numeric Field'];
+const destinationIcons = ['case-sensitive', 'square-mouse-pointer', 'chevrons-up-down', 'chevrons-up-down', 'list-collapse', 'hash'];
 const event = (type, extra = {}) => Object.assign(new Event(type, { cancelable: true }), extra);
 const center = (rect) => ({ clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 });
 
@@ -71,7 +71,7 @@ const wide = { x: 32, y: 74, width: 224, height: 32 };
 const compact = { x: 16, y: 74, width: 176, height: 32 };
 const popupViewport = { x: 0, y: 74, width: 390, height: 400 };
 
-test('the shared Select field and its five icon options follow the current page and keyboard selection', (t) => {
+test('the shared Select field and its icon options follow the current page and keyboard selection', (t) => {
   const { navigation, pane, selected, find, key, rect, labels, icons } = setup(t);
   navigation.update(compact, 'button', true, popupViewport);
   const picker = find('component-page-picker');
@@ -134,10 +134,10 @@ test('the page selector owns pointer, wheel and trailing clicks without reaching
   surface.dispatchEvent(wheel);
   assert.equal(wheel.defaultPrevented, true);
   assert.equal(wheels, 0);
-  const point = center(rect('component-page-picker-row-4'));
+  const point = center(rect('component-page-picker-row-3'));
   pointer('pointerdown', point, { pointerType: 'touch', pointerId: 2 });
   pointer('pointerup', point, { pointerType: 'touch', pointerId: 2 });
-  assert.deepEqual(selected, ['numeric-field']);
+  assert.deepEqual(selected, ['select-v2']);
   assert.equal(picker.attributes['aria-expanded'], 'false');
   assert.equal(document.activeElement, picker);
   const click = event('click', { ...point, detail: 1, pointerType: 'touch', pointerId: 2 });

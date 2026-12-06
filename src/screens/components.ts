@@ -9,6 +9,7 @@ import { createAccordionPreview } from './accordion-preview.ts';
 import { createButtonPreview } from './button-preview.ts';
 import { createComponentNavigation } from './component-navigation.ts';
 import type { ComponentPage } from './component-navigation.ts';
+import { createExpandingSelectPreview } from './expanding-select-preview.ts';
 import { createNumericFieldPreview } from './numeric-field-preview.ts';
 import { createSelectPreview } from './select-preview.ts';
 import { createTypographyPreview } from './typography-preview.ts';
@@ -46,6 +47,7 @@ export function createComponentsScreen(surface: HTMLElement, onPageChange?: (pag
     button: createButtonPreview(surface, viewport, motion),
     typography: createTypographyPreview(surface, viewport),
     select: createSelectPreview(surface, viewport, motion),
+    'select-v2': createExpandingSelectPreview(surface, viewport, motion),
     'numeric-field': createNumericFieldPreview(surface, viewport, motion),
     accordion: createAccordionPreview(surface, viewport, motion),
   };

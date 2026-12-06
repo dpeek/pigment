@@ -9,7 +9,9 @@ const { createComponentsScreen } = await import('../src/screens/components.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
 const { UI_SHADOWS } = await import('../src/ui.ts');
 const { snapshotTheme, restoreTheme, themeColor, updateThemeColor } = await import('../src/theme.ts');
+const { resolveListRowSize } = await import('../src/ui/list-row-layout.ts');
 const { snapshotMetrics, restoreMetrics, updateMetric } = await import('../src/ui/metrics.ts');
+const { scrollTrackWidth } = await import('../src/ui/scroll-container.ts');
 const { measureText } = await import('../src/ui/text.ts');
 const { snapshotTypography, restoreTypography, updateTypography } = await import('../src/ui/typography.ts');
 const { layoutThemeToolbar } = await import('../src/ui/theme-toolbar-layout.ts');
@@ -339,10 +341,10 @@ test('compact component menus clear theme actions in short windows and scroll to
     if (popup.height > 0) assert.ok(popup.y + popup.height <= toolbar.y,
       `${width}×${height}: the menu cannot cover the theme action toolbar`);
     key('End');
-    assert.equal(picker.getAttribute('aria-activedescendant'), 'component-page-picker-option-4');
+    assert.equal(picker.getAttribute('aria-activedescendant'), 'component-page-picker-option-5');
     if (width >= 320 && height >= 250) {
-      const last = screen.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'component-page-picker-row-4'));
-      const row = last.rectangles.find((rect) => rect.id === 'component-page-picker-row-4');
+      const last = screen.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === 'component-page-picker-row-5'));
+      const row = last.rectangles.find((rect) => rect.id === 'component-page-picker-row-5');
       assert.ok(row.y >= last.clip.y && row.y + row.height <= last.clip.y + last.clip.height,
         'keyboard navigation scrolls the final destination fully into the shortened menu');
     }
@@ -684,6 +686,262 @@ test('the live Select preview remeasures its padding and icon gaps and matches t
   screen.setPage('button');
   assert.equal(paintedRect(screen, 'button-sample-icon-default-medium').height, larger.height);
   assert.equal(paintedRect(screen, 'button-axis-columns').height, 16 + 2 * 12);
+});
+
+test('Select V2 expands around the selected label and shows it once in list order', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { screen, find, surface } = setup(t, undefined, motion);
+  screen.setPage('select-v2');
+  const trigger = find('select-v2-sample');
+  const backgroundHit = find('select-v2-sample-background-hit');
+  const list = find(trigger.getAttribute('aria-controls'));
+  const panel = () => paintedRect(screen, trigger.id);
+  const lens = () => paintedRect(screen, 'select-v2-sample-hover-lens');
+  const labels = () => screen.overlay.layers.flatMap((layer) => layer.labels).filter(({ text }) => text !== 'Select V2');
+  const fittedWidth = (text) => {
+    const { font, paddingX } = resolveListRowSize();
+    return Math.ceil(measureText(text, font) + 2 * paddingX);
+  };
+  const closed = panel();
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(list.hidden, true);
+  assert.equal(backgroundHit.hidden, true);
+  assert.equal(lens(), undefined);
+  assert.equal(closed.fill.type, 'liquid-glass');
+  assert.equal(closed.fill.profile, 'lens');
+  assert.deepEqual(screen.overlay.layers[0].icons, []);
+  assert.deepEqual(labels().map(({ text }) => text), ['Regular']);
+  assert.equal(closed.width, fittedWidth('Regular'));
+  assert.equal(trigger.getBoundingClientRect().width, closed.width);
+  const labelY = labels()[0].y;
+
+  trigger.dispatchEvent(event('click'));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(panel().height, closed.height);
+  assert.equal(panel().width, closed.width);
+  motion.sample(now = 40);
+  const part = panel();
+  const choices = screen.overlay.layers.find(({ labels }) => labels.some(({ text }) => text === 'Medium'));
+  const padding = closed.x - part.x;
+  assert.ok(padding > 0 && padding < 4);
+  assert.ok(part.y < closed.y && part.y + part.height > closed.y + closed.height);
+  assert.equal(choices.clip.y, part.y + padding);
+  assert.equal(choices.clip.y + choices.clip.height + padding, part.y + part.height);
+  assert.equal(lens().y + lens().height / 2, labelY);
+  assert.deepEqual([lens().x, lens().y, lens().width, lens().height, lens().cornerRadius],
+    [closed.x, closed.y, part.width - 2 * padding, closed.height, part.cornerRadius - padding]);
+  assert.ok(Math.abs(parseFloat(list.style.height) - choices.clip.height) < 0.001);
+  motion.sample(now = 160);
+  assert.ok(panel().height > part.height && part.height > closed.height);
+  const expanded = panel();
+  assert.ok(expanded.width > part.width && part.width > closed.width);
+  const listWidth = fittedWidth('Extra Light') + scrollTrackWidth;
+  assert.equal(lens().width, listWidth);
+  assert.equal(expanded.width, listWidth + 8);
+  assert.equal(lens().x - expanded.x, 4);
+  assert.equal(backgroundHit.getBoundingClientRect().width, expanded.width);
+  window.dispatchEvent(event('pointerdown', { composedPath: () => [backgroundHit] }));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(labels().map(({ text }) => text), ['Thin', 'Extra Light', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold']);
+  assert.equal(labels().find(({ text }) => text === 'Regular').y, labelY);
+  assert.equal(find('select-v2-sample-option-3').getAttribute('aria-selected'), 'true');
+
+  find('select-v2-sample-option-4').dispatchEvent(event('click'));
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  motion.sample(now = 200);
+  assert.ok(panel().width < expanded.width && panel().width > fittedWidth('Medium'));
+  assert.ok(panel().width - lens().width > 0 && panel().width - lens().width < 8);
+  motion.sample(now = 320);
+  const collapsed = panel();
+  assert.deepEqual([collapsed.x, collapsed.y, collapsed.height], [closed.x, closed.y, closed.height]);
+  assert.equal(collapsed.width, fittedWidth('Medium'));
+  assert.ok(collapsed.width < closed.width);
+  assert.equal(trigger.getBoundingClientRect().width, collapsed.width);
+  assert.deepEqual(labels().map(({ text }) => text), ['Medium']);
+
+  motion.setReducedMotion(true);
+  trigger.dispatchEvent(event('click'));
+  assert.deepEqual(labels().map(({ text }) => text), ['Extra Light', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extra Bold']);
+  assert.equal(labels().find(({ text }) => text === 'Medium').y, labelY);
+  assert.equal(lens().y + lens().height / 2, labelY);
+  assert.equal(lens().width, listWidth);
+  assert.equal(trigger.getAttribute('aria-activedescendant'), 'select-v2-sample-option-4');
+  window.dispatchEvent(event('pointerdown'));
+  assert.equal(list.hidden, true);
+  trigger.dispatchEvent(event('click'));
+  screen.setPage('select');
+  assert.equal(document.activeElement, surface);
+  assert.ok(paintedRect(screen, 'select-sample-text-default'));
+  screen.setPage('select-v2');
+  assert.equal(panel().height, closed.height);
+  assert.equal(trigger.textContent, 'Medium');
+  updateMetric('controlPaddingXEm', 1.5);
+  assert.equal(panel().width, fittedWidth('Medium'));
+  assert.ok(panel().width > collapsed.width);
+});
+
+test('Select V2 uses one label style and refracts rows with one moving lens', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { screen, find } = setup(t, undefined, motion);
+  screen.setPage('select-v2');
+  const trigger = find('select-v2-sample');
+  const list = find(trigger.getAttribute('aria-controls'));
+  const lensId = 'select-v2-sample-hover-lens';
+  const lens = () => paintedRect(screen, lensId);
+  const hover = (index) => list.children[index].dispatchEvent(event('pointermove', { pointerType: 'mouse' }));
+  const pill = paintedRect(screen, trigger.id);
+  trigger.dispatchEvent(event('click'));
+  motion.sample(now = 160);
+  const menu = paintedRect(screen, trigger.id);
+
+  const items = screen.overlay.layers.find(({ labels }) => labels.some(({ text }) => text === 'Regular'));
+  const row = (text) => items.labels.find((label) => label.text === text);
+  assert.ok(items.labels.every(({ font }) => font === resolveListRowSize().font));
+  assert.equal(lens().y + lens().height / 2, row('Regular').y);
+
+  hover(2);
+  motion.sample(now += 150);
+  const first = lens();
+  assert.equal(first.y + first.height / 2, row('Light').y);
+  assert.deepEqual([first.x, first.width, first.height, first.cornerRadius], [menu.x + 4, menu.width - 8, pill.height, menu.cornerRadius - 4]);
+  assert.equal(first.fill.type, 'liquid-glass');
+  assert.equal(first.fill.profile, 'lens');
+  assert.ok(first.fill.lens.zoom > 1);
+  const { layers } = screen.overlay;
+  const labelLayer = layers.findIndex(({ labels }) => labels.some(({ text }) => text === 'Regular'));
+  const lensLayer = layers.findIndex(({ rectangles }) => rectangles.some(({ id }) => id === lensId));
+  assert.ok(lensLayer > labelLayer, 'glass samples the already painted labels');
+  assert.deepEqual(layers[lensLayer].clip, layers[labelLayer].clip);
+  assert.deepEqual(layers[labelLayer].rectangles, []);
+  assert.deepEqual(first.fill.color, { r: 1, g: 1, b: 1, a: 1 });
+
+  hover(6);
+  assert.equal(lens().y, first.y);
+  motion.sample(now += 50);
+  const between = lens();
+  assert.ok(between.y > first.y && between.y + between.height / 2 < row('Bold').y);
+  hover(0);
+  assert.equal(lens().y, between.y);
+  motion.sample(now += 150);
+  assert.equal(lens().y + lens().height / 2, row('Thin').y);
+  assert.equal(list.children[3].getAttribute('aria-selected'), 'true');
+
+  list.dispatchEvent(event('pointerleave'));
+  assert.equal(lens().y + lens().height / 2, row('Thin').y);
+  motion.setReducedMotion(true);
+  trigger.dispatchEvent(event('keydown', { key: 'ArrowDown' }));
+  const moved = screen.overlay.layers.find(({ labels }) => labels.some(({ text }) => text === 'Extra Light'));
+  assert.equal(lens().y + lens().height / 2, moved.labels.find(({ text }) => text === 'Extra Light').y);
+  assert.equal(lens().y + lens().height / 2, row('Regular').y);
+  assert.equal(list.children[3].getAttribute('aria-selected'), 'true');
+});
+
+test('Select V2 slides keyboard choices through a fixed lens and hands off to pointer hover', (t) => {
+  let now = 0;
+  const motion = createMotion(() => {}, () => now);
+  const { screen, find } = setup(t, undefined, motion);
+  screen.setPage('select-v2');
+  const trigger = find('select-v2-sample');
+  const list = find(trigger.getAttribute('aria-controls'));
+  const lens = () => paintedRect(screen, 'select-v2-sample-hover-lens');
+  const panel = () => paintedRect(screen, trigger.id);
+  const lensY = () => lens().y + lens().height / 2;
+  const labelY = (text) => screen.overlay.layers.flatMap((layer) => layer.labels).find((label) => label.text === text)?.y;
+  const press = (key) => trigger.dispatchEvent(event('keydown', { key }));
+  trigger.dispatchEvent(event('click'));
+  motion.sample(now = 160);
+  const anchor = labelY('Regular');
+  const mediumStart = labelY('Medium');
+  const fullPanel = panel();
+
+  press('ArrowDown');
+  assert.equal(labelY('Medium'), mediumStart);
+  motion.sample(now += 50);
+  assert.equal(lensY(), anchor);
+  assert.ok(labelY('Medium') < mediumStart && labelY('Medium') > anchor);
+  assert.deepEqual(panel(), fullPanel);
+
+  const midSlide = labelY('Medium');
+  press('ArrowUp');
+  assert.equal(labelY('Medium'), midSlide);
+  motion.sample(now += 150);
+  assert.equal(lensY(), anchor);
+  assert.equal(labelY('Regular'), anchor);
+
+  press('Home');
+  motion.sample(now += 50);
+  const padding = lens().x - fullPanel.x;
+  assert.ok(panel().y > fullPanel.y && panel().y < lens().y - padding);
+  motion.sample(now += 100);
+  assert.equal(lensY(), anchor);
+  assert.equal(labelY('Thin'), anchor);
+  assert.equal(panel().y + padding, lens().y);
+  assert.equal(panel().y + panel().height, fullPanel.y + fullPanel.height);
+  assert.equal(list.style.clipPath, `inset(${panel().y - fullPanel.y}px 0 0px)`);
+  press('End');
+  motion.sample(now += 150);
+  assert.equal(lensY(), anchor);
+  assert.equal(labelY('Black'), anchor);
+  assert.equal(list.children[3].getAttribute('aria-selected'), 'true');
+  const endPanel = panel();
+  assert.equal(endPanel.y, fullPanel.y);
+  assert.equal(endPanel.y + endPanel.height, lens().y + lens().height + padding);
+  assert.equal(list.style.clipPath, `inset(0px 0 ${fullPanel.height - endPanel.height}px)`);
+  assert.equal(parseFloat(list.style.height), fullPanel.height - 2 * padding);
+
+  const scrollTop = list.scrollTop;
+  list.children[7].dispatchEvent(event('pointermove', { pointerType: 'mouse' }));
+  assert.equal(lensY(), anchor);
+  motion.sample(now += 150);
+  assert.equal(labelY('Black'), anchor);
+  assert.equal(list.scrollTop, scrollTop);
+  assert.equal(lensY(), labelY('Extra Bold'));
+
+  list.scrollTop -= lens().height;
+  assert.equal(panel().height, endPanel.height + lens().height);
+});
+
+test('Select V2 scrolls within its capped opening and reveals choices reached by keyboard', (t) => {
+  const { screen, find, surface } = setup(t);
+  surface.clientWidth = 390;
+  surface.clientHeight = 320;
+  screen.setPage('select-v2');
+  const trigger = find('select-v2-sample');
+  const list = find(trigger.getAttribute('aria-controls'));
+  const panel = () => paintedRect(screen, trigger.id);
+  const labels = () => screen.overlay.layers.flatMap((layer) => layer.labels).map(({ text }) => text);
+  const optionCount = list.children.filter((child) => child.getAttribute('role') === 'option').length;
+  const closedHeight = panel().height;
+  trigger.dispatchEvent(event('click'));
+  const openPanel = panel();
+  const contentHeight = optionCount * closedHeight;
+  assert.ok(openPanel.height < contentHeight);
+  assert.ok(openPanel.y >= screen.overlay.clip.y && openPanel.y + openPanel.height <= screen.overlay.clip.y + screen.overlay.clip.height);
+  assert.equal(list.style.overflowY, 'auto');
+  assert.ok(labels().includes('Light') && labels().includes('Regular') && labels().includes('Medium'));
+  assert.ok(!labels().includes('Black'));
+
+  list.scrollTop = contentHeight - parseFloat(list.style.height);
+  assert.ok(labels().includes('Black'));
+  const active = find(trigger.getAttribute('aria-activedescendant'));
+  assert.ok(labels().includes(active.textContent));
+  assert.ok(paintedRect(screen, 'select-v2-sample-hover-lens'));
+  assert.deepEqual(panel(), openPanel);
+  trigger.dispatchEvent(event('keydown', { key: 'Home' }));
+  assert.ok(labels().includes('Thin'));
+  assert.equal(list.scrollTop, 0);
+  trigger.dispatchEvent(event('keydown', { key: 'End' }));
+  assert.equal(trigger.getAttribute('aria-activedescendant'), 'select-v2-sample-option-8');
+  assert.ok(labels().includes('Black'));
+  trigger.dispatchEvent(event('keydown', { key: 'Escape' }));
+  assert.equal(panel().height, closedHeight);
+  assert.equal(trigger.textContent, 'Regular');
+  trigger.dispatchEvent(event('keydown', { key: 'End' }));
+  trigger.dispatchEvent(event('keydown', { key: 'Enter' }));
+  assert.equal(trigger.textContent, 'Black');
+  assert.equal(list.children[8].getAttribute('aria-selected'), 'true');
 });
 
 test('the last specimen can scroll clear of visible history actions and reclaim the space when they hide', (t) => {

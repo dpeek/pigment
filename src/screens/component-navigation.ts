@@ -7,12 +7,13 @@ import { createSelect } from '../ui/select.ts';
 import { positionPreviewElement } from './preview-selects.ts';
 
 export const componentPageNames = {
-  typography: 'Typography', button: 'Button', select: 'Select', accordion: 'Accordion', 'numeric-field': 'Numeric Field',
+  typography: 'Typography', button: 'Button', select: 'Select', 'select-v2': 'Select V2',
+  accordion: 'Accordion', 'numeric-field': 'Numeric Field',
 } as const;
 export type ComponentPage = keyof typeof componentPageNames;
 const pages = Object.keys(componentPageNames) as ComponentPage[];
 const pageIcons: Record<ComponentPage, IconId> = {
-  typography: 'case-sensitive', button: 'square-mouse-pointer', select: 'chevrons-up-down',
+  typography: 'case-sensitive', button: 'square-mouse-pointer', select: 'chevrons-up-down', 'select-v2': 'chevrons-up-down',
   accordion: 'list-collapse', 'numeric-field': 'hash',
 };
 
