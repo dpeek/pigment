@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 import { createMotion } from '../src/core/motion.ts';
 import { themeColor } from '../src/theme.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createScreenNavigation } = await import('../src/screen-navigation.ts');
 const { appContentBounds, layoutScreenNavigation, SCREENS } = await import('../src/app-layout.ts');
 const { snapshotMetrics, restoreMetrics, updateMetric } = await import('../src/ui/metrics.ts');

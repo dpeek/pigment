@@ -1,6 +1,6 @@
 // Pure geometry preparation, excluding GPU packing, caches and rendering.
 // Optional module path lets the same fixtures measure a preserved prior implementation.
-// node --experimental-strip-types test/slug-stroke-bench.mjs [path/to/slug-path.ts]
+// bun run bench:slug-strokes [path/to/slug-path.ts]
 import { performance } from 'node:perf_hooks';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

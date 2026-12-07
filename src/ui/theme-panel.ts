@@ -16,6 +16,7 @@ import { createNumericField } from './numeric-field.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { createSelect } from './select.ts';
 import { scrollToReveal } from './scroll-container.ts';
+import { createScrollView } from './scroll-view.ts';
 import { resolveSelectSize } from './select-layout.ts';
 import { createInteractionFills } from './interaction-fill.ts';
 import { focusRing } from './focus-ring.ts';
@@ -61,15 +62,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   sectionPopupHit.style.cssText = 'position:absolute;pointer-events:auto';
   sectionPopupHit.setAttribute('aria-hidden', 'true');
   sectionPopupHit.hidden = true;
-  rowControls.style.cssText = 'position:absolute;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:none;touch-action:pan-y;pointer-events:none';
+  rowControls.style.pointerEvents = 'none';
   rowControls.tabIndex = -1;
   rowContent.style.position = 'relative';
-  const scrollbarHit = document.createElement('div');
-  scrollbarHit.style.cssText = 'position:absolute;pointer-events:auto;touch-action:pan-y';
-  scrollbarHit.setAttribute('aria-hidden', 'true');
-  rowContent.append(scrollbarHit);
   rowControls.append(rowContent);
-  rowControls.addEventListener('scroll', refresh, { signal: events.signal });
+  const rowScroll = createScrollView(rowControls, rowContent, 'theme-scrollbar', events.signal, refresh);
   popupHit.hidden = true;
   surface.append(rowControls, sectionPopupHit, popupHit);
   const panelHits = new Map(sectionIds.map((key) => {
@@ -99,13 +96,12 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   });
   const sections = { colors: section('colors'), spacing: section('spacing'), typography: section('typography') };
   let compactContent = false;
-  const extents = new Map(sectionIds.map((key) => {
+  const sectionScrolls = new Map(sectionIds.map((key) => {
     const content = sections[key].content;
-    content.style.cssText = 'position:absolute;overflow:clip;pointer-events:none';
+    content.style.pointerEvents = 'none';
     const extent = document.createElement('div');
     content.append(extent);
-    content.addEventListener('scroll', refresh, { signal: events.signal });
-    return [key, extent] as const;
+    return [key, createScrollView(content, extent, `theme-${key}-scrollbar`, events.signal, refresh)] as const;
   }));
 
   function currentLayout() {
@@ -115,8 +111,8 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       colors: sections.colors.expanded || expansion.colors > 0 ? colorHeights : [],
       spacing: sections.spacing.expanded || expansion.spacing > 0 ? spacingHeights : [],
       typography: sections.typography.expanded || expansion.typography > 0 ? [32, selectHeight] : [],
-    }, rowControls.scrollTop, expansion, {
-      colors: sections.colors.content.scrollTop, spacing: sections.spacing.content.scrollTop, typography: sections.typography.content.scrollTop,
+    }, rowScroll.offset, expansion, {
+      colors: sectionScrolls.get('colors')!.offset, spacing: sectionScrolls.get('spacing')!.offset, typography: sectionScrolls.get('typography')!.offset,
     });
   }
   function canPerform(action: ThemeAction): boolean {
@@ -211,15 +207,15 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     if (!row) return;
     if (bodyScroll) {
       const { offset, viewport } = bodyScroll;
-      sections[section].content.scrollTop = scrollToReveal(offset, row.y - viewport.y + offset, row.height, viewport.height);
+      sectionScrolls.get(section)!.scrollTo(scrollToReveal(offset, row.y - viewport.y + offset, row.height, viewport.height));
       refresh();
       return;
     }
     // A spacing draft can grow the accordion headers above its own row.
     const { scroll } = current;
     setBounds(rowControls, scroll.viewport);
-    rowContent.style.height = `${scroll.contentHeight}px`;
-    rowControls.scrollTop = scrollToReveal(scroll.offset, row.y - scroll.viewport.y + scroll.offset, row.height, scroll.viewport.height);
+    rowScroll.update(scroll, opened ? 'scroll' : 'hidden');
+    rowScroll.scrollTo(scrollToReveal(scroll.offset, row.y - scroll.viewport.y + scroll.offset, row.height, scroll.viewport.height));
     refresh();
   }
   for (const id of colorTokenIds) {
@@ -287,20 +283,15 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     const contentBounds = (row: Rect, section: typeof colors) => ({ ...row, x: row.x - section.body.x,
       y: row.y - section.body.y + (section.bodyScroll?.offset ?? 0) });
     setBounds(rowControls, viewport);
-    scrollbarHit.hidden = !current.scroll.track;
-    if (current.scroll.track) setBounds(scrollbarHit, headerBounds(current.scroll.track));
-    rowContent.style.height = `${current.scroll.contentHeight}px`;
-    if (rowControls.scrollTop !== current.scroll.offset) rowControls.scrollTop = current.scroll.offset;
+    rowScroll.update(current.scroll, opened ? 'scroll' : 'hidden');
     surface.dataset.scrollOffset = String(current.scroll.offset);
     if (compactContent !== current.compact) {
       compactContent = current.compact;
       for (const key of sectionIds) {
         const content = sections[key].content;
         (compactContent ? surface : rowContent).append(content);
-        content.style.cssText = compactContent
-          ? 'position:absolute;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-y;pointer-events:auto'
-          : 'position:absolute;overflow:clip;pointer-events:none';
-        content.scrollTop = 0;
+        content.style.pointerEvents = compactContent ? 'auto' : 'none';
+        sectionScrolls.get(key)!.scrollTo(0);
       }
     }
     sectionPopupHit.hidden = true;
@@ -314,8 +305,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         sectionPopupHit.hidden = false;
         setBounds(sectionPopupHit, popover);
       }
-      extents.get(key)!.style.height = `${bodyScroll?.contentHeight ?? 0}px`;
-      if (bodyScroll && bodyScroll.offset !== content.scrollTop) content.scrollTop = bodyScroll.offset;
+      sectionScrolls.get(key)!.update(bodyScroll, opened && current.compact ? 'scroll' : 'clip');
     }
     const scaleRow = typography.rows[1];
     const scaleBounds = opened && scaleRow ? layoutTypographySelect(scaleRow.bounds) : undefined;
@@ -419,9 +409,9 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     const current = currentLayout();
     const key = sectionIds.find((key) => current.sections[key].popover && event.target instanceof Element &&
       (sections[key].content.contains(event.target) || event.target === sectionPopupHit));
-    const scroller = key ? sections[key].content : rowControls;
+    const scroller = key ? sectionScrolls.get(key)! : rowScroll;
     const viewport = key ? current.sections[key].body : current.scroll.viewport;
-    scroller.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1);
+    scroller.scrollTo(scroller.offset + event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.height : 1));
     refresh();
   }, { signal: events.signal, passive: false });
   function keydown(event: KeyboardEvent): void {
@@ -439,10 +429,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       event.preventDefault(); const current = currentLayout();
       const key = sectionIds.find((key) => current.sections[key].popover);
       const scroll = key ? current.sections[key].bodyScroll! : current.scroll;
-      const scroller = key ? sections[key].content : rowControls;
-      if (event.key === 'Home') scroller.scrollTop = 0;
-      else if (event.key === 'End') scroller.scrollTop = scroll.maximum;
-      else scroller.scrollTop += (event.key === 'PageUp' ? -1 : 1) * scroll.viewport.height;
+      const scroller = key ? sectionScrolls.get(key)! : rowScroll;
+      if (event.key === 'Home') scroller.scrollTo(0);
+      else if (event.key === 'End') scroller.scrollTo(scroll.maximum);
+      else scroller.scrollTo(scroller.offset + (event.key === 'PageUp' ? -1 : 1) * scroll.viewport.height);
       refresh();
     }
   }
@@ -527,13 +517,9 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
           x: label.x, y: label.y + label.height / 2, color: themeColor('text') });
         layers.push(...scale.fieldLayers({}, typography.clip));
       }
-      const thumb = current.scroll.thumb;
-      if (thumb) layers.push({ rectangles: [{ type: 'rect', id: 'theme-scrollbar', ...thumb, cornerRadius: 2, fill: { type: 'solid', color: themeColor('border') } }],
-        icons: [], labels: [], clip: current.scroll.viewport });
-      for (const key of sectionIds) {
-        const scroll = current.sections[key].bodyScroll;
-        if (scroll?.thumb) layers.push({ rectangles: [{ type: 'rect', id: `theme-${key}-scrollbar`, ...scroll.thumb,
-          cornerRadius: 2, fill: { type: 'solid', color: themeColor('border') } }], icons: [], labels: [], clip: scroll.viewport });
+      for (const scrollView of [rowScroll, ...sectionScrolls.values()]) {
+        const scrollbar = scrollView.layer();
+        if (scrollbar) layers.push(scrollbar);
       }
       return { rectangles: [], labels: [], icons: [], layers: [...layers, ...scale.popupLayers, ...uiLayers(picker.overlay)] };
     },

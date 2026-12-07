@@ -17,7 +17,7 @@ const fields = {
     hint: 'Enter pixels or clear for Auto (120% of font size).' },
 } satisfies Record<TextStyleProperty, Pick<NumericFieldOptions, 'accessibleLabel' | 'icon' | 'suffix' | 'hint'>>;
 
-type Options = Pick<NumericFieldOptions<PropertyValue>, 'labelShaper' | 'renderDraft' | 'revealOnFocus' | 'preview' | 'end'> & {
+type Options = Pick<NumericFieldOptions<PropertyValue>, 'labelShaper' | 'revealOnFocus' | 'preview' | 'end'> & {
   idPrefix: string;
   parent: HTMLElement;
   motion?: Motion;

@@ -48,7 +48,7 @@ export function createTextWorkspaceControls(surface: HTMLElement, options: Optio
     },
   }], undefined, options.motion);
   const fields = createTextPropertyFields(surface, {
-    idPrefix: 'specimen', parent: panel, labelShaper: options.labelShaper, renderDraft: true, motion: options.motion,
+    idPrefix: 'specimen', parent: panel, labelShaper: options.labelShaper, motion: options.motion,
     family: () => family,
     begin(property) {
       if (edit) return false;

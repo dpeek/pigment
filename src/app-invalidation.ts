@@ -12,7 +12,8 @@ export function observeFrameInputs(canvas: HTMLCanvasElement, invalidate: () => 
   const capture = { capture: true, passive: true, signal };
   for (const type of [
     'pointerover', 'pointerout', 'pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'lostpointercapture',
-    'click', 'dblclick', 'keydown', 'keyup', 'input', 'change', 'compositionend', 'focusin', 'focusout',
+    'click', 'dblclick', 'keydown', 'keyup', 'input', 'change', 'select', 'selectionchange',
+    'compositionstart', 'compositionupdate', 'compositionend', 'focusin', 'focusout',
     'wheel', 'scroll', 'blur', 'resize', 'pageshow',
   ]) window.addEventListener(type, invalidate, capture);
   document.addEventListener('visibilitychange', invalidate, { signal });

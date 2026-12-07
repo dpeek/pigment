@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { register } from 'node:module';
 import { Face, Font, UnicodeBuffer, shape } from 'text-shaper';
 import { AFTERGLOW_COVER_ID, scene as authored, EXAMPLE_SCENE_BOUNDS } from '../src/example-scene.ts';
 import { IDENTITY, compose, intersectRects, transformBounds, translation } from '../src/core/geometry.ts';
@@ -10,7 +9,6 @@ import { findNode, mapNodes, replaceWorldNodes, resolveScene } from '../src/edit
 import { getTextLineHeight } from '../src/text-layout.ts';
 import { reflowScene } from '../src/frame-layout.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { isIconId } = await import('../src/icons/index.ts');
 
 const inside = (outer, inner) => inner.x >= outer.x - 1e-9 && inner.y >= outer.y - 1e-9

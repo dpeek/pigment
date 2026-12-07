@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { containsFieldPoint, layoutNumericField } from '../src/ui/numeric-field-layout.ts';
 
 test('compact fields divide their background into adjacent scrub and text regions', () => {
@@ -57,7 +56,6 @@ test('a trailing scrub handle leaves a separate value region for text and the na
 });
 
 test('engine-painted drafts clip their selection and caret to the scrolled value region', async (t) => {
-  register('./raster-test-loader.mjs', import.meta.url);
   const { renderNumericField } = await import('../src/ui/numeric-field.ts');
   const canvas = globalThis.OffscreenCanvas;
   globalThis.OffscreenCanvas = class {
@@ -76,4 +74,15 @@ test('engine-painted drafts clip their selection and caret to the scrolled value
   assert.deepEqual(selected.rectangles.map(({ id, x, width }) => [id, x, width]), [['weight-selection', 126, 24]]);
   const [collapsed] = renderNumericField({ ...drawing, draft: { start: 2, end: 2, scrollLeft: 6 } }).layers;
   assert.deepEqual(collapsed.rectangles.map(({ id, x, width }) => [id, x, width]), [['weight-caret', 134, 1]]);
+  const [composing] = renderNumericField({ ...drawing, valueText: '583.25'.repeat(4),
+    draft: { start: 24, end: 24, scrollLeft: 0, composition: { start: 22, end: 24 } } }).layers;
+  const [caret, underline] = composing.rectangles;
+  assert.equal(caret.x, 195, 'the outline caret scrolls into view even if native scrolling differs');
+  assert.equal(underline.id, 'weight-composition');
+  assert.equal(underline.width, 16);
+  assert.equal(underline.x + underline.width, caret.x);
+  const [automatic] = renderNumericField({ ...drawing, valueText: '', placeholder: 'Auto',
+    draft: { start: 0, end: 0, scrollLeft: 0 } }).layers;
+  assert.equal(automatic.labels[0].text, 'Auto');
+  assert.equal(automatic.rectangles[0].x, automatic.labels[0].x);
 });

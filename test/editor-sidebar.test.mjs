@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { setMaxListeners } from 'node:events';
 import { appContentBounds } from '../src/app-layout.ts';
@@ -21,7 +20,6 @@ import { createTooltipController, renderTooltip } from '../src/ui/tooltip.ts';
 import { restoreTypography, snapshotTypography, updateTypography } from '../src/ui/typography.ts';
 import { restoreMetrics, snapshotMetrics, updateMetric } from '../src/ui/metrics.ts';
 
-register(new URL('./editor-sidebar-test-loader.mjs', import.meta.url));
 const { createEditor } = await import('../src/editor/editor.ts');
 const { iconCatalog, iconIds } = await import('../src/icons/index.ts');
 
@@ -2660,6 +2658,10 @@ test('frame layout choices, gap edits and child sizing reflow the canvas and und
 
   select(frame.id);
   choose('row');
+  const layoutIcons = () => editor.overlay.layers.flatMap(({ icons }) => icons.map(({ source }) => source));
+  assert.ok(layoutIcons().includes(iconCatalog['square-padding-horizontal']));
+  assert.ok(layoutIcons().includes(iconCatalog['square-padding-vertical']));
+  assert.ok(layoutIcons().includes(iconCatalog['gap-horizontal']));
   edit('gap', 5);
   edit('paddingX', 5);
   choose('center');
@@ -2686,6 +2688,8 @@ test('frame layout choices, gap edits and child sizing reflow the canvas and und
   assert.equal(root().children[0].width, 85);
 
   choose('column');
+  assert.ok(layoutIcons().includes(iconCatalog['gap-vertical']));
+  assert.ok(!layoutIcons().includes(iconCatalog['gap-horizontal']));
   assert.equal(root().children[0].height, 65);
   assert.equal(origins()[1].y, 170);
   const stacked = origins();
@@ -3033,10 +3037,14 @@ test('renaming an indented layer preserves its glyph and starts at the painted l
   const input = element('editor-layer-name');
   assert.ok(input);
   assert.equal(input.dataset.layerId, 'b');
-  assert.deepEqual(glyph(), beforeGlyph, 'the layer type stays visible beside the native rename field');
-  assert.equal(rowLayer().labels.some((item) => item.text === 'B'), false, 'the native draft replaces the GPU name');
+  assert.deepEqual(glyph(), beforeGlyph, 'the layer type stays visible beside the rename field');
+  input.value = 'Draft'; input.setSelectionRange(1, 3, 'forward');
+  const value = editor.overlay.layers.find((layer) => layer.rectangles.some(({ id }) => id === 'ui-layer-name-selection'));
+  assert.equal(value.labels[0].text, 'Draft');
+  assert.equal(value.labels[0].x, label.x);
+  assert.equal(rowLayer().labels.some((item) => item.text === 'B'), false, 'the active draft replaces the idle name');
   assert.ok(parseFloat(input.style.left) >= beforeGlyph.x + beforeGlyph.width);
-  assert.equal(parseFloat(input.style.left) + 5, label.x, 'the input border and padding align native text with the GPU label');
+  assert.equal(parseFloat(input.style.left) + 5, label.x, 'the invisible input retains the painted text inset');
   assert.ok(parseFloat(input.style.left) + parseFloat(input.style.width) <= rowBounds.x + rowBounds.width);
   assert.ok(rowLayer().icons.some((icon) => icon.source === iconCatalog.frame));
   assert.ok(rowLayer().icons.some((icon) => icon.source === iconCatalog['chevron-down']));
@@ -3280,12 +3288,14 @@ test('a scrolling layer list keeps its native rename field aligned and clipped t
   const startTop = parseFloat(input.style.top);
   const layout = layoutLayers(surface.clientWidth, surface.clientHeight, 26, 0);
   // Scroll outside the input, while it keeps focus and owns its draft.
-  wheel(layout.scroll.viewport.x + 3, layout.scroll.viewport.y + 80, { deltaY: 120 });
+  wheel(layout.scroll.viewport.x + 3, layout.scroll.viewport.y + 80, { deltaY: 10 });
   void editor.overlay;
   assert.ok(parseFloat(input.style.top) < startTop);
   assert.match(input.style.clipPath, /^inset\(/);
   const clippedTop = Number(input.style.clipPath.match(/^inset\(([\d.]+)px/)[1]);
   assert.ok(clippedTop > 0, 'the offscreen part of the native field cannot overlap the list heading');
+  const draft = editor.overlay.layers.find(({ labels }) => labels.some(({ text }) => text === 'Z'));
+  assert.ok(draft && draft.clip.y >= layout.rowClip.y, 'the painted draft shares the list clip');
   assert.equal(document.activeElement, input);
   assert.equal(element('editor-undo').disabled, true);
   renameKey(input, 'Escape');

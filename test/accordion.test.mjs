@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 import { createMotion } from '../src/core/motion.ts';
 import { themeColor } from '../src/theme.ts';
@@ -8,7 +7,6 @@ import { layoutAccordionPopover } from '../src/ui/accordion-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { inspectorLabelStyle, resetTypography, updateTypography } from '../src/ui/typography.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createAccordion, accordionHeaderHeight } = await import('../src/ui/accordion.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
 

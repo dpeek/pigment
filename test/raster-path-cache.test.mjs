@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { rotation, scaling } from '../src/core/geometry.ts';
 import { chevronDownGraphic } from '../src/icons/chevron-down.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createRasterRenderer } = await import('../src/raster-renderer.ts');
 
 async function mockRaster(t, pathBackend = 'canvas') {

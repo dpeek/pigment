@@ -8,8 +8,8 @@ import type { IconId } from '../icons';
 import { containsFieldPoint, fieldFitsClip, scrubNumericValue } from './numeric-field-layout.ts';
 import type { NumericFieldLayout } from './numeric-field-layout';
 import { themeColor } from '../theme.ts';
-import { measureFontBox } from '../text-metrics.ts';
-import { layoutLabel, measureText, type ShapeLabel } from './text.ts';
+import { renderInputValue, trackInputDraft, type InputDraft } from './input-value.ts';
+import { layoutLabel, type ShapeLabel } from './text.ts';
 import { uiMetrics } from './metrics.ts';
 
 const WHITE = themeColor('text');
@@ -28,8 +28,6 @@ export type NumericFieldOptions<DraftValue extends number | string = number> = {
   semanticParent?: HTMLElement;
   motion?: Motion;
   labelShaper?: () => ShapeLabel | undefined;
-  /** Use the focused native input for editing while drawing its draft and selection in the overlay. */
-  renderDraft?: boolean;
   /** A scrollable host can reveal an offscreen input before keyboard editing starts. */
   revealOnFocus?(row: Rect): void;
   hint?: string;
@@ -54,7 +52,8 @@ type NumericFieldDrawing = Pick<NumericFieldOptions, 'id' | 'label' | 'icon' | '
   fills?: InteractionFills;
   shapeLabel?: ShapeLabel;
   valueText?: string;
-  draft?: { start: number; end: number; scrollLeft: number };
+  draft?: InputDraft;
+  placeholder?: string;
 };
 
 type NumericFieldState = {
@@ -68,7 +67,7 @@ type NumericFieldState = {
 
 /** Draws both live fields and pinned examples without creating an input or taking focus. */
 export function renderNumericField(
-  { id, label, icon, cornerRadius, layout, valueText, draft, fills, viewport, shapeLabel }: NumericFieldDrawing, state: NumericFieldState = {},
+  { id, label, icon, cornerRadius, layout, valueText, draft, placeholder, fills, viewport, shapeLabel }: NumericFieldDrawing, state: NumericFieldState = {},
 ): UiOverlay {
   const labels: TextLabel[] = [], icons: UiIcon[] = [];
   const { row } = layout;
@@ -87,27 +86,10 @@ export function renderNumericField(
 
   const layers: UiLayer[] = [];
   if (valueText !== undefined) {
-    const font = fontForRole('code', 13), x = layout.value.x + 4 - (draft?.scrollLeft ?? 0);
     const color = state.disabled ? { ...WHITE, a: WHITE.a * 0.4 } : WHITE;
-    const valueLabel = layoutLabel({ text: valueText, font, x, y: cy, color }, shapeLabel);
-    const valueLayer: UiLayer = { labels: [valueLabel],
-      rectangles: [], icons: [], clip: layout.value };
-    if (focused || draft) {
-      const height = Math.min(layout.value.height, measureFontBox(font).lineHeight ?? 13);
-      const advanceAt = (offset: number) => {
-        if (offset === 0) return 0;
-        const prefix = valueText.slice(0, offset);
-        return shapeLabel?.(prefix, font)?.advance ?? measureText(prefix, font);
-      };
-      const start = draft?.start ?? valueText.length;
-      const end = draft?.end ?? start;
-      const left = start === valueText.length && valueLabel.glyphRun ? valueLabel.glyphRun.advance : advanceAt(start);
-      const selected = end > start;
-      valueLayer.rectangles = [{ type: 'rect', id: `${id}-${selected ? 'selection' : 'caret'}`, x: x + left,
-        y: cy - height / 2, width: selected ? advanceAt(end) - left : 1, height,
-        fill: { type: 'solid', color: selected ? { ...BLUE, a: BLUE.a * 0.36 } : color } }];
-    }
-    layers.push(valueLayer);
+    layers.push(renderInputValue({ id, bounds: layout.value, text: valueText, color, font: fontForRole('code', 13),
+      draft: draft ?? (focused ? { start: valueText.length, end: valueText.length, scrollLeft: 0 } : undefined),
+      placeholder, shapeLabel }));
   }
 
   const tone = state.disabled ? 'disabled' : state.pressed ? 'pressed' : state.hover ? 'hover' : 'surface';
@@ -128,7 +110,7 @@ export function renderNumericField(
   };
 }
 
-/** GPU field chrome with a real browser input for the duration of text editing. */
+/** The hidden input delivers native text events while Pigment paints the field. */
 export function createNumericField<DraftValue extends number | string = number>(
   surface: HTMLElement | SVGSVGElement, options: NumericFieldOptions<DraftValue>,
 ) {
@@ -141,11 +123,11 @@ export function createNumericField<DraftValue extends number | string = number>(
   input.spellcheck = false;
   input.id = options.id;
   input.className = 'gpu-number-input';
-  if (options.renderDraft) input.style.opacity = '0';
   input.setAttribute('aria-label', options.accessibleLabel);
   if (options.hint) input.setAttribute('aria-description', options.hint);
   input.hidden = true;
   (options.semanticParent ?? document.body).append(input);
+  const inputDraft = trackInputDraft(input, events.signal);
 
   let value = 0;
   let visible = false;
@@ -159,11 +141,11 @@ export function createNumericField<DraftValue extends number | string = number>(
   let clip = layout.row;
   let hover: 'label' | 'value' | undefined;
   let editing = false;
-  let composing = false;
   let dirty = false;
   let invalid = false;
   let pressed: Press | undefined;
   let nativePosition = '';
+  let nativeScaleX = 1;
   let displayValue: string | undefined;
 
   function format(number: number): string {
@@ -172,7 +154,7 @@ export function createNumericField<DraftValue extends number | string = number>(
 
   function positionInput(): void {
     const surfaceBounds = surface.getBoundingClientRect();
-    const scaleX = surface.clientWidth ? surfaceBounds.width / surface.clientWidth : 1;
+    const scaleX = nativeScaleX = surface.clientWidth && surfaceBounds.width ? surfaceBounds.width / surface.clientWidth : 1;
     const scaleY = surface.clientHeight ? surfaceBounds.height / surface.clientHeight : 1;
     const left = surfaceBounds.left + layout.value.x * scaleX;
     const top = surfaceBounds.top + layout.value.y * scaleY;
@@ -193,7 +175,7 @@ export function createNumericField<DraftValue extends number | string = number>(
   }
 
   function previewDraft(): void {
-    if (!editing || composing) return;
+    if (!editing || inputDraft.composing) return;
     const next = options.parse(input.value);
     setInvalid(next === null);
     if (next !== null) options.preview(next);
@@ -209,7 +191,6 @@ export function createNumericField<DraftValue extends number | string = number>(
     const apply = commit && (!dirty || next !== null);
     // Clear before callbacks or blur; both can synchronously publish new field data.
     editing = false;
-    composing = false;
     delete input.dataset.editing;
     setInvalid(false);
     input.blur();
@@ -223,7 +204,6 @@ export function createNumericField<DraftValue extends number | string = number>(
     if (editing || disabled || !visible) return;
     editing = true;
     dirty = false;
-    composing = false;
     setInvalid(false);
     input.value = displayValue === undefined ? format(value) : '';
     input.dataset.editing = 'true';
@@ -268,12 +248,11 @@ export function createNumericField<DraftValue extends number | string = number>(
     startEditing();
   }, { signal: events.signal });
   input.addEventListener('input', () => { dirty = true; previewDraft(); }, { signal: events.signal });
-  input.addEventListener('compositionstart', () => { composing = true; }, { signal: events.signal });
-  input.addEventListener('compositionend', () => { composing = false; dirty = true; previewDraft(); }, { signal: events.signal });
+  input.addEventListener('compositionend', () => { dirty = true; previewDraft(); }, { signal: events.signal });
   input.addEventListener('blur', () => { finishEditing(true); }, { signal: events.signal });
   input.addEventListener('keydown', (event) => {
     event.stopPropagation();
-    if (event.isComposing || composing || event.keyCode === 229) return;
+    if (event.isComposing || inputDraft.composing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       finishEditing(true, true, true);
@@ -374,12 +353,11 @@ export function createNumericField<DraftValue extends number | string = number>(
     get overlay(): UiOverlay {
       if (!visible) return EMPTY;
       positionInput();
-      const draft = editing && options.renderDraft ? { start: input.selectionStart ?? input.value.length,
-        end: input.selectionEnd ?? input.value.length, scrollLeft: input.scrollLeft } : undefined;
-      const valueText = editing ? (draft ? input.value : undefined) : displayValue ?? format(value) + (options.suffix ?? '');
+      const draft = editing ? inputDraft.read(nativeScaleX) : undefined;
+      const valueText = editing ? input.value : displayValue ?? format(value) + (options.suffix ?? '');
       return {
         ...renderNumericField({ id: options.id, label: options.label, icon: options.icon, cornerRadius: options.cornerRadius,
-          layout, valueText, draft, fills, viewport: clip, shapeLabel: options.labelShaper?.() },
+          layout, valueText, draft, placeholder: editing ? displayValue : undefined, fills, viewport: clip, shapeLabel: options.labelShaper?.() },
           { hover, pressed: !!pressed && (pressed.kind === 'scrub' || !!hover), disabled,
             focused: input.matches(':focus-visible'), invalid, scrubbing: pressed?.kind === 'scrub' }),
         tooltipTargets: options.hint && !disabled && !pressed ? [{

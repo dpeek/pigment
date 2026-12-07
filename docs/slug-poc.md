@@ -8,7 +8,7 @@ over Canvas2D.
 
 ## Try it
 
-Run `npm install` and `npm run dev`, then open:
+Run `bun install` and `bun run dev`, then open:
 
 - `/#icons` — the live catalogue and path editor using direct Slug rendering.
 - `/?paths=canvas#icons` — comparison override using Canvas2D masks.
@@ -211,10 +211,10 @@ cold preparation remains substantially slower on this workload. These are CPU
 measurements; GPU execution time is still unmeasured, and three trials do not
 establish a cross-device performance guarantee.
 
-`npm run bench:slug-strokes` separately measures pure geometry preparation in Node,
+`bun run bench:slug-strokes` separately measures pure geometry preparation,
 using the original closed-cubic corpus at a fixed 72px/DPR-2 tolerance (1/64 source
 unit). It excludes GPU packing, caching and rendering. After five warmup batches,
-20 measured batches of 100 graphics gave:
+20 measured batches of 100 graphics gave the following results under Node:
 
 | Workload | Original curves | Compact curves | Original median | Compact median |
 | --- | ---: | ---: | ---: | ---: |

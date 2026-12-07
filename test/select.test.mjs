@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createSelect } = await import('../src/ui/select.ts');
 const { createMotion } = await import('../src/core/motion.ts');
 const { themeColor } = await import('../src/theme.ts');

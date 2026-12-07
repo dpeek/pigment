@@ -33,8 +33,9 @@ type GeometryProperty = Exclude<NodeProperty, TextStyleProperty>;
 const LABELS: Record<GeometryProperty, string> = { x: 'X position', y: 'Y position', width: 'Width', height: 'Height',
   rotation: 'Rotation in degrees', cornerRadius: 'Corner radius', gap: 'Gap', paddingX: 'Horizontal padding', paddingY: 'Vertical padding' };
 const FIELD_LABELS: Record<GeometryProperty, string> = { x: 'X', y: 'Y', width: 'W', height: 'H', rotation: '', cornerRadius: '',
-  gap: 'Gap', paddingX: 'Pad X', paddingY: 'Pad Y' };
-const FIELD_ICONS: Partial<Record<GeometryProperty, IconId>> = { rotation: 'rotation', cornerRadius: 'corner-radius' };
+  gap: '', paddingX: '', paddingY: '' };
+const FIELD_ICONS: Partial<Record<GeometryProperty, IconId>> = { rotation: 'rotation', cornerRadius: 'corner-radius',
+  paddingX: 'square-padding-horizontal', paddingY: 'square-padding-vertical' };
 const CLIP_CONTENT_LABEL = 'Clip content';
 type StackChoice = FrameLayoutMode | NonNullable<FrameLayout['align']> | 'fillStack';
 type InspectorChoice = TextSizing | StackChoice | 'clipContent';
@@ -125,7 +126,10 @@ export function createPropertiesInspector(
       cornerRadius: ACCORDION_CONTENT_RADIUS,
       semanticParent: isFrameLayoutProperty(property) ? stackNumbers : accordion.content, revealOnFocus: reveal,
       label: FIELD_LABELS[property],
-      icon: FIELD_ICONS[property],
+      get icon() {
+        if (property !== 'gap') return FIELD_ICONS[property];
+        return node?.type === 'frame' && node.layout?.direction === 'column' ? 'gap-vertical' : 'gap-horizontal';
+      },
       accessibleLabel: LABELS[property],
       suffix: property === 'rotation' ? '°' : undefined,
       minimum: propertyMinimum(property), maximum: propertyMaximum(property),

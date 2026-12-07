@@ -1,13 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { isValidVectorGraphic, vectorGraphicKey } from '../src/core/path.ts';
 import { createMotion } from '../src/core/motion.ts';
 import { themeColor } from '../src/theme.ts';
 import { appNavigationContentBounds } from '../src/app-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { iconCatalog, iconIds, isIconId, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');
 const { createIconCatalog } = await import('../src/screens/icon-catalog.ts');
 
@@ -85,7 +83,7 @@ test('catalog native hit areas and paint clip move together when navigation padd
 });
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 60);
+  assert.equal(iconIds.length, 64);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -126,6 +124,8 @@ test('catalog icons preserve their viewBox, paint grouping and fill or stroke st
   const shapeCounts = {
     select: 1, rectangle: 1, frame: 4, unframe: 4, text: 3, duplicate: 2, delete: 5, undo: 2, redo: 2, reset: 2,
     rotation: 2, 'corner-radius': 4, 'stroke-width': 3, blur: 13, 'line-height': 4, 'arrows-from-axis-vertical': 5,
+    'square-padding-horizontal': 3, 'square-padding-vertical': 3,
+    'gap-horizontal': 6, 'gap-vertical': 6,
     check: 1, minus: 1, plus: 2, back: 2, 'chevron-down': 1,
     'align-left': 3, 'align-center-x': 3, 'align-right': 3,
     'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,

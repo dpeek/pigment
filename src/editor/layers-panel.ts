@@ -1,4 +1,4 @@
-import { compose, rotation, translation } from '../core/geometry';
+import { compose, intersectRects, rotation, translation } from '../core/geometry';
 import { iconCatalog } from '../icons/index.ts';
 import { canMoveSceneNodes, findNode, selectionRoots } from './scene-tree';
 import { layerName } from './layer-name';
@@ -22,6 +22,7 @@ import { containsPoint, type ToolbarLayout } from './toolbar-layout';
 import type { EditorActions, EditorViewState } from './view';
 import type { EditorOptions } from './editor';
 import { fitLabel } from '../ui/text';
+import { renderInputValue, trackInputDraft } from '../ui/input-value';
 import { themeColor } from '../theme';
 
 type SelectionModifiers = { range?: boolean; toggle?: boolean };
@@ -79,7 +80,8 @@ export function createLayersPanel(surface: SVGSVGElement,
     const id = requestAnimationFrame(update);
     return () => cancelAnimationFrame(id);
   });
-  let rename: { id: string; input: HTMLInputElement; events: AbortController; scene: Scene; initialValue: string } | undefined;
+  let rename: { id: string; input: HTMLInputElement; draft: ReturnType<typeof trackInputDraft>;
+    events: AbortController; scene: Scene; initialValue: string } | undefined;
 
   function finishRename(commit: boolean, restoreFocus = false): void {
     const session = rename;
@@ -106,18 +108,17 @@ export function createLayersPanel(surface: SVGSVGElement,
     return layoutListRowContent(bounds, { leading: true, indent: rowIndent(index) }, resolveListRowSize(inspectorLabelStyle));
   }
 
-  function positionRename(): void {
+  function positionRename(current = layout()) {
     if (!rename) return;
     const index = rows.findIndex((row) => row.node.id === rename!.id);
     if (index < 0) { finishRename(false); return; }
-    const current = layout();
     const row = layerRowBounds(current, index);
     const viewport = layerRowsClip(current);
     const surfaceBounds = surface.getBoundingClientRect();
     const sx = surface.clientWidth > 0 ? surfaceBounds.width / surface.clientWidth : 1;
     const sy = surface.clientHeight > 0 ? surfaceBounds.height / surface.clientHeight : 1;
     const content = rowContent(index, row);
-    // Match the GPU label after the native field's 1px border and 4px padding.
+    // The field's border and padding keep its text aligned with the row label.
     const x = content.labelX - 5;
     const y = row.y + 2;
     const width = content.labelWidth > 0 ? content.labelWidth + 10 : 0;
@@ -131,6 +132,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     style.fontSize = `${inspectorLabelStyle.fontSize * sy}px`;
     style.lineHeight = `${height * sy}px`;
     style.clipPath = width <= 0 || viewport.height <= 0 ? 'inset(50%)' : `inset(${Math.min(height, Math.max(0, viewport.y - y)) * sy}px ${Math.min(width, Math.max(0, x + width - viewport.x - viewport.width)) * sx}px ${Math.min(height, Math.max(0, y + height - viewport.y - viewport.height)) * sy}px ${Math.min(width, Math.max(0, viewport.x - x)) * sx}px)`;
+    return { bounds: { x, y, width, height }, scale: sx };
   }
 
   function beginRename(id: string): void {
@@ -157,14 +159,12 @@ export function createLayersPanel(surface: SVGSVGElement,
     input.value = layerName(node);
     const inputEvents = new AbortController();
     const options = { signal: inputEvents.signal };
-    rename = { id, input, events: inputEvents, scene: currentScene, initialValue: input.value };
-    let composing = false;
-    input.addEventListener('compositionstart', () => { composing = true; }, options);
-    input.addEventListener('compositionend', () => { composing = false; }, options);
+    const draft = trackInputDraft(input, inputEvents.signal);
+    rename = { id, input, draft, events: inputEvents, scene: currentScene, initialValue: input.value };
     input.addEventListener('blur', () => finishRename(true), options);
     input.addEventListener('keydown', (event) => {
       event.stopPropagation();
-      if (composing || event.isComposing || event.keyCode === 229) return;
+      if (draft.composing || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Enter' || event.key === 'Escape') {
         event.preventDefault();
         finishRename(event.key === 'Enter', true);
@@ -442,7 +442,7 @@ export function createLayersPanel(surface: SVGSVGElement,
   window.addEventListener('pointerdown', (event) => {
     if (rename && event.target !== rename.input) finishRename(true);
   }, { signal: events.signal, capture: true });
-  window.addEventListener('resize', positionRename, { signal: events.signal });
+  window.addEventListener('resize', () => positionRename(), { signal: events.signal });
   surface.addEventListener('dblclick', (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const point = pointFromEvent(event);
@@ -629,8 +629,8 @@ export function createLayersPanel(surface: SVGSVGElement,
       return true;
     },
     get overlay(): UiOverlay {
-      positionRename();
       const current = layout();
+      const renameField = positionRename(current);
       if (drag) updateDragTarget();
       accordion.update(state.active !== false ? current.header : undefined, undefined, undefined, current.panel, current.popover);
       const panel = accordion.layer;
@@ -651,7 +651,7 @@ export function createLayersPanel(surface: SVGSVGElement,
         const id = `ui-layer-${node.id}`;
         const visible = accordion.expanded && state.active !== false && bounds.width > 0 && bounds.y + bounds.height > current.rowClip.y;
         if (visible) visibleIds.add(id);
-        const row = renderListRow({ id, bounds, label: layerName(node), icon: LAYER_TYPE_ICONS[node.type],
+        const row = renderListRow({ id, bounds, label: rename?.id === node.id ? '' : layerName(node), icon: LAYER_TYPE_ICONS[node.type],
           indent, style: rowStyle, cornerRadius: ACCORDION_CONTENT_RADIUS, motion: visible ? rowFills : undefined }, {
           selected: drag ? drag.selected.has(node.id) : selected.has(node.id), hovered: node.id === hovered,
           pressed: !drag && node.id === pressed?.rowId && node.id === hovered,
@@ -659,7 +659,7 @@ export function createLayersPanel(surface: SVGSVGElement,
         });
         rectangles.push(...row.rectangles);
         rowsLayerIcons.push(...row.icons);
-        if (rename?.id !== node.id) labels.push(...row.labels);
+        labels.push(...row.labels);
         if (node.type === 'frame') {
           const x = bounds.x + 6 + rows[index].depth * INDENT;
           const y = bounds.y + (bounds.height - 16) / 2;
@@ -676,6 +676,19 @@ export function createLayersPanel(surface: SVGSVGElement,
       rowsLayer.rectangles = rectangles;
       rowsLayer.labels = labels;
       const layers: UiLayer[] = [rowsLayer];
+      if (rename && renameField) {
+        const { bounds, scale } = renameField;
+        const clip = intersectRects(bounds, layerRowsClip(current));
+        if (clip) {
+          layers.push({ clip, icons: [], labels: [], rectangles: [{ type: 'rect', id: 'ui-layer-name', ...bounds, cornerRadius: 3,
+            fill: { type: 'solid', color: themeColor('surface') },
+            stroke: { width: 1, paint: { type: 'solid', color: themeColor('accent') } } }] });
+          const inner = { x: bounds.x + 1, y: bounds.y + 1, width: bounds.width - 2, height: bounds.height - 2 };
+          const valueClip = intersectRects(inner, clip);
+          if (valueClip) layers.push({ ...renderInputValue({ id: 'ui-layer-name', bounds: inner, text: rename.input.value,
+            font, color: themeColor('text'), draft: rename.draft.read(scale) }), clip: valueClip });
+        }
+      }
       if (drag && pointer && current.rowsWidth > 0 && current.rowClip.height > 0) {
         const viewport = layerRowsClip(current);
         const preview: UiLayer = { rectangles: [], labels: [], icons: [], clip: viewport };

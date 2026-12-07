@@ -285,11 +285,11 @@ Disabled. Invalid values give the field a red glow, even while it has focus.
 Correcting the value restores the focus glow. Use the Columns or Rows menu to swap
 state and value format. Each cell holds its state so the examples can be compared side by side.
 
-Requires Node.js 22.12+ and a browser with WebGPU support.
+Requires Bun 1.4.4 or later and a browser with WebGPU support.
 
 ```sh
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Open the local URL printed by Vite. Edit `src/example-scene.ts` to change the
@@ -301,7 +301,7 @@ subsets of Katagami Sans, Serif, and Mono alongside WebGPU before measuring the
 document. Scene text and UI labels draw glyph outlines through the path renderer.
 
 The runtime assets are checked in. To regenerate them from the vendored source,
-run `npm run fonts:build` with `uv` installed. Use `npm run fonts:build -- --check`
+run `bun run fonts:build` with `uv` installed. Use `bun run fonts:build --check`
 to verify the generated files. See the [font assets and licenses](public/fonts/README.md).
 
 Hold **Space** and drag the canvas to pan, or use the wheel/trackpad to scroll in
@@ -547,11 +547,10 @@ If both stops are transparent, increasing opacity gives them equal alpha. The pi
 can edit each stop's alpha independently. Stroke width changes leave geometry and
 corner radius unchanged. Opacity accepts 0–100%, and stroke width accepts 0–1,000,000.
 
-`src/ui/numeric-field.ts` draws idle fields in WebGPU. A transparent native text
-input occupies the value's screen bounds only during editing, providing caret,
-selection, clipboard, and IME composition. The GPU value is hidden during that time.
-Idle inputs remain visually hidden semantic controls for keyboard accessibility;
-active drafts are separate from numeric document state.
+`src/ui/numeric-field.ts` draws both idle values and active drafts in WebGPU,
+including the caret, selection, and IME underline. An invisible native input
+handles text entry, clipboard, and accessibility. Active drafts are separate from
+numeric document state. Inline layer renaming uses the same draft renderer.
 
 `src/ui/select.ts` is a reusable WebGPU select for string values and labels, with
 optional icons and a placeholder. Its owner supplies options and `onChange`, updates
@@ -868,10 +867,13 @@ node that remains selectable through its bounds or the layer list. Solid and gra
 borders add no triangles or draw calls.
 
 ```sh
-npm run check   # TypeScript checks
-npm test        # Pure geometry, shape, and paint tests (Node's built-in runner)
-npm run build   # Check and build to dist/
+bun run check   # TypeScript checks
+bun run test    # Run the suite with per-file isolation
+bun run build   # Check and build to dist/
 ```
+
+Cloudflare deployment uses `bun run deploy`. The Cloudflare CLI also needs
+Node.js to load `cloudflare.config.ts`.
 
 With the dev server running, open `/test/gpu.html` to compare actual GPU transform,
 paint, rounded-shape, and stroke calculations against the CPU references. This page reports failures when WebGPU is
@@ -895,7 +897,7 @@ magnified edges, shaped Inter glyphs, correctness checks and bounded CPU/GPU ben
 GPU timings use optional asynchronous timestamp queries and explicitly report
 unavailability; they sum render-pass execution, excluding transfers and presentation.
 Its **Benchmark fixed-size strokes** button isolates 100 unique 72px strokes that
-fit the caches. `npm run bench:slug-strokes` measures pure geometry preparation
+fit the caches. `bun run bench:slug-strokes` measures pure geometry preparation
 separately, without GPU packing or rendering.
 **Benchmark accordion motion** compares a fixed and a rotating chevron over the
 same 100 or 1,000 static icons. It reports CPU submission and control-update
@@ -946,7 +948,7 @@ remaining work; [Slug attribution](docs/licenses/slug.txt) and the font's
 - `src/ui/select.ts` — Generic GPU select, keyboard navigation, scrolling, and combobox semantics.
 - `src/ui/select-layout.ts` — Anchored select popup placement, visible rows, and hit testing.
 - `src/ui/tooltip.ts` — App-wide tooltip timing, positioning, and drawing.
-- `src/ui/numeric-field.ts` — GPU numeric fields, native text editing, and label scrubbing.
+- `src/ui/numeric-field.ts` — GPU numeric fields and drafts, native text input, and label scrubbing.
 - `src/ui/checkbox.ts` — Native checkbox input and shared rendering with an optional label on either side.
 - `src/ui.ts` — Ordered UI drawing layers with optional clipping.
 - `src/renderer.ts` — GPU resources, canvas sizing, and rendering.

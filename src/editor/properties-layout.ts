@@ -5,7 +5,7 @@ import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
 import { FRAME_LAYOUT_MODES, STACK_ALIGNMENTS, TEXT_SIZING_MODES } from '../scene.ts';
 import type { SceneNode } from '../scene.ts';
-import { FRAME_LAYOUT_PROPERTIES, GEOMETRY_PROPERTIES, RECT_PROPERTIES, TEXT_PROPERTIES, isFrameLayoutProperty } from './properties.ts';
+import { FRAME_LAYOUT_PROPERTIES, GEOMETRY_PROPERTIES, RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
 import type { NodeProperty } from './properties.ts';
 import type { AppearanceTarget, ShadowDimension } from './appearance.ts';
 import { layoutEditorSidebar, layoutEditorPanelScroll } from './panel-layout.ts';
@@ -25,8 +25,7 @@ export function textPropertyRows(height = FIELD_HEIGHT, familyHeight = resolveSe
 }
 
 export function layoutPropertyField(result: LayoutResult, property: NodeProperty): PropertyFieldLayout {
-  return { property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds, 'start',
-    isFrameLayoutProperty(property) ? 48 : undefined) };
+  return { property, ...layoutNumericField(findLayout(result, `property-${property}`).bounds) };
 }
 
 function geometry(type: SceneNode['type']): LayoutNode {

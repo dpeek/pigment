@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createThemeToolbar } = await import('../src/ui/theme-toolbar.ts');
 const { layoutThemeToolbar } = await import('../src/ui/theme-toolbar-layout.ts');
 const { layoutComponentWorkspace } = await import('../src/app-layout.ts');

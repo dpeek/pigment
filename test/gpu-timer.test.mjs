@@ -108,25 +108,23 @@ function mockGpu(t, { feature = true, enabled = true } = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test('disabled or unsupported timing allocates no GPU resources', async (t) => {
-  for (const options of [{ feature: true, enabled: false }, { feature: false, enabled: true }]) {
-    await t.test(JSON.stringify(options), async (t) => {
-      const gpu = mockGpu(t, options);
-      const result = gpu.frame();
-      assert.equal(result.writes, undefined);
-      assert.equal(result.encoder.resolveCalls, 0);
-      assert.equal(gpu.querySets.length, 0);
-      assert.equal(gpu.buffers.length, 0);
-      assert.equal(gpu.maps.length, 0);
-      assert.equal(gpu.fences.length, 0);
-      await gpu.timer.waitForPending();
-      assert.deepEqual(gpu.timer.stats(), {
-        enabled: options.enabled, available: options.feature, frameId: 1, completedFrameId: 0,
-        gpuMs: null, passCount: 1, droppedFrames: 0, status: options.enabled ? 'unavailable' : 'disabled',
-      });
+for (const options of [{ feature: true, enabled: false }, { feature: false, enabled: true }]) {
+  test(`${options.feature ? 'disabled' : 'unsupported'} timing allocates no GPU resources`, async (t) => {
+    const gpu = mockGpu(t, options);
+    const result = gpu.frame();
+    assert.equal(result.writes, undefined);
+    assert.equal(result.encoder.resolveCalls, 0);
+    assert.equal(gpu.querySets.length, 0);
+    assert.equal(gpu.buffers.length, 0);
+    assert.equal(gpu.maps.length, 0);
+    assert.equal(gpu.fences.length, 0);
+    await gpu.timer.waitForPending();
+    assert.deepEqual(gpu.timer.stats(), {
+      enabled: options.enabled, available: options.feature, frameId: 1, completedFrameId: 0,
+      gpuMs: null, passCount: 1, droppedFrames: 0, status: options.enabled ? 'unavailable' : 'disabled',
     });
-  }
-});
+  });
+}
 
 test('sums mask and final pass intervals across submissions, excluding gaps', async (t) => {
   const gpu = mockGpu(t);

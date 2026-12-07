@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { renderCheckbox } = await import('../src/ui/checkbox.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
 

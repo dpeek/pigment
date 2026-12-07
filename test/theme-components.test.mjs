@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 import { restoreTheme, snapshotTheme, themeColor, updateThemeColor } from '../src/theme.ts';
 import { renderTooltip } from '../src/ui/tooltip.ts';
 import { renderPanel } from '../src/ui/panel.ts';
 import { resolveTextStyle } from '../src/ui/typography.ts';
 
-register('./raster-test-loader.mjs', import.meta.url);
 const { renderListRow } = await import('../src/ui/list-row.ts');
 
 globalThis.OffscreenCanvas = class {

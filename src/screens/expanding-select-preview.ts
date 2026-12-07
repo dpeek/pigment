@@ -36,7 +36,8 @@ export function createExpandingSelectPreview(surface: HTMLElement, viewportBound
 
   const list = document.createElement('div');
   list.id = `${id}-listbox`;
-  list.style.cssText = 'position:absolute;overflow:hidden;overscroll-behavior:contain;overflow-anchor:none;cursor:pointer;user-select:none;scrollbar-width:none';
+  list.style.cssText = 'position:absolute;overflow:hidden;overscroll-behavior:contain;overflow-anchor:none;cursor:pointer;user-select:none';
+  list.style.scrollbarWidth = 'none';
   list.tabIndex = -1;
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', 'Font weight');

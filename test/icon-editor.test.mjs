@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 import { createMotion } from '../src/core/motion.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createIconEditor } = await import('../src/screens/icon-editor.ts');
 const { themeColor } = await import('../src/theme.ts');
 const { iconCatalog, updateIconGraphic, originalIconGraphic } = await import('../src/icons/index.ts');

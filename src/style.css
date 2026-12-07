@@ -172,7 +172,12 @@ canvas {
   background: #101014;
 }
 
-/* Inputs provide semantics while idle and native text editing over GPU fields. */
+/* Invisible inputs retain native focus, text entry, and selection gestures. */
+.gpu-number-input,
+.layer-name-input {
+  opacity: 0;
+}
+
 .gpu-number-input {
   position: fixed;
   z-index: 4;
@@ -189,10 +194,8 @@ canvas {
   overflow: hidden;
   pointer-events: none;
   background: transparent;
-  color: var(--theme-text, white);
   font-family: "Pigment Mono", ui-monospace, monospace;
   font-size: 13px;
-  caret-color: var(--theme-text, white);
 }
 
 .gpu-number-input[data-editing] {
@@ -209,35 +212,20 @@ canvas {
   pointer-events: auto;
 }
 
-.gpu-number-input::selection {
-  color: var(--theme-text, white);
-  background: var(--theme-accent, #1687ff);
-}
-
-
-/* Native caret, selection and IME remain inline with the GPU Layers row. */
 .layer-name-input {
   position: fixed;
   z-index: 4;
   box-sizing: border-box;
   margin: 0;
   padding: 0 4px;
-  border: 1px solid var(--theme-accent, #1687ff);
+  border: 1px solid transparent;
   border-radius: 3px;
   outline: none;
-  background: var(--theme-surface, #252525);
-  color: var(--theme-text, white);
   font-family: inherit;
   font-size: 13px;
-  caret-color: var(--theme-text, white);
   text-box-trim: none;
   user-select: text;
   cursor: text;
-}
-
-.layer-name-input::selection {
-  color: var(--theme-text, white);
-  background: var(--theme-accent, #1687ff);
 }
 
 #text-screen {

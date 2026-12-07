@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { compose, rotation, transformBounds, translation } from '../src/core/geometry.ts';
 import { cameraTransform } from '../src/core/camera.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { documentLayers } = await import('../src/renderer.ts');
 
 const fill = { type: 'solid', color: { r: 1, g: 0.4, b: 0.2, a: 1 } };

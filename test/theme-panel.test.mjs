@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createThemePanel } = await import('../src/ui/theme-panel.ts');
 const { createMotion } = await import('../src/core/motion.ts');
 const { snapshotTheme, restoreTheme, resetTheme, themeColor } = await import('../src/theme.ts');
@@ -501,6 +499,16 @@ test('floating panels leave the canvas visible around their surfaces and stay an
   const scrollbar = painted('theme-scrollbar');
   assert.ok(scrollbar.x >= before.x + before.width && scrollbar.x + scrollbar.width <= surface.clientWidth,
     'the scrollbar uses the existing outer margin');
+  assert.equal(hit.style.scrollbarWidth, 'none');
+  const track = element('theme-scrollbar-hit');
+  const x = scrollbar.x + scrollbar.width / 2, y = scrollbar.y + scrollbar.height / 2;
+  pointer(track, 'pointerdown', x, y);
+  assert.equal(track.hasPointerCapture(1), true);
+  pointer(track, 'pointermove', x, y + 100);
+  pointer(track, 'pointerup', x, y + 100);
+  assert.equal(track.hasPointerCapture(1), false);
+  assert.ok(hit.scrollTop > 0, 'dragging the Pigment thumb scrolls its native content');
+  hit.scrollTop = 0;
   for (const section of ['colors', 'spacing', 'typography']) click(`theme-${section}`);
   assert.equal(painted('theme-scrollbar'), undefined);
   for (const section of ['colors', 'spacing', 'typography']) {

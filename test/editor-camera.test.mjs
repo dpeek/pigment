@@ -1,16 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
-import { useEditorView } from './editor-view-stub.mjs';
+import { mock } from 'bun:test';
+import { createEditorView, useEditorView } from './editor-view-stub.mjs';
 import { rotation, transformPoint } from '../src/core/geometry.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
 import { resolveScene, findNode } from '../src/editor/scene-tree.ts';
 import { MAX_ZOOM, MIN_ZOOM, screenToWorld } from '../src/core/camera.ts';
 import { createMotion } from '../src/core/motion.ts';
 
-const editorUrl = new URL('../src/editor/editor.ts', import.meta.url).href;
-register(new URL('./editor-test-loader.mjs', import.meta.url));
-const { createEditor } = await import(editorUrl);
+mock.module('../src/editor/view.ts', () => ({ createEditorView }));
+const { createEditor } = await import('../src/editor/editor.ts');
 
 class ElementStub extends EventTarget {
   closest() { return null; }

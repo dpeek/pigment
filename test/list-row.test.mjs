@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 import { restoreMetrics, snapshotMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { restoreTypography, snapshotTypography, updateTypography } from '../src/ui/typography.ts';
 import { themeColor } from '../src/theme.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { renderListRow } = await import('../src/ui/list-row.ts');
 const { layoutListRowContent, resolveListRowSize } = await import('../src/ui/list-row-layout.ts');
 const { measureText } = await import('../src/ui/text.ts');

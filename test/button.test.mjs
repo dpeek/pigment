@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 import { createMotion } from '../src/core/motion.ts';
 import { restoreTheme, snapshotTheme, themeColor, updateThemeColor } from '../src/theme.ts';
@@ -8,7 +7,6 @@ import { snapshotMetrics, restoreMetrics, updateMetric } from '../src/ui/metrics
 import { resolveTextStyle, snapshotTypography, restoreTypography, updateTypography } from '../src/ui/typography.ts';
 import { BUTTON_SIZES } from '../src/ui/button-size.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createButtonMotion, measureButton, renderButton } = await import('../src/ui/button.ts');
 const { iconCatalog, updateIconGraphic } = await import('../src/icons/index.ts');
 

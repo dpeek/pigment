@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 import { uiLayers } from '../src/ui.ts';
 import { restoreTheme, snapshotTheme, themeColor } from '../src/theme.ts';
 import { restoreMetrics, snapshotMetrics } from '../src/ui/metrics.ts';
 import { resolveTextStyle, restoreTypography, snapshotTypography, updateTypography } from '../src/ui/typography.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createComponentNavigation } = await import('../src/screens/component-navigation.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
 const destinations = ['Typography', 'Button', 'Select', 'Select V2', 'Accordion', 'Numeric Field'];

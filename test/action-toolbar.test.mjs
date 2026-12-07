@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import test from 'node:test';
 import { layoutSplitActionToolbarInFrame } from '../src/ui/action-toolbar-layout.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createActionToolbar } = await import('../src/ui/action-toolbar.ts');
 
 test('toolbar keyboard focus follows visual order and tooltips anchor to their own row or column', (t) => {

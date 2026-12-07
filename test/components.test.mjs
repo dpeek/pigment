@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMotion } from '../src/core/motion.ts';
-import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createComponentsScreen } = await import('../src/screens/components.ts');
 const { iconCatalog } = await import('../src/icons/index.ts');
 const { UI_SHADOWS } = await import('../src/ui.ts');
@@ -956,6 +954,7 @@ test('Select V2 fits as many whole rows as the compact pane allows on either sid
   assert.ok(openPanel.height < contentHeight);
   assert.ok(openPanel.y >= screen.overlay.clip.y && openPanel.y + openPanel.height <= screen.overlay.clip.y + screen.overlay.clip.height);
   assert.equal(list.style.overflowY, 'auto');
+  assert.equal(list.style.scrollbarWidth, 'none');
   assert.ok(labels().includes('Light') && labels().includes('Regular') && labels().includes('Medium'));
   assert.ok(!labels().includes('Black'));
   assert.equal(scrollTrack.hidden, false);
@@ -966,6 +965,7 @@ test('Select V2 fits as many whole rows as the compact pane allows on either sid
   scrollTrack.dispatchEvent(event('pointermove', { clientY: trackBounds.bottom, pointerId: 2 }));
   scrollTrack.dispatchEvent(event('pointerup', { pointerId: 2 }));
   assert.equal(scrollTrack.hasPointerCapture(2), false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
 
   assert.ok(labels().includes('Black'));
   assert.equal(list.scrollTop, contentHeight - parseFloat(list.style.height));

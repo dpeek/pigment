@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
 import { setMaxListeners } from 'node:events';
 import { createMotion } from '../src/core/motion.ts';
 import { editGlassPaint } from '../src/core/paint.ts';
 
-register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { createPaintPicker } = await import('../src/ui/color-picker.ts');
 const { layoutColorPicker } = await import('../src/ui/color-picker-layout.ts');
 const { themeColor, updateThemeColor, snapshotTheme, restoreTheme } = await import('../src/theme.ts');
