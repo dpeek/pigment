@@ -2640,7 +2640,7 @@ test('frame layout choices, gap edits and child sizing reflow the canvas and und
   const first = { type: 'rect', id: 'first-stack-child', x: 12, y: 15, width: 20, height: 10 };
   const last = { ...first, id: 'last-stack-child', x: 50 };
   const frame = { type: 'frame', id: 'test-stack', x: 100, y: 100, width: 120, height: 80, children: [first, last] };
-  const { editor, element, key } = setup(t, [frame]);
+  const { editor, element, key, pointer } = setup(t, [frame]);
   const root = () => editor.scene.children[0];
   const select = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
   const choose = (choice) => {
@@ -2657,8 +2657,25 @@ test('frame layout choices, gap edits and child sizing reflow the canvas and und
   const origins = () => root().children.map((child) => getRectCorners(child).nw);
 
   select(frame.id);
-  choose('row');
+  const layers = () => editor.overlay.layers;
+  const rect = (id) => layers().flatMap(({ rectangles }) => rectangles).find((item) => item.id === id);
+  assert.equal(element('editor-layout-free').checked, true);
+  assert.equal(element('editor-layout-align').hidden, true);
+  assert.deepEqual(rect('editor-layout-flow-background').fill.color, themeColor('field-background'));
+  const row = rect('editor-layout-row');
+  assert.equal(row.width, row.height);
+  const x = row.x + row.width / 2, y = row.y + row.height / 2;
+  pointer('pointermove', x, y, { buttons: 0 });
+  const tooltip = layers().flatMap(({ tooltipTargets }) => tooltipTargets ?? []).find(({ id }) => id === row.id);
+  assert.equal(tooltip.hovered, true);
+  assert.equal(tooltip.label, 'Horizontal flow');
+  pointer('pointerdown', x, y);
+  pointer('pointerup', x, y);
+  assert.equal(root().layout.direction, 'row');
+  assert.equal(element('editor-layout-row').checked, true);
+  assert.equal(element('editor-layout-align').hidden, false);
   const layoutIcons = () => editor.overlay.layers.flatMap(({ icons }) => icons.map(({ source }) => source));
+  assert.ok(layoutIcons().includes(iconCatalog['stretch-vertical']));
   assert.ok(layoutIcons().includes(iconCatalog['square-padding-horizontal']));
   assert.ok(layoutIcons().includes(iconCatalog['square-padding-vertical']));
   assert.ok(layoutIcons().includes(iconCatalog['gap-horizontal']));
@@ -2688,14 +2705,20 @@ test('frame layout choices, gap edits and child sizing reflow the canvas and und
   assert.equal(root().children[0].width, 85);
 
   choose('column');
+  assert.ok(layoutIcons().includes(iconCatalog['stretch-horizontal']));
   assert.ok(layoutIcons().includes(iconCatalog['gap-vertical']));
   assert.ok(!layoutIcons().includes(iconCatalog['gap-horizontal']));
   assert.equal(root().children[0].height, 65);
   assert.equal(origins()[1].y, 170);
   const stacked = origins();
   choose('free');
+  assert.equal(element('editor-layout-align').hidden, true);
   assert.deepEqual(origins(), stacked);
-  key('keydown', 'z', { metaKey: true });
+  const free = element('editor-layout-free');
+  free.focus();
+  const undo = Object.assign(new Event('keydown', { cancelable: true }), { key: 'z', metaKey: true });
+  Object.defineProperty(undo, 'target', { value: free });
+  window.dispatchEvent(undo);
   assert.equal(root().layout.direction, 'column');
   assert.deepEqual(origins(), stacked);
 

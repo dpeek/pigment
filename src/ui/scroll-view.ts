@@ -2,91 +2,124 @@ import { intersectRects, type Rect } from '../core/geometry.ts';
 import { themeColor } from '../theme.ts';
 import type { UiLayer, UiRect } from '../ui.ts';
 import { focusRing } from './focus-ring.ts';
-import { scrollOffsetFromThumb, type ScrollContainer } from './scroll-container.ts';
+import { layoutScrollbars, scrollbarGrab, scrollOffsetFromThumb, type ScrollAxis, type Scrollbar, type ScrollContainer, type ScrollRange } from './scroll-container.ts';
 
 type ScrollMode = 'scroll' | 'hidden' | 'clip';
+type Options = { horizontal?: boolean; onScroll?(): void };
 
-/** Use a native vertical scroll host with a Pigment-painted scrollbar. */
-export function createScrollView(element: HTMLElement, extent: HTMLElement, id: string, signal: AbortSignal, onScroll?: () => void) {
+export function renderScrollbar(id: string, bar: Scrollbar | undefined, color = themeColor('border')): UiRect[] {
+  return bar?.thumb ? [{ type: 'rect', id, ...bar.thumb, cornerRadius: 2, fill: { type: 'solid', color } }] : [];
+}
+
+/** Native scrolling and focus with Pigment-painted, draggable scrollbars. */
+export function createScrollView(element: HTMLElement, extent: HTMLElement, id: string, signal: AbortSignal, options: Options = {}) {
   Object.assign(element.style, { position: 'absolute', overscrollBehavior: 'contain', overflowAnchor: 'none',
-    scrollbarWidth: 'none', touchAction: 'pan-y', outline: 'none' });
-  const hit = document.createElement('div');
-  hit.id = `${id}-hit`;
-  hit.setAttribute('aria-hidden', 'true');
-  hit.style.cssText = 'position:absolute;pointer-events:auto;touch-action:none;cursor:ns-resize;z-index:1';
-  hit.hidden = true;
-  element.append(hit);
-  let layout: ScrollContainer | undefined;
-  let drag: { pointerId: number; grab: number } | undefined;
+    scrollbarWidth: 'none', touchAction: options.horizontal ? 'pan-x pan-y' : 'pan-y', outline: 'none' });
+  const axes: ScrollAxis[] = options.horizontal ? ['y', 'x'] : ['y'];
+  const hits = new Map<ScrollAxis, HTMLElement>();
+  const scrollbarId = (axis: ScrollAxis) => axis === 'x' ? `${id}-horizontal` : id;
+  let viewport: Rect | undefined;
+  let bars: Partial<Record<ScrollAxis, Scrollbar>> = {};
+  let drag: { axis: ScrollAxis; pointerId: number; grab: number } | undefined;
 
-  function positionTrack() {
-    const track = layout?.track;
-    hit.hidden = !track;
-    if (!track || !layout) return;
-    Object.assign(hit.style, { left: `${track.x - layout.viewport.x}px`,
-      top: `${track.y - layout.viewport.y + element.scrollTop}px`, width: `${track.width}px`, height: `${track.height}px` });
+  function positionTracks() {
+    for (const [axis, hit] of hits) {
+      const track = bars[axis]?.track;
+      hit.hidden = !track;
+      if (!track || !viewport) continue;
+      Object.assign(hit.style, { left: `${track.x - viewport.x + (element.scrollLeft || 0)}px`,
+        top: `${track.y - viewport.y + (element.scrollTop || 0)}px`, width: `${track.width}px`, height: `${track.height}px` });
+    }
   }
 
   function release() {
-    const id = drag?.pointerId;
+    const previous = drag;
     drag = undefined;
-    if (id !== undefined && hit.hasPointerCapture(id)) hit.releasePointerCapture(id);
+    if (!previous) return;
+    const hit = hits.get(previous.axis)!;
+    if (hit.hasPointerCapture(previous.pointerId)) hit.releasePointerCapture(previous.pointerId);
   }
 
-  function yInViewport(event: PointerEvent, viewport: Rect) {
+  function point(event: PointerEvent, viewport: Rect) {
     const bounds = element.getBoundingClientRect();
-    return viewport.y + (event.clientY - bounds.top) * (bounds.height > 0 ? viewport.height / bounds.height : 1);
+    return { x: viewport.x + (event.clientX - bounds.left) * (bounds.width > 0 ? viewport.width / bounds.width : 1),
+      y: viewport.y + (event.clientY - bounds.top) * (bounds.height > 0 ? viewport.height / bounds.height : 1) };
   }
 
-  function dragTo(y: number) {
-    if (!layout || !drag) return;
-    element.scrollTop = scrollOffsetFromThumb(layout, y - drag.grab);
-    positionTrack();
-    onScroll?.();
+  function dragTo(coordinate: number) {
+    if (!drag) return;
+    const { axis, grab } = drag;
+    const bar = bars[axis];
+    if (!bar) return;
+    const offset = scrollOffsetFromThumb(bar, coordinate - grab, axis);
+    if (axis === 'x') element.scrollLeft = offset;
+    else element.scrollTop = offset;
+    positionTracks();
+    options.onScroll?.();
   }
 
-  hit.addEventListener('pointerdown', (event) => {
-    if (!layout?.thumb || !event.isPrimary || event.button !== 0) return;
-    const y = yInViewport(event, layout.viewport);
-    const { thumb } = layout;
-    const onThumb = y >= thumb.y && y < thumb.y + thumb.height;
-    event.preventDefault();
-    event.stopPropagation();
-    drag = { pointerId: event.pointerId, grab: onThumb ? y - thumb.y : thumb.height / 2 };
-    hit.setPointerCapture(event.pointerId);
-    if (!onThumb) dragTo(y);
-  }, { signal });
-  for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const) hit.addEventListener(type, (event) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    event.stopPropagation();
-    if (layout && (type === 'pointerup' || type === 'pointermove' && (event.buttons & 1))) dragTo(yInViewport(event, layout.viewport));
-    if (type !== 'pointermove' || !(event.buttons & 1)) release();
-  }, { signal });
-  hit.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); }, { signal });
-  element.addEventListener('scroll', () => { positionTrack(); onScroll?.(); }, { signal });
+  for (const axis of axes) {
+    const hit = document.createElement('div');
+    hits.set(axis, hit);
+    hit.id = `${scrollbarId(axis)}-hit`;
+    hit.setAttribute('aria-hidden', 'true');
+    hit.style.cssText = `position:absolute;pointer-events:auto;touch-action:none;cursor:${axis === 'x' ? 'ew' : 'ns'}-resize;z-index:1`;
+    hit.hidden = true;
+    element.append(hit);
+    hit.addEventListener('pointerdown', (event) => {
+      if (!viewport || drag || !event.isPrimary || event.button !== 0) return;
+      const at = point(event, viewport);
+      const grab = scrollbarGrab(bars[axis], at, axis);
+      if (grab === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      drag = { axis, pointerId: event.pointerId, grab };
+      hit.setPointerCapture(event.pointerId);
+      const thumb = bars[axis]?.thumb;
+      if (thumb && grab !== at[axis] - thumb[axis]) dragTo(at[axis]);
+    }, { signal });
+    for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const) hit.addEventListener(type, (event) => {
+      if (drag?.axis !== axis || event.pointerId !== drag.pointerId) return;
+      event.stopPropagation();
+      if (viewport && (type === 'pointerup' || type === 'pointermove' && (event.buttons & 1))) dragTo(point(event, viewport)[axis]);
+      if (type !== 'pointermove' || !(event.buttons & 1)) release();
+    }, { signal });
+    hit.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); }, { signal });
+  }
+  element.addEventListener('scroll', () => { positionTracks(); options.onScroll?.(); }, { signal });
+  globalThis.window?.addEventListener('blur', release, { signal });
   signal.addEventListener('abort', release, { once: true });
 
   return {
-    get offset() { return element.scrollTop; },
+    get offset() { return element.scrollTop || 0; },
     scrollTo(offset: number) { if (element.scrollTop !== offset) element.scrollTop = offset; },
-    update(scroll: ScrollContainer | undefined, mode: ScrollMode = 'scroll') {
-      element.style.overflowX = mode === 'clip' ? 'clip' : 'hidden';
+    cancelDrag: release,
+    update(scroll: ScrollContainer | undefined, mode: ScrollMode = 'scroll', horizontal?: ScrollRange) {
+      element.style.overflowX = mode === 'clip' ? 'clip' : mode === 'scroll' && options.horizontal ? 'auto' : 'hidden';
       element.style.overflowY = mode === 'scroll' ? 'auto' : mode;
       extent.style.height = `${scroll?.contentHeight ?? 0}px`;
+      if (options.horizontal && scroll) {
+        extent.style.width = `${scroll.viewport.width + (horizontal?.maximum ?? 0)}px`;
+        if (element.scrollLeft !== (horizontal?.offset ?? 0)) element.scrollLeft = horizontal?.offset ?? 0;
+      }
       if (scroll && element.scrollTop !== scroll.offset) element.scrollTop = scroll.offset;
-      layout = mode === 'scroll' ? scroll : undefined;
-      if (!layout?.track) release();
-      positionTrack();
+      viewport = mode === 'scroll' ? scroll?.viewport : undefined;
+      bars = scroll && viewport ? layoutScrollbars(scroll, horizontal) : {};
+      if (drag && !bars[drag.axis]?.track) release();
+      positionTracks();
     },
-    layer(clip = layout?.viewport): UiLayer | undefined {
-      if (!layout || !clip) return;
-      const { thumb, viewport } = layout;
+    layer(clip = viewport): UiLayer | undefined {
+      if (!viewport || !clip) return;
       const rectangles: UiRect[] = [];
       if (element.matches(':focus-visible') && intersectRects(viewport, clip)) {
         rectangles.push({ type: 'rect', id: `${id}-focus`, ...viewport, cornerRadius: 4, stroke: focusRing() });
       }
-      if (thumb && intersectRects(thumb, clip)) rectangles.push({ type: 'rect', id, ...thumb, cornerRadius: 2,
-        fill: { type: 'solid', color: themeColor(drag ? 'text-muted' : 'border') } });
+      for (const axis of axes) {
+        const bar = bars[axis];
+        if (bar?.thumb && intersectRects(bar.thumb, clip)) {
+          rectangles.push(...renderScrollbar(scrollbarId(axis), bar, themeColor(drag?.axis === axis ? 'text-muted' : 'border')));
+        }
+      }
       if (rectangles.length) return { rectangles, icons: [], labels: [], clip };
     },
   };

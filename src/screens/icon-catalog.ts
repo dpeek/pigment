@@ -8,9 +8,9 @@ import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { layoutIconCatalog } from './icon-catalog-layout';
 import type { CatalogCell, IconCatalogLayout } from './icon-catalog-layout';
 import { themeColor } from '../theme.ts';
+import { createPreviewScroller } from './preview-scroller.ts';
 
 const BACKGROUND = themeColor('canvas-background');
-const TEXT = themeColor('text');
 
 /** Native card hit areas share the layout used to render each editable catalog icon. */
 export function createIconCatalog(
@@ -21,15 +21,15 @@ export function createIconCatalog(
   const fills = createInteractionFills(motion);
   const scene: Scene = { background: { type: 'solid', color: BACKGROUND }, children: [] };
   let active = false;
-  let offset = 0;
   let hovered: IconId | undefined;
   let focused: IconId | undefined;
   const buttons = new Map<IconId, HTMLButtonElement>();
+  const scroller = createPreviewScroller('icon-catalog-scroll', 'Icon catalog', { scrollbarId: 'catalog-scrollbar' });
+  const { element } = scroller;
   const list = document.createElement('ul');
+  list.id = 'icon-catalog-list';
   list.setAttribute('aria-label', 'Icons');
-  // Unlike overflow:hidden, clip never lets native focus scroll this independently
-  // of the GPU layout. Focus reveals a card by updating our shared scroll offset.
-  list.style.cssText = 'position:absolute;margin:0;padding:0;list-style:none;overflow:clip;clip-path:inset(0);pointer-events:none';
+  list.style.cssText = 'position:absolute;top:0;left:0;margin:0;padding:0;list-style:none;pointer-events:none';
   for (const icon of icons) {
     const item = document.createElement('li');
     item.dataset.iconId = icon;
@@ -38,7 +38,7 @@ export function createIconCatalog(
     button.type = 'button';
     button.disabled = true;
     button.setAttribute('aria-label', `Edit ${icon}`);
-    button.style.cssText = 'position:absolute;border:0;padding:0;margin:0;background:transparent;color:transparent;outline:none;border-radius:12px;cursor:pointer;pointer-events:auto;touch-action:none';
+    button.style.cssText = 'position:absolute;border:0;padding:0;margin:0;background:transparent;color:transparent;outline:none;border-radius:12px;cursor:pointer;pointer-events:auto';
     const label = document.createElement('span');
     label.className = 'visually-hidden';
     label.textContent = icon;
@@ -55,43 +55,46 @@ export function createIconCatalog(
       const current = currentLayout();
       const cell = current.cells[icons.indexOf(icon)];
       const viewport = current.scroll.viewport;
-      if (cell.bounds.y < viewport.y) offset += cell.bounds.y - viewport.y;
+      if (cell.bounds.y < viewport.y) element.scrollTop = current.scroll.offset + cell.bounds.y - viewport.y;
       else if (cell.bounds.y + cell.bounds.height > viewport.y + viewport.height) {
-        offset += cell.bounds.y + cell.bounds.height - viewport.y - viewport.height;
+        element.scrollTop = current.scroll.offset + cell.bounds.y + cell.bounds.height - viewport.y - viewport.height;
       }
       currentLayout();
     }, { signal: events.signal });
     button.addEventListener('blur', () => { if (focused === icon) focused = undefined; }, { signal: events.signal });
   }
-  surface.append(list);
+  element.append(list);
+  surface.append(element);
 
   let cachedLayout: IconCatalogLayout | undefined;
   let visibleCells: CatalogCell[] = [];
   function currentLayout() {
     const width = surface.clientWidth, height = surface.clientHeight;
-    const viewport = appNavigationContentBounds(width, height);
+    const viewport = scroller.viewport(appNavigationContentBounds(width, height));
+    const offset = element.scrollTop || 0;
     const previous = cachedLayout?.scroll;
-    if (cachedLayout && previous?.offset === offset && previous.viewport.x === viewport.x
+    const sameViewport = previous && previous.viewport.x === viewport.x
       && previous.viewport.y === viewport.y && previous.viewport.width === viewport.width
-      && previous.viewport.height === viewport.height) return cachedLayout;
+      && previous.viewport.height === viewport.height;
+    if (cachedLayout && sameViewport && previous.offset === offset) return cachedLayout;
     const result = layoutIconCatalog(width, height, icons.length, offset);
     cachedLayout = result;
-    offset = result.scroll.offset;
-    surface.dataset.scrollOffset = String(offset);
+    scroller.update(result.scroll);
+    surface.dataset.scrollOffset = String(result.scroll.offset);
     surface.dataset.columns = String(result.columns);
     visibleCells = result.cells.filter(({ bounds }) => bounds.width > 0 && viewport.height > 0
       && bounds.y + bounds.height > viewport.y && bounds.y < viewport.y + viewport.height);
     fills.retain(new Set(visibleCells.map(({ index }) => `catalog-${icons[index]}`)));
-    list.style.left = `${viewport.x}px`;
-    list.style.top = `${viewport.y}px`;
-    list.style.width = `${viewport.width}px`;
-    list.style.height = `${viewport.height}px`;
-    for (const cell of result.cells) {
-      const button = buttons.get(icons[cell.index])!;
-      button.style.left = `${cell.bounds.x - viewport.x}px`;
-      button.style.top = `${cell.bounds.y - viewport.y}px`;
-      button.style.width = `${cell.bounds.width}px`;
-      button.style.height = `${cell.bounds.height}px`;
+    if (!sameViewport) {
+      list.style.width = `${viewport.width}px`;
+      list.style.height = `${result.scroll.contentHeight}px`;
+      for (const cell of result.cells) {
+        const button = buttons.get(icons[cell.index])!;
+        button.style.left = `${cell.bounds.x - viewport.x}px`;
+        button.style.top = `${cell.bounds.y - viewport.y + result.scroll.offset}px`;
+        button.style.width = `${cell.bounds.width}px`;
+        button.style.height = `${cell.bounds.height}px`;
+      }
     }
     return result;
   }
@@ -108,10 +111,11 @@ export function createIconCatalog(
     const current = currentLayout();
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? current.scroll.viewport.height : 1;
-    offset += event.deltaY * unit;
+    element.scrollTop = current.scroll.offset + event.deltaY * unit;
     currentLayout();
   }, { signal: events.signal, passive: false });
-  surface.addEventListener('keydown', (event) => {
+  element.addEventListener('wheel', (event) => { if (event.ctrlKey || event.metaKey) event.preventDefault(); }, { signal: events.signal, passive: false });
+  function keydown(event: KeyboardEvent) {
     if (!active || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     const current = currentLayout();
     const button = event.target instanceof Element ? event.target.closest('button') : null;
@@ -127,6 +131,7 @@ export function createIconCatalog(
       return;
     }
     const page = Math.max(1, current.scroll.viewport.height - 40);
+    let offset = current.scroll.offset;
     if (event.key === 'Home') offset = 0;
     else if (event.key === 'End') offset = current.scroll.maximum;
     else if (event.key === 'PageDown' || event.key === ' ' && !event.shiftKey) offset += page;
@@ -135,8 +140,11 @@ export function createIconCatalog(
     else if (event.key === 'ArrowUp') offset -= 40;
     else return;
     event.preventDefault();
+    element.scrollTop = offset;
     currentLayout();
-  }, { signal: events.signal });
+  }
+  surface.addEventListener('keydown', keydown, { signal: events.signal });
+  element.addEventListener('keydown', keydown, { signal: events.signal });
 
   return {
     scene,
@@ -156,18 +164,18 @@ export function createIconCatalog(
         renderedIcons.push(...tile.icons);
         labels.push(...tile.labels);
       }
-      const thumb = current.scroll.thumb;
+      const scrollbar = scroller.layer();
       return { rectangles, icons: renderedIcons, labels, clip: current.scroll.viewport,
-        layers: thumb ? [{ rectangles: [{ type: 'rect', id: 'catalog-scrollbar', ...thumb, cornerRadius: 2,
-          fill: { type: 'solid', color: { ...TEXT, a: TEXT.a * 0.25 } } }], icons: [], labels: [] }] : [],
+        layers: scrollbar ? [scrollbar] : [],
       };
     },
     setActive(next: boolean) {
       active = next;
+      element.hidden = !active;
       for (const button of buttons.values()) button.disabled = !active;
-      if (!active) { fills.clear(); hovered = undefined; focused = undefined; }
+      if (!active) { scroller.cancelDrag(); fills.clear(); hovered = undefined; focused = undefined; }
       else currentLayout();
     },
-    destroy() { fills.clear(); events.abort(); list.remove(); },
+    destroy() { fills.clear(); events.abort(); scroller.destroy(); },
   };
 }

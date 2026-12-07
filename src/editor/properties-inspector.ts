@@ -11,13 +11,15 @@ import { createNumericField } from '../ui/numeric-field';
 import { createSelect } from '../ui/select';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout';
 import { renderButton } from '../ui/button';
+import { createIconToggleGroup } from '../ui/icon-toggle-group.ts';
 import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
 import { createAccordion } from '../ui/accordion';
 import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout';
 import { fontForRole, inspectorLabelStyle } from '../ui/typography';
 import { themeColor } from '../theme';
-import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
+import { clampScrollOffset, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
+import { renderScrollbar } from '../ui/scroll-view';
 import { createPaintControls } from './paint-controls';
 import { createIconSelector } from './icon-selector';
 import { FRAME_LAYOUT_PROPERTIES, getNodeProperty, isFrameLayoutProperty, isStackPropertyLocked,
@@ -37,11 +39,21 @@ const FIELD_LABELS: Record<GeometryProperty, string> = { x: 'X', y: 'Y', width: 
 const FIELD_ICONS: Partial<Record<GeometryProperty, IconId>> = { rotation: 'rotation', cornerRadius: 'corner-radius',
   paddingX: 'square-padding-horizontal', paddingY: 'square-padding-vertical' };
 const CLIP_CONTENT_LABEL = 'Clip content';
-type StackChoice = FrameLayoutMode | NonNullable<FrameLayout['align']> | 'fillStack';
-type InspectorChoice = TextSizing | StackChoice | 'clipContent';
+type StackAlignment = NonNullable<FrameLayout['align']>;
+type FieldChoice = TextSizing | 'clipContent' | 'fillStack';
+type InspectorChoice = FieldChoice | FrameLayoutMode | StackAlignment;
 const SIZING_LABELS: Record<TextSizing, string> = { 'auto-width': 'Auto width', 'auto-height': 'Auto height', fixed: 'Fixed size' };
-const STACK_LABELS: Record<StackChoice, string> = {
-  free: 'Free', row: 'Row', column: 'Column', start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', fillStack: 'Fill remaining space',
+const FILL_STACK_LABEL = 'Fill remaining space';
+const FLOW_OPTIONS: Record<FrameLayoutMode, { label: string; icon: IconId }> = {
+  free: { label: 'Free layout', icon: 'flow-free' },
+  row: { label: 'Horizontal flow', icon: 'flow-horizontal' },
+  column: { label: 'Vertical flow', icon: 'flow-vertical' },
+};
+const ALIGN_OPTIONS: Record<StackAlignment, { label: string; column: IconId; row: IconId }> = {
+  start: { label: 'Align start', column: 'align-left', row: 'align-top' },
+  center: { label: 'Align center', column: 'align-center-x', row: 'align-center-y' },
+  end: { label: 'Align end', column: 'align-right', row: 'align-bottom' },
+  stretch: { label: 'Stretch', column: 'stretch-horizontal', row: 'stretch-vertical' },
 };
 
 export function createPropertiesInspector(
@@ -59,7 +71,7 @@ export function createPropertiesInspector(
   let editId: number | undefined;
   let offset = 0;
   let panelPress: { pointerId: number; grab?: number; choice?: InspectorChoice } | undefined;
-  let choiceRegions: { choice: InspectorChoice; bounds: Rect }[] = [];
+  let fieldChoices: { choice: FieldChoice; bounds: Rect }[] = [];
   let selectorVisible = false;
   let hoveredChoice: InspectorChoice | undefined;
   const fills = createInteractionFills(motion);
@@ -157,40 +169,31 @@ export function createPropertiesInspector(
     if (row) reveal(row);
   }, { signal: events.signal });
   accordion.content.append(clipLabel);
-  const stackInputs = new Map<StackChoice, HTMLInputElement>();
-  function registerStackInput(choice: StackChoice, input: HTMLInputElement) {
-    input.addEventListener('focus', () => {
-      const row = getLayout().layoutChoices.find((region) => region.choice === choice);
-      if (row) reveal(row.bounds);
-    }, { signal: events.signal });
-    stackInputs.set(choice, input);
-  }
-  for (const [groupName, label, choices] of [
-    ['direction', 'Frame layout', FRAME_LAYOUT_MODES], ['alignment', 'Stack alignment', STACK_ALIGNMENTS],
-  ] as const) {
-    const group = document.createElement('div');
-    group.className = 'visually-hidden';
-    group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', label);
-    for (const choice of choices) {
-      const input = document.createElement('input');
-      input.id = `editor-layout-${choice}`;
-      input.type = 'radio';
-      input.name = `editor-layout-${groupName}`;
-      input.setAttribute('aria-label', STACK_LABELS[choice]);
-      input.addEventListener('change', () => { if (input.checked && !input.disabled) activateChoice(choice); }, { signal: events.signal });
-      registerStackInput(choice, input);
-      group.append(input);
-    }
-    accordion.content.append(group);
-  }
+  const flow = createIconToggleGroup(accordion.content, {
+    id: 'editor-layout-flow', label: 'Flow', cornerRadius: ACCORDION_CONTENT_RADIUS, motion, onFocus: reveal, onChange: actions.setFrameLayoutMode,
+    options: FRAME_LAYOUT_MODES.map((value) => ({ value, id: `editor-layout-${value}`, ...FLOW_OPTIONS[value] })),
+  });
+  const align = createIconToggleGroup(accordion.content, {
+    id: 'editor-layout-align', label: 'Align', cornerRadius: ACCORDION_CONTENT_RADIUS, motion, onFocus: reveal, onChange: actions.setFrameLayoutAlignment,
+    options: STACK_ALIGNMENTS.map((value) => {
+      const option = ALIGN_OPTIONS[value];
+      return { value, id: `editor-layout-${value}`, label: option.label,
+        icon: () => node?.type === 'frame' && node.layout?.direction === 'column' ? option.column : option.row };
+    }),
+  });
   accordion.content.append(stackNumbers);
   const fillLabel = document.createElement('label');
   fillLabel.className = 'visually-hidden';
-  fillLabel.textContent = STACK_LABELS.fillStack;
+  fillLabel.textContent = FILL_STACK_LABEL;
   const fillInput = createCheckboxInput('editor-layout-fill', fillLabel, actions.setStackFill, events.signal);
-  registerStackInput('fillStack', fillInput);
+  fillInput.addEventListener('focus', () => {
+    const row = getLayout().stackFill;
+    if (row) reveal(row);
+  }, { signal: events.signal });
   accordion.content.append(fillLabel);
+  const choiceInputs = new Map<InspectorChoice, HTMLInputElement>([
+    ...sizingInputs, ...flow.inputs, ...align.inputs, ['clipContent', clipInput], ['fillStack', fillInput],
+  ]);
 
   function activateChoice(choice: InspectorChoice): void {
     switch (choice) {
@@ -202,9 +205,6 @@ export function createPropertiesInspector(
     }
   }
 
-  function inputForChoice(choice: InspectorChoice): HTMLInputElement {
-    return choice === 'clipContent' ? clipInput : stackInputs.get(choice as StackChoice) ?? sizingInputs.get(choice as TextSizing)!;
-  }
   const paints = createPaintControls(surface, actions, accordion.content, motion, reveal, () => {
     const toolbar = toolbarLayout?.();
     return toolbar?.panelOrientations?.[1] === 'vertical' ? { top: toolbar.panelViewport.y, bottomPanels: toolbar.panels } : undefined;
@@ -246,10 +246,10 @@ export function createPropertiesInspector(
     if (!selectorVisible && selector.isOpen) selector.close();
     iconSelector.update(icon, icon ? selectorBounds : undefined, disabled, displayedNode?.id);
     fontSelector.update(family, family ? selectorBounds : undefined, disabled, displayedNode?.id);
-    choiceRegions = current.sizing.map(({ mode, bounds }) => ({ choice: mode, bounds }));
-    choiceRegions.push(...current.layoutChoices);
-    if (current.clipContent) choiceRegions.push({ choice: 'clipContent', bounds: current.clipContent });
-    choiceRegions = choiceRegions.filter(({ bounds }) => fieldFitsClip(bounds, current.clip));
+    fieldChoices = current.sizing.map(({ mode, bounds }) => ({ choice: mode, bounds }));
+    if (current.stackFill) fieldChoices.push({ choice: 'fillStack', bounds: current.stackFill });
+    if (current.clipContent) fieldChoices.push({ choice: 'clipContent', bounds: current.clipContent });
+    fieldChoices = fieldChoices.filter(({ bounds }) => fieldFitsClip(bounds, current.clip));
     clipLabel.hidden = clipInput.hidden = !current.clipContent || current.clipContent.width <= 0 || current.clipContent.height > current.clip.height;
     clipInput.disabled = clipInput.hidden || disabled;
     clipInput.checked = displayedNode?.type === 'frame' && !!displayedNode.clipContent;
@@ -261,15 +261,14 @@ export function createPropertiesInspector(
       input.disabled = input.hidden || disabled;
       input.checked = displayedNode?.type === 'text' && (displayedNode.sizing ?? 'auto-width') === mode;
     }
-    for (const [choice, input] of stackInputs) {
-      input.hidden = !current.layoutChoices.some((region) => region.choice === choice && region.bounds.width > 0 && region.bounds.height <= current.clip.height);
-      if (input.hidden) fills.clear(`ui-stack-${choice}`);
-      input.disabled = input.hidden || disabled;
-      input.checked = choice === 'fillStack' ? isBoxNode(displayedNode) && !!displayedNode.layoutFill
-        : displayedNode?.type === 'frame' && (choice === (displayedNode.layout?.direction ?? 'free')
-          || choice === (displayedNode.layout?.align ?? 'start'));
-    }
-    fillLabel.hidden = fillInput.hidden;
+    const frame = displayedNode?.type === 'frame' ? displayedNode : undefined;
+    flow.update(current.flow, current.clip, frame && (frame.layout?.direction ?? 'free'), disabled);
+    align.update(current.align, current.clip, frame?.layout && (frame.layout.align ?? 'start'), disabled);
+    const fillRow = current.stackFill;
+    fillLabel.hidden = fillInput.hidden = !fillRow || fillRow.width <= 0 || fillRow.height > current.clip.height;
+    fillInput.disabled = fillInput.hidden || disabled;
+    fillInput.checked = isBoxNode(displayedNode) && !!displayedNode.layoutFill;
+    if (fillInput.hidden) fills.clear('ui-stack-fillStack');
     for (const [property, field] of fields) {
       const layout = current.fields.find((candidate) => candidate.property === property);
       const automatic = property === 'lineHeight' && displayedNode?.type === 'text' && displayedNode.lineHeight === undefined;
@@ -329,7 +328,7 @@ export function createPropertiesInspector(
         paints.clearHover();
         return selector.handlePointer(event);
       }
-      hoveredChoice = choiceRegions.find(({ bounds }) => containsFieldPoint(bounds, point))?.choice;
+      hoveredChoice = [...fieldChoices, ...flow.regions, ...align.regions].find(({ bounds }) => containsFieldPoint(bounds, point))?.choice;
       if (panelPress) {
         if (event.pointerId !== panelPress.pointerId) return true;
         const activate = event.type === 'pointerup' && !disabled && panelPress.choice === hoveredChoice ? hoveredChoice : undefined;
@@ -374,14 +373,14 @@ export function createPropertiesInspector(
         surface.style.cursor = hoveredChoice && !disabled ? 'pointer' : 'default';
         if (event.type === 'pointerdown' && event.isPrimary && event.button === 0) {
           event.preventDefault();
-          const focusTarget = hoveredChoice && !disabled ? inputForChoice(hoveredChoice) : surface;
+          const focusTarget = hoveredChoice && !disabled ? choiceInputs.get(hoveredChoice)! : surface;
           focusTarget.focus({ preventScroll: true });
           const { scroll } = getLayout();
           panelPress = { pointerId: event.pointerId, choice: disabled ? undefined : hoveredChoice };
-          if (scroll.track && scroll.thumb && containsFieldPoint(scroll.track, point)) {
-            const onThumb = point.y >= scroll.thumb.y && point.y < scroll.thumb.y + scroll.thumb.height;
-            panelPress.grab = onThumb ? point.y - scroll.thumb.y : scroll.thumb.height / 2;
-            offset = scrollOffsetFromThumb(scroll, point.y - panelPress.grab);
+          const grab = scrollbarGrab(scroll, point);
+          if (grab !== undefined) {
+            panelPress.grab = grab;
+            offset = scrollOffsetFromThumb(scroll, point.y - grab);
             refresh();
           }
           surface.setPointerCapture(event.pointerId);
@@ -416,13 +415,14 @@ export function createPropertiesInspector(
       const current = currentLayout;
       const panel = accordion.layer;
       if (accordion.expansion === 0) return panel;
-      const scrollbar: UiLayer = { rectangles: current.scroll.thumb ? [{ type: 'rect', id: 'ui-properties-scrollbar', ...current.scroll.thumb,
-        cornerRadius: 2, fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: panelPress?.grab !== undefined ? 0.65 : 0.3 } } }] : [], labels: [], icons: [] };
-      const choices = choiceRegions.map(({ choice, bounds }) => {
-        const input = inputForChoice(choice);
-        const stack = stackInputs.has(choice as StackChoice);
-        const id = choice === 'clipContent' ? 'ui-frame-clip-content' : stack ? `ui-stack-${choice}` : `ui-text-sizing-${choice}`;
-        const label = choice === 'clipContent' ? CLIP_CONTENT_LABEL : stack ? STACK_LABELS[choice as StackChoice] : SIZING_LABELS[choice as TextSizing];
+      const scrollbar: UiLayer = {
+        rectangles: renderScrollbar('ui-properties-scrollbar', current.scroll, { r: 1, g: 1, b: 1, a: panelPress?.grab !== undefined ? 0.65 : 0.3 }),
+        labels: [], icons: [],
+      };
+      const choices: UiLayer[] = fieldChoices.map(({ choice, bounds }) => {
+        const input = choiceInputs.get(choice)!;
+        const id = choice === 'clipContent' ? 'ui-frame-clip-content' : choice === 'fillStack' ? 'ui-stack-fillStack' : `ui-text-sizing-${choice}`;
+        const label = choice === 'clipContent' ? CLIP_CONTENT_LABEL : choice === 'fillStack' ? FILL_STACK_LABEL : SIZING_LABELS[choice];
         const state = { hovered: hoveredChoice === choice,
           pressed: panelPress?.choice === choice && hoveredChoice === choice || input.matches(':active'),
           focused: input.matches(':focus-visible'), disabled };
@@ -432,6 +432,10 @@ export function createPropertiesInspector(
             bounds, cornerRadius: ACCORDION_CONTENT_RADIUS, motion: fills }, { ...state, selected: input.checked });
         return { ...control, clip: current.clip };
       });
+      const flowLayer = flow.layer(hoveredChoice, panelPress?.choice);
+      const alignLayer = align.layer(hoveredChoice, panelPress?.choice);
+      if (flowLayer) choices.push(flowLayer);
+      if (alignLayer) choices.push(alignLayer);
       if (current.layoutTitle && fieldFitsClip(current.layoutTitle, current.clip)) {
         const bounds = current.layoutTitle;
         choices.push({ rectangles: [], icons: [], clip: current.clip, labels: [{ text: 'Layout', font: fontForRole('title', 12),
@@ -445,7 +449,7 @@ export function createPropertiesInspector(
     },
     destroy(): void {
       fills.clear();
-      events.abort(); releasePress(); iconSelector.destroy(); fontSelector.destroy(); paints.destroy();
+      events.abort(); releasePress(); iconSelector.destroy(); fontSelector.destroy(); paints.destroy(); flow.destroy(); align.destroy();
       for (const field of fields.values()) field.destroy();
       accordion.destroy();
     },

@@ -71,20 +71,6 @@ canvas {
   touch-action: none;
 }
 
-.component-preview-scroll {
-  position: absolute;
-  overflow: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-x pan-y;
-  scrollbar-width: thin;
-  scrollbar-color: var(--theme-border) transparent;
-}
-
-.component-preview-scroll:focus-visible {
-  outline: 1px solid var(--theme-accent);
-  outline-offset: -1px;
-}
-
 .gpu-number-input[data-theme-panel] {
   z-index: 8;
 }

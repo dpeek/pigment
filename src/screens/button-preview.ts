@@ -102,7 +102,7 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
     if (lastLayout && key === lastKey) return lastLayout;
     const result = layoutButtonPreview(viewport, { x, y }, comparison, measurements);
     lastLayout = result; lastKey = key;
-    container.update(result.scroll, result.horizontal.maximum);
+    container.update(result.scroll, result.horizontal);
     if (active) {
       surface.dataset.scrollOffset = String(result.scroll.offset);
       if (described !== comparison) { describeMatrix(table, result, comparison); described = comparison; }
@@ -120,7 +120,10 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
       scroller.hidden = !active;
       lastKey = '';
       if (active) currentLayout();
-      else if (lastLayout) controls.update(lastLayout.controls, lastLayout.viewport, comparison, false);
+      else {
+        container.cancelDrag();
+        if (lastLayout) controls.update(lastLayout.controls, lastLayout.viewport, comparison, false);
+      }
     },
     get overlay(): UiOverlay {
       const matrix = currentLayout();
@@ -129,7 +132,8 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
       if (!drawing || drawing.matrix !== matrix || drawing.theme !== theme || drawing.icon !== icon) {
         drawing = { matrix, theme, icon, overlay: renderMatrix(matrix, comparison, measurements) };
       }
-      return { ...drawing.overlay, layers: [...drawing.overlay.layers, ...controls.layers] };
+      const scrollbar = container.layer();
+      return { ...drawing.overlay, layers: [...drawing.overlay.layers, ...(scrollbar ? [scrollbar] : []), ...controls.layers] };
     },
     destroy() { controls.destroy(); container.destroy(); },
   };

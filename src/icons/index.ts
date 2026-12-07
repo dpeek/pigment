@@ -8,6 +8,7 @@ import { lineHeightGraphic } from './line-height';
 import { arrowsFromAxisVerticalGraphic } from './arrows-from-axis-vertical';
 import { squarePaddingHorizontalGraphic, squarePaddingVerticalGraphic } from './square-padding';
 import { gapHorizontalGraphic, gapVerticalGraphic } from './gap';
+import { flowFreeGraphic, flowHorizontalGraphic, flowVerticalGraphic, stretchHorizontalGraphic, stretchVerticalGraphic } from './stack-layout';
 import { duplicateGraphic } from './duplicate';
 import { deleteGraphic } from './delete';
 import { redoGraphic } from './redo';
@@ -71,6 +72,8 @@ const sources = {
   blur: path(blurGraphic), 'line-height': path(lineHeightGraphic), 'arrows-from-axis-vertical': path(arrowsFromAxisVerticalGraphic),
   'square-padding-horizontal': path(squarePaddingHorizontalGraphic), 'square-padding-vertical': path(squarePaddingVerticalGraphic),
   'gap-horizontal': path(gapHorizontalGraphic), 'gap-vertical': path(gapVerticalGraphic),
+  'flow-free': path(flowFreeGraphic), 'flow-horizontal': path(flowHorizontalGraphic), 'flow-vertical': path(flowVerticalGraphic),
+  'stretch-horizontal': path(stretchHorizontalGraphic), 'stretch-vertical': path(stretchVerticalGraphic),
   check: path(checkGraphic), minus: path(minusGraphic), plus: path(plusGraphic), back: path(backGraphic), 'chevron-down': path(chevronDownGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),

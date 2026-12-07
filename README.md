@@ -872,8 +872,11 @@ bun run test    # Run the suite with per-file isolation
 bun run build   # Check and build to dist/
 ```
 
-Cloudflare deployment uses `bun run deploy`. The Cloudflare CLI also needs
-Node.js to load `cloudflare.config.ts`.
+Use `bun run deploy` to build and publish to the existing
+[Pigment Worker](https://pigment.twitchy.workers.dev/). Run
+`bun run deploy:check` to build and check the deployment without uploading it.
+The Cloudflare CLI needs Node.js to load `cloudflare.config.ts` and Cloudflare
+credentials for the configured account.
 
 With the dev server running, open `/test/gpu.html` to compare actual GPU transform,
 paint, rounded-shape, and stroke calculations against the CPU references. This page reports failures when WebGPU is

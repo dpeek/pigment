@@ -1336,7 +1336,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     const target = event.target;
     if (target instanceof Element && target.closest('#theme-panel,[data-theme-panel]')) return;
     const field = target instanceof Element ? target.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea') : null;
-    if ((target instanceof HTMLElement && target.isContentEditable) || (field && field.type !== 'checkbox')) return;
+    if ((target instanceof HTMLElement && target.isContentEditable) || (field && field.type !== 'checkbox' && field.type !== 'radio')) return;
     if (view.isLayerDragging) {
       // The list owns the pointer until drop or cancellation; document keys cannot
       // change the source stack underneath its insertion preview.

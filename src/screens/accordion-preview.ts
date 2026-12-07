@@ -60,6 +60,8 @@ export function createAccordionPreview(surface: HTMLElement, viewportBounds: () 
 
     const top = pane.y - scroll.offset;
     const layers: UiLayer[] = [];
+    const scrollbar = scroller.layer();
+    if (scrollbar) layers.push(scrollbar);
     popoverHit.hidden = true;
     for (const row of rows) {
       const closedHeight = headerHeight + 2 * ACCORDION_PANEL_INSET;
@@ -95,6 +97,7 @@ export function createAccordionPreview(surface: HTMLElement, viewportBounds: () 
       element.hidden = !active;
       if (active) current();
       else {
+        scroller.cancelDrag();
         popoverHit.hidden = true;
         for (const { accordion } of examples) accordion.update(undefined);
       }

@@ -3,7 +3,7 @@ import { box, column, findLayout, layout, measureLayout, row } from '../core/lay
 import type { LayoutNode, LayoutResult } from '../core/layout.ts';
 import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import type { NumericFieldLayout } from '../ui/numeric-field-layout.ts';
-import { FRAME_LAYOUT_MODES, STACK_ALIGNMENTS, TEXT_SIZING_MODES } from '../scene.ts';
+import { TEXT_SIZING_MODES } from '../scene.ts';
 import type { SceneNode } from '../scene.ts';
 import { FRAME_LAYOUT_PROPERTIES, GEOMETRY_PROPERTIES, RECT_PROPERTIES, TEXT_PROPERTIES } from './properties.ts';
 import type { NodeProperty } from './properties.ts';
@@ -98,9 +98,9 @@ function propertiesContent(type: PropertiesType, stack: StackControls): LayoutNo
     geometry(type),
     ...(type === 'frame' || stack.childFill ? [column([
       box('layout-title', { width: 'fill', height: 16 }),
-      ...(type === 'frame' ? [row(FRAME_LAYOUT_MODES.map((mode) => fieldBox(`layout-${mode}`)), { width: 'fill', gap: 4 })] : []),
+      ...(type === 'frame' ? [fieldBox('layout-flow')] : []),
       ...(type === 'frame' && stack.enabled ? [
-        row(STACK_ALIGNMENTS.map((align) => fieldBox(`layout-${align}`)), { width: 'fill', gap: 4 }),
+        fieldBox('layout-align'),
         propertyBox('gap'),
         row([propertyBox('paddingX'), propertyBox('paddingY')], { width: 'fill', gap: GAP }),
       ] : []),
@@ -136,7 +136,7 @@ export function layoutPropertiesPanel(
   const { scroll, contentWidth: width } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!bounds.popoverViewport);
   const clip = { ...viewport, width };
   const appearance: PaintControlsLayout = { bounds: clip, sections: {} };
-  if (!tree) return { panel, header, popover, fields: [], sizing: [], layoutChoices: [], layoutTitle: undefined,
+  if (!tree) return { panel, header, popover, fields: [], sizing: [], flow: undefined, align: undefined, stackFill: undefined, layoutTitle: undefined,
     clipContent: undefined, iconSelector: undefined, fontSelector: undefined, appearance, clip, scroll };
   const content = layout(tree, { x: viewport.x, y: viewport.y - scroll.offset, width, height: contentHeight });
   const field = (id: string) => layoutNumericField(findLayout(content, id).bounds);
@@ -157,13 +157,11 @@ export function layoutPropertiesPanel(
   const iconSelector = type === 'icon' ? findLayout(content, 'icon-selector').bounds : undefined;
   const fontSelector = type === 'text' ? findLayout(content, 'font-selector').bounds : undefined;
   const fields = type === 'canvas' ? [] : propertyFields(content, type, stack.enabled);
-  const layoutChoices = [
-    ...(type === 'frame' ? FRAME_LAYOUT_MODES : []),
-    ...(type === 'frame' && stack.enabled ? STACK_ALIGNMENTS : []),
-    ...(stack.childFill ? ['fillStack' as const] : []),
-  ].map((choice) => ({ choice, bounds: findLayout(content, choice === 'fillStack' ? 'stack-fill' : `layout-${choice}`).bounds }));
-  const layoutTitle = layoutChoices.length ? findLayout(content, 'layout-title').bounds : undefined;
-  return { panel, header, popover, fields, sizing, layoutChoices, layoutTitle, clipContent, iconSelector, fontSelector, appearance, clip, scroll };
+  const flow = type === 'frame' ? findLayout(content, 'layout-flow').bounds : undefined;
+  const align = flow && stack.enabled ? findLayout(content, 'layout-align').bounds : undefined;
+  const stackFill = stack.childFill ? findLayout(content, 'stack-fill').bounds : undefined;
+  const layoutTitle = flow || stackFill ? findLayout(content, 'layout-title').bounds : undefined;
+  return { panel, header, popover, fields, sizing, flow, align, stackFill, layoutTitle, clipContent, iconSelector, fontSelector, appearance, clip, scroll };
 }
 
 /** The same geometry layout can be placed independently of its containing panel. */

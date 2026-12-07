@@ -12,7 +12,8 @@ import { inspectorIconSize } from '../ui/button-size.ts';
 import { UI_TEXT_COLOR, UI_MUTED_COLOR } from '../ui/panel';
 import type { TooltipTarget } from '../ui/tooltip';
 import { fieldFitsClip } from '../ui/numeric-field-layout';
-import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
+import { clampScrollOffset, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
+import { renderScrollbar } from '../ui/scroll-view';
 import { containsPoint } from './toolbar-layout';
 import { ARRANGEMENT_ACTIONS, ARRANGEMENT_LABELS, layoutArrangementPanel, pickArrangementButton } from './arrangement-layout';
 import type { ArrangementAction } from './arrangement';
@@ -159,10 +160,10 @@ export function createArrangementPanel(
           event.preventDefault();
           surface.focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, action: hover && enabled(hover) ? hover : undefined };
-          if (current.scroll.track && current.scroll.thumb && containsPoint(current.body, point) && containsPoint(current.scroll.track, point)) {
-            const onThumb = point.y >= current.scroll.thumb.y && point.y <= current.scroll.thumb.y + current.scroll.thumb.height;
-            pressed.thumbGrab = onThumb ? point.y - current.scroll.thumb.y : current.scroll.thumb.height / 2;
-            offset = scrollOffsetFromThumb(current.scroll, point.y - pressed.thumbGrab);
+          const grab = containsPoint(current.body, point) ? scrollbarGrab(current.scroll, point) : undefined;
+          if (grab !== undefined) {
+            pressed.thumbGrab = grab;
+            offset = scrollOffsetFromThumb(current.scroll, point.y - grab);
           }
           surface.setPointerCapture(event.pointerId);
         }
@@ -227,9 +228,10 @@ export function createArrangementPanel(
       });
       const labels: TextLabel[] = [{ text: 'Distribute', font: fontForRole('title', 12), x: current.heading.x + 4, y: current.heading.y + current.heading.height / 2, color: UI_MUTED_COLOR }];
       const layers: UiLayer[] = [{ rectangles, icons, labels, clip: current.clip }];
-      if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: 'ui-arrangement-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
-        fill: { type: 'solid', color: { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) } } }], icons: [], labels: [],
-        clip: current.body });
+      if (current.scroll.thumb) layers.push({
+        rectangles: renderScrollbar('ui-arrangement-scrollbar', current.scroll, { ...UI_TEXT_COLOR, a: UI_TEXT_COLOR.a * (pressed?.thumbGrab !== undefined ? 0.65 : 0.3) }),
+        icons: [], labels: [], clip: current.body,
+      });
       return { ...panel, layers, tooltipTargets };
     },
     destroy(): void { fills.clear(); events.abort(); release(); accordion.destroy(); },

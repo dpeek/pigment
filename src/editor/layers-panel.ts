@@ -15,7 +15,8 @@ import { renderListRow } from '../ui/list-row';
 import { layoutListRowContent, resolveListRowSize } from '../ui/list-row-layout';
 import { editorPanelHit } from './panel-layout';
 import { createInteractionFills } from '../ui/interaction-fill.ts';
-import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
+import { clampScrollOffset, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container';
+import { renderScrollbar } from '../ui/scroll-view';
 import { layerRowBounds, layerRowsClip, LAYER_ROW_HEIGHT, LAYER_ROW_STRIDE, layoutLayers, pickLayerRow, visibleLayerRange,
   layerInsertionY, layerDragScrollVelocity } from './layers-layout';
 import { containsPoint, type ToolbarLayout } from './toolbar-layout';
@@ -579,10 +580,10 @@ export function createLayersPanel(surface: SVGSVGElement,
           surface.focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, start: point, rowId: hovered,
             disclosure: hovered !== undefined && disclosureHit(nodes.findIndex((node) => node.id === hovered), point), range: event.shiftKey, toggle: event.metaKey || event.ctrlKey };
-          if (state.gesture === null && current.scroll.track && current.scroll.thumb && containsPoint(current.rowClip, point) && containsPoint(current.scroll.track, point)) {
-            const onThumb = containsPoint({ ...current.scroll.thumb, x: current.scroll.track.x, width: current.scroll.track.width }, point);
-            pressed.thumbGrab = onThumb ? point.y - current.scroll.thumb.y : current.scroll.thumb.height / 2;
-            offset = scrollOffsetFromThumb(current.scroll, point.y - pressed.thumbGrab);
+          const grab = state.gesture === null && containsPoint(current.rowClip, point) ? scrollbarGrab(current.scroll, point) : undefined;
+          if (grab !== undefined) {
+            pressed.thumbGrab = grab;
+            offset = scrollOffsetFromThumb(current.scroll, point.y - grab);
           }
           surface.setPointerCapture(event.pointerId);
         }
@@ -722,10 +723,7 @@ export function createLayersPanel(surface: SVGSVGElement,
         layers.push(preview);
       }
       if (current.scroll.thumb) layers.push({
-        rectangles: [{
-          type: 'rect', id: 'ui-layers-scrollbar', ...current.scroll.thumb, cornerRadius: 2,
-          fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: pressed?.thumbGrab !== undefined ? 0.65 : 0.3 } },
-        }],
+        rectangles: renderScrollbar('ui-layers-scrollbar', current.scroll, { r: 1, g: 1, b: 1, a: pressed?.thumbGrab !== undefined ? 0.65 : 0.3 }),
         labels: [], icons: [], clip: current.rowClip,
       });
       return { ...panel, layers };

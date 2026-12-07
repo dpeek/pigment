@@ -21,8 +21,11 @@ test('frame geometry and Clip content precede Fill, Stroke and Drop shadow on de
     assert.ok(fieldFitsClip(rotation, result.clip) && fieldFitsClip(radius, result.clip));
     assert.equal(radius.y + radius.height + 8, result.clipContent.y);
     assert.equal(result.clipContent.y + result.clipContent.height + 8, result.layoutTitle.y);
-    assert.deepEqual(result.layoutChoices.map(({ choice }) => choice), ['free', 'row', 'column']);
-    assert.ok(result.layoutChoices.every(({ bounds }) => bounds.y + bounds.height <= fill.bounds.y));
+    assert.ok(result.flow.y + result.flow.height <= fill.bounds.y);
+    assert.equal(result.align, undefined);
+    const stacked = layoutPropertiesPanel(width, height, 0, 'frame', true, 1, undefined, { enabled: true });
+    assert.ok(stacked.flow.y + stacked.flow.height < stacked.align.y);
+    assert.ok(stacked.align.y + stacked.align.height < stacked.fields.find(({ property }) => property === 'gap').row.y);
     assert.equal(fill.bounds.y + fill.bounds.height + 8, stroke.bounds.y);
     assert.equal(stroke.bounds.y + stroke.bounds.height + 8, shadow.bounds.y);
     const bottom = layoutPropertiesPanel(width, height, result.scroll.maximum, 'frame');

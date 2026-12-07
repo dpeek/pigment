@@ -511,15 +511,29 @@ test('Numeric Field compares three value formats across five states without focu
   assert.deepEqual([columns.value, rows.value], ['format', 'state']);
 });
 
-test('a narrow Numeric Field grid can scroll the last state fully into view', (t) => {
+test('dragging the horizontal scrollbar reveals the last state in a narrow Numeric Field grid', (t) => {
   const { screen, surface, find } = setup(t);
-  surface.clientWidth = 390; surface.clientHeight = 640;
+  surface.clientWidth = 390; surface.clientHeight = 300;
   screen.setPage('numeric-field');
   const grid = find('numeric-field-matrix-scroll');
   const viewport = screen.overlay.clip;
   const extent = parseFloat(grid.children[0].style.width);
   assert.ok(extent > viewport.width);
-  grid.scrollLeft = extent - viewport.width;
+  assert.equal(grid.style.scrollbarWidth, 'none');
+  const thumb = paintedRect(screen, 'numeric-field-matrix-scroll-scrollbar-horizontal');
+  const track = find('numeric-field-matrix-scroll-scrollbar-horizontal-hit');
+  const vertical = find('numeric-field-matrix-scroll-scrollbar-hit');
+  assert.equal(track.getBoundingClientRect().right, vertical.getBoundingClientRect().left);
+  assert.equal(vertical.getBoundingClientRect().bottom, track.getBoundingClientRect().top);
+  const start = { ...center(thumb), pointerId: 7, isPrimary: true, button: 0, buttons: 1 };
+  track.dispatchEvent(event('pointerdown', start));
+  assert.equal(track.hasPointerCapture(7), true);
+  const end = { ...start, clientX: start.clientX + extent };
+  track.dispatchEvent(event('pointermove', end));
+  track.dispatchEvent(event('pointerup', { ...end, buttons: 0 }));
+  assert.equal(track.hasPointerCapture(7), false);
+  assert.equal(grid.scrollLeft, extent - viewport.width);
+  assert.equal(grid.scrollTop, 0);
   const last = paintedRect(screen, 'numeric-field-sample-number-disabled');
   assert.ok(last.x >= viewport.x && last.x + last.width <= viewport.x + viewport.width);
 });

@@ -66,7 +66,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   rowControls.tabIndex = -1;
   rowContent.style.position = 'relative';
   rowControls.append(rowContent);
-  const rowScroll = createScrollView(rowControls, rowContent, 'theme-scrollbar', events.signal, refresh);
+  const rowScroll = createScrollView(rowControls, rowContent, 'theme-scrollbar', events.signal, { onScroll: refresh });
   popupHit.hidden = true;
   surface.append(rowControls, sectionPopupHit, popupHit);
   const panelHits = new Map(sectionIds.map((key) => {
@@ -101,7 +101,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     content.style.pointerEvents = 'none';
     const extent = document.createElement('div');
     content.append(extent);
-    return [key, createScrollView(content, extent, `theme-${key}-scrollbar`, events.signal, refresh)] as const;
+    return [key, createScrollView(content, extent, `theme-${key}-scrollbar`, events.signal, { onScroll: refresh })] as const;
   }));
 
   function currentLayout() {

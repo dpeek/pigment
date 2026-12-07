@@ -108,7 +108,7 @@ export function createNumericFieldPreview(surface: HTMLElement, viewportBounds: 
     if (revision !== measuredAt) { measurements = measure(); measuredAt = revision; }
     matrix = layoutNumericFieldPreview(viewport, { x, y }, columns, measurements);
     layoutKey = key;
-    container.update(matrix.scroll, matrix.horizontal.maximum);
+    container.update(matrix.scroll, matrix.horizontal);
     if (active) {
       positionPreviewElement(group, viewport);
       surface.dataset.scrollOffset = String(matrix.scroll.offset);
@@ -125,6 +125,7 @@ export function createNumericFieldPreview(surface: HTMLElement, viewportBounds: 
     setActive(next: boolean) {
       active = next;
       group.hidden = group.inert = scroller.hidden = !next;
+      if (!active) container.cancelDrag();
       if (active || matrix) currentLayout();
     },
     get overlay() {
@@ -132,7 +133,8 @@ export function createNumericFieldPreview(surface: HTMLElement, viewportBounds: 
       if (!drawing || drawing.matrix !== current || drawing.theme !== theme) {
         drawing = { matrix: current, theme, overlay: drawMatrix(current) };
       }
-      return { ...drawing.overlay, layers: [...drawing.overlay.layers, ...selects.layers] };
+      const scrollbar = container.layer();
+      return { ...drawing.overlay, layers: [...drawing.overlay.layers, ...(scrollbar ? [scrollbar] : []), ...selects.layers] };
     },
     destroy() { selects.destroy(); group.remove(); container.destroy(); },
   };

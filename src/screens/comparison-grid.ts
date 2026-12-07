@@ -6,7 +6,7 @@ import type { ComparisonGridLayout } from './comparison-grid-layout.ts';
 import { createPreviewScroller } from './preview-scroller.ts';
 
 export function createComparisonScroller(id: string, name: string) {
-  const scroller = createPreviewScroller(id, name);
+  const scroller = createPreviewScroller(id, name, { horizontal: true });
   const table = document.createElement('table');
   table.className = 'visually-hidden';
   scroller.element.append(table);

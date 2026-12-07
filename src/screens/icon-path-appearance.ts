@@ -12,7 +12,8 @@ import type { UiOverlay } from '../ui';
 import { createNumericField } from '../ui/numeric-field';
 import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
 import { containsFieldPoint, fieldFitsClip, layoutNumericField } from '../ui/numeric-field-layout';
-import { layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal, type ScrollContainer } from '../ui/scroll-container.ts';
+import { layoutScrollContainer, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal, type ScrollContainer } from '../ui/scroll-container.ts';
+import { renderScrollbar } from '../ui/scroll-view.ts';
 import { themeColor } from '../theme.ts';
 
 type Target = 'fill' | 'stroke';
@@ -218,9 +219,9 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
       const point = pointFromEvent(event);
       const inside = hit(point);
       if (current && scroll?.track && scroll.thumb) {
-        if (event.type === 'pointerdown' && event.isPrimary && event.button === 0 && containsFieldPoint(scroll.track, point)) {
+        const thumbGrab = scrollbarGrab(scroll, point);
+        if (event.type === 'pointerdown' && event.isPrimary && event.button === 0 && thumbGrab !== undefined) {
           event.preventDefault();
-          const thumbGrab = containsFieldPoint(scroll.thumb, point) ? point.y - scroll.thumb.y : scroll.thumb.height / 2;
           pressed = { pointerId: event.pointerId, thumbGrab };
           surface.setPointerCapture(event.pointerId);
         }
@@ -283,8 +284,7 @@ export function createIconPathAppearance(surface: HTMLElement, options: Options)
         labels.push(...checkbox.labels);
         icons.push(...checkbox.icons);
       }
-      if (scroll?.thumb) rectangles.push({ type: 'rect', id: 'icon-path-scrollbar', ...scroll.thumb, cornerRadius: 2,
-        fill: { type: 'solid', color: themeColor('text-muted') } });
+      rectangles.push(...renderScrollbar('icon-path-scrollbar', scroll, themeColor('text-muted')));
       return { ...background, layers: clipUiLayers([{ rectangles, labels, icons }, ...uiLayers(field.overlay)], clip, accordion.expanded) };
     },
     destroy(): void {

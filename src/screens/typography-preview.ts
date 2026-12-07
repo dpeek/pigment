@@ -9,6 +9,7 @@ import type { ScrollContainer } from '../ui/scroll-container.ts';
 import { fitLabel, measureText, uiLabelMetricsRevision } from '../ui/text.ts';
 import { inspectorLabelStyle, resolveRoleFamily, resolveTextStyle, typographyRevision } from '../ui/typography.ts';
 import type { TextRole } from '../ui/typography.ts';
+import { createPreviewScroller } from './preview-scroller.ts';
 
 type Specimen = { role: TextRole; name: string; sample: string };
 
@@ -99,20 +100,19 @@ export function renderTypographyPreview(viewport: Rect, offset: number): { overl
   const top = viewport.y - scroll.offset;
   const rectangles = content.rectangles.map((rect) => ({ ...rect, x: rect.x + viewport.x, y: rect.y + top }));
   const labels = content.labels.map((label) => ({ ...label, x: label.x + viewport.x, y: label.y + top }));
-  if (scroll.thumb) rectangles.push({ type: 'rect', id: 'typography-scrollbar', ...scroll.thumb, cornerRadius: 2,
-    fill: { type: 'solid', color: themeColor('border') } });
   return { scroll, overlay: { rectangles, labels, icons: [], clip: viewport } };
 }
 
 export function createTypographyPreview(surface: HTMLElement, viewportBounds: () => Rect) {
+  const scroller = createPreviewScroller('typography-preview-scroll', 'Typography preview', { scrollbarId: 'typography-scrollbar' });
+  const { element } = scroller;
   const section = document.createElement('section');
   section.className = 'visually-hidden';
   section.setAttribute('aria-label', 'Typography specimens');
-  section.hidden = true;
   const descriptions = typographySpecimens.map(() => document.createElement('p'));
   section.append(...descriptions);
-  surface.append(section);
-  let offset = 0;
+  element.append(section);
+  surface.append(element);
   let describedAt = -1;
 
   function current() {
@@ -121,19 +121,25 @@ export function createTypographyPreview(surface: HTMLElement, viewportBounds: ()
       typographySpecimens.forEach((specimen, index) => { descriptions[index].textContent = describeTypographySpecimen(specimen); });
       describedAt = revision;
     }
-    const result = renderTypographyPreview(viewportBounds(), offset);
-    offset = result.scroll.offset;
-    surface.dataset.scrollOffset = String(offset);
+    const result = renderTypographyPreview(scroller.viewport(viewportBounds()), element.scrollTop);
+    scroller.update(result.scroll);
+    surface.dataset.scrollOffset = String(result.scroll.offset);
     return result;
   }
   return {
-    get overlay() { return current().overlay; },
-    get scroll() { return current().scroll; },
-    scrollTo(value: number) { offset = value; current(); },
-    setActive(active: boolean) {
-      section.hidden = !active;
-      if (active) { delete surface.dataset.columns; current(); }
+    get overlay() {
+      const { overlay } = current();
+      const scrollbar = scroller.layer();
+      return { ...overlay, layers: scrollbar ? [scrollbar] : [] };
     },
-    destroy() { section.remove(); },
+    get scroll() { return current().scroll; },
+    get hasFocus() { return document.activeElement === element; },
+    scrollTo(value: number) { element.scrollTop = value; current(); },
+    setActive(active: boolean) {
+      element.hidden = !active;
+      if (active) { delete surface.dataset.columns; current(); }
+      else scroller.cancelDrag();
+    },
+    destroy() { scroller.destroy(); },
   };
 }

@@ -28,7 +28,8 @@ test('catalog tiles paint interruptible feedback and release tracks as cards scr
     if (document) globalThis.document = document; else delete globalThis.document;
   });
   catalog.setActive(true);
-  const [first, , last] = surface.children[0].children.map((item) => item.children[0]);
+  const list = surface.children[0].children.find(({ id }) => id === 'icon-catalog-list');
+  const [first, , last] = list.children.map((item) => item.children[0]);
   const tile = (icon) => catalog.overlay.rectangles.find((rect) => rect.id === `catalog-${icon}`);
   assert.deepEqual(tile('check').fill.color, themeColor('surface'));
   first.dispatchEvent(new Event('pointerenter'));
@@ -74,16 +75,17 @@ test('catalog native hit areas and paint clip move together when navigation padd
   const viewport = appNavigationContentBounds(surface.clientWidth, surface.clientHeight);
   assert.deepEqual(overlay.clip, viewport);
   assert.ok(viewport.y > previous.y, 'a taller app toolbar invalidates the cached catalog layout');
-  const list = surface.children[0];
-  assert.equal(list.style.top, `${viewport.y}px`);
-  assert.equal(list.style.height, `${viewport.height}px`);
+  const scroller = surface.children[0];
+  const list = scroller.children.find(({ id }) => id === 'icon-catalog-list');
+  assert.equal(scroller.style.top, `${viewport.y}px`);
+  assert.equal(scroller.style.height, `${viewport.height}px`);
   const first = overlay.rectangles.find((rect) => rect.id === 'catalog-check');
   assert.ok(first.y >= viewport.y);
   assert.equal(Number.parseFloat(list.children[0].children[0].style.top) + viewport.y, first.y);
 });
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 64);
+  assert.equal(iconIds.length, 69);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -126,6 +128,8 @@ test('catalog icons preserve their viewBox, paint grouping and fill or stroke st
     rotation: 2, 'corner-radius': 4, 'stroke-width': 3, blur: 13, 'line-height': 4, 'arrows-from-axis-vertical': 5,
     'square-padding-horizontal': 3, 'square-padding-vertical': 3,
     'gap-horizontal': 6, 'gap-vertical': 6,
+    'flow-free': 2, 'flow-horizontal': 2, 'flow-vertical': 2,
+    'stretch-horizontal': 4, 'stretch-vertical': 4,
     check: 1, minus: 1, plus: 2, back: 2, 'chevron-down': 1,
     'align-left': 3, 'align-center-x': 3, 'align-right': 3,
     'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,

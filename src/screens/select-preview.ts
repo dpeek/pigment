@@ -63,7 +63,7 @@ export function createSelectPreview(surface: HTMLElement, viewportBounds: () => 
     if (measuredAt !== revision) { measurements = measureSelectPreview(); measuredAt = revision; }
     const next = layoutSelectPreview(viewport, { x, y }, measurements);
     matrix = next; lastKey = key;
-    container.update(next.scroll, next.horizontal.maximum);
+    container.update(next.scroll, next.horizontal);
     fields.update(next.cells, viewport, next.bodyClip, active);
     if (active) surface.dataset.scrollOffset = String(next.scroll.offset);
     return next;
@@ -78,14 +78,18 @@ export function createSelectPreview(surface: HTMLElement, viewportBounds: () => 
       scroller.hidden = !active;
       lastKey = '';
       if (active) currentLayout();
-      else if (matrix) fields.update(matrix.cells, matrix.viewport, matrix.bodyClip, false);
+      else {
+        container.cancelDrag();
+        if (matrix) fields.update(matrix.cells, matrix.viewport, matrix.bodyClip, false);
+      }
     },
     get overlay() {
       const current = currentLayout(), theme = themeRevision();
       if (!frame || frame.matrix !== current || frame.theme !== theme) {
         frame = { matrix: current, theme, overlay: renderComparisonGrid(current, 'select', 'State') };
       }
-      return { ...frame.overlay, layers: [...frame.overlay.layers, ...fields.layers] };
+      const scrollbar = container.layer();
+      return { ...frame.overlay, layers: [...frame.overlay.layers, ...(scrollbar ? [scrollbar] : []), ...fields.layers] };
     },
     destroy() { fields.destroy(); container.destroy(); },
   };

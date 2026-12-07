@@ -261,6 +261,8 @@ export function createExpandingSelectPreview(surface: HTMLElement, viewportBound
     positionPreviewElement(trigger, field, origin);
     positionPreviewElement(list, listViewport, origin);
     const overlay: UiOverlay & { layers: UiLayer[] } = { rectangles: [], icons: [], labels: [], layers: [], clip: pane };
+    const pageScrollbar = scroller.layer();
+    if (pageScrollbar) overlay.layers.push(pageScrollbar);
     if (trigger.disabled) return { scroll, overlay };
 
     const pillRadius = Math.min(rowHeight, closedWidth) / 2;
@@ -380,7 +382,7 @@ export function createExpandingSelectPreview(surface: HTMLElement, viewportBound
     setActive(active: boolean) {
       element.hidden = !active;
       if (active) current();
-      else setOpen(false, 0);
+      else { scroller.cancelDrag(); setOpen(false, 0); }
     },
     destroy() {
       events.abort();

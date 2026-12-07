@@ -18,6 +18,7 @@
     "orumai:setup": "bun --no-env-file install --frozen-lockfile",
     "orumai:verify": "bun --no-env-file run test && bun --no-env-file run build",
     "deploy": "bun run build && bunx cf@1.0.0-rc.7 deploy ./dist",
+    "deploy:check": "bun run deploy --dry-run",
     "preview": "bun --bun vite preview --host 127.0.0.1"
   },
   "dependencies": {

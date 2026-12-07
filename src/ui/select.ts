@@ -10,7 +10,8 @@ import { renderListRow } from './list-row.ts';
 import { metricsRevision, uiMetrics } from './metrics.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { surfaceRect } from './panel.ts';
-import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from './scroll-container.ts';
+import { clampScrollOffset, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal } from './scroll-container.ts';
+import { renderScrollbar } from './scroll-view.ts';
 import { layoutSelectContent, layoutSelectPopup, resolveSelectSize, selectFieldWidth, selectOptionAt } from './select-layout.ts';
 import { layoutLabel, measureText, uiLabelMetricsRevision, type ShapeLabel } from './text.ts';
 import type { ControlLabelStyle } from './typography.ts';
@@ -323,11 +324,10 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
         // Preserve the trigger's focus during menu selection and scrollbar drags.
         // A new focus goes through the browser's normal pointer action before open() transfers it.
         if (document.activeElement === trigger) event.preventDefault();
-        if (insidePopup && current?.scroll.track && containsFieldPoint(current.scroll.track, point)) {
-          const { scroll } = current;
-          const onThumb = containsFieldPoint(scroll.thumb!, point);
-          pressed = { pointerId: event.pointerId, part: 'scroll', grab: onThumb ? point.y - scroll.thumb!.y : scroll.thumb!.height / 2 };
-          offset = scrollOffsetFromThumb(scroll, point.y - pressed.grab!);
+        const grab = insidePopup ? scrollbarGrab(current?.scroll, point) : undefined;
+        if (grab !== undefined && current) {
+          pressed = { pointerId: event.pointerId, part: 'scroll', grab };
+          offset = scrollOffsetFromThumb(current.scroll, point.y - grab);
         } else pressed = { pointerId: event.pointerId, part: insidePopup ? 'option' : 'field', index };
         surface.setPointerCapture(event.pointerId);
         return true;
@@ -377,8 +377,9 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
         });
       }
       optionFills.retain(visible);
-      if (current.scroll.thumb) layers.push({ rectangles: [{ type: 'rect', id: `${config.id}-scrollbar`, ...current.scroll.thumb,
-        cornerRadius: 2, fill: { type: 'solid', color: themeColor('text-muted') } }], labels: [], icons: [] });
+      if (current.scroll.thumb) layers.push({
+        rectangles: renderScrollbar(`${config.id}-scrollbar`, current.scroll, themeColor('text-muted')), labels: [], icons: [],
+      });
       return layers;
     },
     destroy(): void { events.abort(); release(); fieldFills.clear(); optionFills.clear(); semantic.remove(); },
