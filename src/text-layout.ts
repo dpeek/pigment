@@ -1,4 +1,6 @@
-import { fontForFamily, normalizeFontWeight, resolveFontFamily } from './font.ts';
+import type { BundledGlyphFaces } from './bundled-glyph-fonts.ts';
+import { prepareGlyphParagraph, type GlyphParagraph } from './core/glyph-paragraph.ts';
+import { DEFAULT_TEXT_FAMILY, fontForFamily, normalizeFontWeight, resolveFontFamily, type KatagamiFamilyId } from './font.ts';
 import type { TextNode } from './scene.ts';
 import type { Rect } from './core/geometry.ts';
 import { AUTO_LINE_HEIGHT_RATIO, fontMetricsRevision, measureFontBox, measureTextRun } from './text-metrics.ts';
@@ -25,6 +27,46 @@ const layouts = new WeakMap<TextContent, TextLayout>();
 let lastLayout: TextLayout | undefined;
 const TEXT_TAB_SIZE = 4;
 let wrapsFormValuesToWidth: boolean | undefined;
+
+type OutlineLayout = { paragraph: GlyphParagraph; width: number; height: number; wrapWidth?: number };
+type OutlineCache = OutlineLayout & {
+  face: NonNullable<BundledGlyphFaces[KatagamiFamilyId]>;
+  text: string;
+  size: number;
+  weight: number;
+  lineHeight: number;
+  prepared: ReturnType<typeof prepareGlyphParagraph>;
+};
+let documentFaces: BundledGlyphFaces | undefined;
+const outlineLayouts = new WeakMap<TextContent, OutlineCache>();
+let lastOutline: OutlineCache | undefined;
+
+export function setDocumentTextFaces(faces: BundledGlyphFaces | undefined): void {
+  documentFaces = faces;
+  lastOutline = undefined;
+}
+
+export function layoutOutlineText(node: TextContent): OutlineCache | undefined {
+  const family = resolveFontFamily(node.fontFamily);
+  const face = documentFaces?.[family as KatagamiFamilyId] ?? documentFaces?.[DEFAULT_TEXT_FAMILY];
+  if (!face) return;
+  const weight = normalizeFontWeight(family, node.fontWeight);
+  const wrapWidth = node.sizing === 'auto-height' || node.sizing === 'fixed' ? node.width : undefined;
+  const lineHeight = getTextLineHeight(node);
+  const cached = outlineLayouts.get(node) ?? lastOutline;
+  const matchingText = cached?.face === face && cached.text === node.text && cached.size === node.fontSize && cached.weight === weight;
+  if (matchingText && cached.wrapWidth === wrapWidth && cached.lineHeight === lineHeight) {
+    outlineLayouts.set(node, cached);
+    return cached;
+  }
+  const prepared = matchingText ? cached.prepared : prepareGlyphParagraph(face.atWeight(weight), node.text, node.fontSize);
+  const paragraph = prepared.layout(wrapWidth ?? Infinity, lineHeight);
+  const result: OutlineCache = { face, prepared, paragraph, text: node.text, size: node.fontSize, weight, lineHeight, wrapWidth,
+    width: Math.max(1, paragraph.maxAdvance), height: Math.max(1, paragraph.height) };
+  outlineLayouts.set(node, result);
+  lastOutline = result;
+  return result;
+}
 
 export function getTextLineHeight(node: Pick<TextNode, 'fontSize' | 'lineHeight'>): number {
   return node.lineHeight ?? node.fontSize * AUTO_LINE_HEIGHT_RATIO;
@@ -186,10 +228,11 @@ export function sizeTextNode(node: Omit<TextNode, 'width' | 'height'> & Partial<
   if (node.sizing === 'fixed' && node.width !== undefined && node.height !== undefined) {
     return { ...node, width: node.width, height: node.height };
   }
-  const layout = layoutText(node);
+  const layout = layoutOutlineText(node) ?? layoutText(node);
   const sized = { ...node, width: layout.wrapWidth ?? layout.width,
     height: node.sizing === 'fixed' ? node.height ?? layout.height : layout.height };
-  layouts.set(sized, layout);
+  if ('paragraph' in layout) outlineLayouts.set(sized, layout);
+  else layouts.set(sized, layout);
   return sized;
 }
 

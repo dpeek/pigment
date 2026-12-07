@@ -21,7 +21,7 @@ import { createImageAssets } from './image-assets';
 import { createGlassBackdrop } from './glass-backdrop';
 import type { PathBackend, RasterCacheOptions, RasterRenderer } from './raster-renderer';
 import type { GlyphRun } from './core/glyph-run';
-import { layoutText } from './text-layout';
+import { layoutOutlineText, layoutText } from './text-layout';
 import { GpuTimer } from './gpu-timer';
 import { layoutFrameChildren } from './frame-layout';
 
@@ -147,7 +147,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
         const visible = transformBounds(inverse, viewport);
         visible.x -= node.x;
         visible.y -= node.y;
-        const shaped = glyphRuns?.get(node.id);
+        const shaped = glyphRuns?.get(node.id) ?? layoutOutlineText(node)?.paragraph;
         if (shaped) {
           for (const { drawing, ink } of shaped.glyphs) {
             if (!drawing || !ink || !intersectRects(ink, visible)) continue;

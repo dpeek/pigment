@@ -5,7 +5,7 @@ import type { Point } from '../core/geometry.ts';
 import { roundedRectDistance } from '../core/shapes.ts';
 import type { LinearGradientPaint } from '../core/paint.ts';
 import type { BoxNode, RectNode, SceneNode } from '../scene.ts';
-import { layoutText, sizeTextNode } from '../text-layout.ts';
+import { layoutOutlineText, layoutText, sizeTextNode } from '../text-layout.ts';
 
 export type Corner = 'nw' | 'ne' | 'se' | 'sw';
 export type Edge = 'n' | 'e' | 's' | 'w';
@@ -188,7 +188,8 @@ export function hitTestNode(node: SceneNode, scenePoint: Point): boolean {
   }
   if (x >= -tolerance && x <= node.width + tolerance && y >= -tolerance && y <= node.height + tolerance) return true;
   if (node.type !== 'text' || node.fillEnabled === false) return false;
-  return layoutText(node).runs.some(({ ink }) => x >= ink.x && x <= ink.x + ink.width && y >= ink.y && y <= ink.y + ink.height);
+  const shapes = layoutOutlineText(node)?.paragraph.glyphs ?? layoutText(node).runs;
+  return shapes.some(({ ink }) => ink && x >= ink.x && x <= ink.x + ink.width && y >= ink.y && y <= ink.y + ink.height);
 }
 
 /** Later scene children paint on top and get the first opportunity to be selected. */

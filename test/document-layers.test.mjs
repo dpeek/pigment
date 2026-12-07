@@ -113,3 +113,37 @@ test('one bundled-font run supplies advances, source clusters and scene paths wi
   assert.equal(marked.labels.length, 0);
   assert.equal(marked.icons.at(-1).source.graphic, missing.glyphs.at(-1).drawing.graphic);
 });
+
+test('editor text sizing and clipped document drawing use the same outline paragraph', async (t) => {
+  const { readFile } = await import('node:fs/promises');
+  const { loadGlyphFace } = await import('../src/core/glyph-run.ts');
+  const { layoutOutlineText, setDocumentTextFaces, sizeTextNode } = await import('../src/text-layout.ts');
+  const { hitTestNode } = await import('../src/editor/geometry.ts');
+  const bytes = await readFile(new URL('../public/fonts/pigment-sans-latin.woff2', import.meta.url));
+  setDocumentTextFaces({ 'katagami-sans': await loadGlyphFace(Uint8Array.from(bytes).buffer) });
+  t.after(() => setDocumentTextFaces(undefined));
+  const node = { type: 'text', id: 'label', text: 'office AV 🌏\nsecond line', x: 4, y: 6, fontSize: 20, lineHeight: 27,
+    width: 65, height: 4, fill, transform: translation(2, 4) };
+  const point = sizeTextNode({ ...node, sizing: 'auto-width' });
+  const wrapped = sizeTextNode({ ...node, sizing: 'auto-height' });
+  const fixed = sizeTextNode({ ...node, sizing: 'fixed' });
+  const paragraph = layoutOutlineText(fixed).paragraph;
+  assert.equal(layoutOutlineText(point).paragraph.lines.length, 2);
+  assert.equal(point.width, layoutOutlineText(point).paragraph.maxAdvance);
+  assert.ok(paragraph.lines.length > 2);
+  assert.deepEqual([wrapped.width, wrapped.height, fixed.width, fixed.height], [65, paragraph.height, 65, 4]);
+  assert.equal(paragraph.missingCount, 1);
+  const visibleInk = paragraph.glyphs.at(-1).ink;
+  assert.ok(visibleInk.y > fixed.height);
+  assert.ok(hitTestNode(fixed, { x: fixed.x + 2 + visibleInk.x + visibleInk.width / 2,
+    y: fixed.y + 4 + visibleInk.y + visibleInk.height / 2 }));
+
+  const outer = { ...frame('clip', [fixed], compose(translation(210, 120), rotation(0.3))), width: 120, height: 150, clipContent: true };
+  const camera = { x: -10, y: 20, zoom: 1.5 };
+  const layers = documentLayers({ background: fill, children: [outer] }, camera, 800, 600);
+  assert.ok(layers.every(({ labels }) => labels.length === 0));
+  const layer = layers.find(({ clipFrames }) => clipFrames.length);
+  assert.deepEqual(layer.clipFrames.map(({ id }) => id), ['clip']);
+  assert.deepEqual(layer.icons.map(({ source }) => source.graphic), paragraph.glyphs.flatMap(({ drawing }) => drawing ? [drawing.graphic] : []));
+  assert.deepEqual(layer.icons[0].transform, compose(cameraTransform(camera), compose(outer.transform, fixed.transform)));
+});

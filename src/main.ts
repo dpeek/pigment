@@ -27,6 +27,7 @@ import { isIconId } from './icons';
 import type { IconId } from './icons';
 import { colorTokenIds, themeColor, themeRevision } from './theme';
 import { DEFAULT_FONT_FAMILY, DEFAULT_TEXT_FAMILY } from './font';
+import { setDocumentTextFaces } from './text-layout';
 
 type Route = { screen: Screen; icon?: IconId; page?: ComponentPage };
 
@@ -75,24 +76,29 @@ async function start(): Promise<void> {
     motion.destroy();
     events.abort();
     setUiLabelShaper(undefined);
+    setDocumentTextFaces(undefined);
   }
 
   const params = new URLSearchParams(location.search);
   const paths = params.get('paths');
-  // Start the bundled face alongside WebGPU. The editor saves auto-sized text
-  // bounds on creation, and its first measurements need the resolved face.
+  // Resolve document fonts before measuring the initial scene and storing its bounds.
   const fontReady = document.fonts.load(`16px "${DEFAULT_FONT_FAMILY}"`).catch((error) => {
     console.warn('Using the system font because the default font failed to load.', error);
   });
-  void glyphFonts.load(DEFAULT_TEXT_FAMILY);
-  void glyphFonts.load('katagami-mono');
+  const outlinesReady = Promise.all([glyphFonts.load(DEFAULT_TEXT_FAMILY), glyphFonts.load('katagami-mono'), glyphFonts.load('katagami-serif')]);
   const renderer = await createRenderer(canvas, (error) => {
     stop();
     showError(error);
   }, { pathBackend: paths === 'canvas' || paths === 'slug' || paths === 'slug-direct' ? paths : undefined,
     gpuTiming: params.get('gpuTiming') === '1' });
-  await fontReady;
+  await Promise.all([fontReady, outlinesReady]);
   if (events.signal.aborted) { renderer.destroy(); return; }
+  if (!glyphFonts.faces[DEFAULT_TEXT_FAMILY]) {
+    renderer.destroy();
+    stop();
+    throw new Error('Could not load the Katagami Sans outlines needed for document text.');
+  }
+  setDocumentTextFaces(glyphFonts.faces);
   const preference = matchMedia('(prefers-reduced-motion: reduce)');
   motion.setReducedMotion(preference.matches);
   preference.addEventListener('change', () => motion.setReducedMotion(preference.matches), { signal: events.signal });

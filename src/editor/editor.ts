@@ -109,7 +109,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   let active = true;
   let gesture: Gesture | null = null;
   let propertyEdit: PropertyEdit | null = null;
-  let textEdit: { id: string; before: Snapshot; originalText?: string } | null = null;
+  let textEdit: { id: string; before: Snapshot; originalText?: string; committedText?: string } | null = null;
   const initialCamera: Camera = { ...(options.initialCamera ?? DEFAULT_CAMERA) };
   let camera: Camera = { ...initialCamera };
   const zoomMotion = createZoomMotion(options.motion);
@@ -217,7 +217,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     const node = selectedNode();
     const worldHover = hoverPoint ? screenToWorld(camera, hoverPoint) : null;
     const stack = node && stackGeometry(node.id);
-    const hasHandles = node && !stack?.fillDimension && !stack?.stretchDimension;
+    const overEditableText = textEdit && hoverPoint && view.hitText(hoverPoint);
+    const hasHandles = node && !overEditableText && !stack?.fillDimension && !stack?.stretchDimension;
     const handle = hasHandles && worldHover ? pickCornerHandle(node, worldHover, camera.zoom) : undefined;
     const edge = !handle && hasHandles && worldHover ? pickResizeEdge(node, worldHover, camera.zoom) : undefined;
     if (gesture) {
@@ -227,7 +228,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       surface.style.cursor = handle.kind === 'rotate' ? 'var(--rotation-cursor)' : resizeCursor(node, handle.corner);
     } else if (edge && node) {
       surface.style.cursor = resizeCursor(node, edge);
-    } else if (textEdit && document.activeElement?.matches('textarea:hover')) {
+    } else if (overEditableText || textEdit && document.activeElement?.matches('textarea:hover')) {
       surface.style.cursor = 'text';
     } else {
       const hovered = worldHover && pickCanvasNode(worldHover);
@@ -336,10 +337,13 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     publish();
   }
 
-  function previewText(text: string): void {
+  function previewText(text: string, composition?: string): void {
     const node = selectedNode();
-    if (!textEdit || node?.type !== 'text' || node.id !== textEdit.id || node.text === text) return;
-    replaceNode(sizeTextNode({ ...node, text }));
+    if (!textEdit || node?.type !== 'text' || node.id !== textEdit.id) return;
+    textEdit.committedText = composition === undefined ? undefined : text;
+    const displayed = composition ?? text;
+    if (node.text === displayed) return;
+    replaceNode(sizeTextNode({ ...node, text: displayed }));
     publish();
   }
 
@@ -347,7 +351,11 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     const session = textEdit;
     if (!session) return;
     textEdit = null;
-    const node = selectedNode();
+    let node = selectedNode();
+    if (commit && session.committedText !== undefined && node?.type === 'text' && node.id === session.id) {
+      node = sizeTextNode({ ...node, text: session.committedText });
+      replaceNode(node);
+    }
     const emptyPoint = node?.type === 'text' && !node.text.length && (node.sizing ?? 'auto-width') === 'auto-width';
     if (!commit || node?.type !== 'text' || (session.originalText === undefined && emptyPoint)) {
       restoreDocument(session.before);
@@ -1071,7 +1079,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   const pinch = createPinchZoom(surface, {
     pointFromEvent: screenPoint,
     canStart(event, point, firstPointerId) {
-      if (!active || view.hasUiPointer || view.isLayerDragging || view.hitUi(point)) return false;
+      if (!active || textEdit?.committedText !== undefined || view.hasUiPointer || view.isLayerDragging || view.hitUi(point) || view.hitText(point)) return false;
       if (event.target instanceof Element && event.target.closest('input, textarea, button')) return false;
       const owner = activePointer();
       return owner === undefined || owner === firstPointerId;
@@ -1104,10 +1112,12 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       endMarquee(true);
     }
     hoverPoint = screenPoint(event);
-    if (textEdit && event.target instanceof Element && event.target.closest('textarea') && !view.hitUi(hoverPoint)) {
+    if (textEdit && !view.hitUi(hoverPoint)) {
+      if (view.selectText(event, hoverPoint)) return;
       const editing = selectedNode();
       const point = screenToWorld(camera, hoverPoint);
-      if (editing && !pickCornerHandle(editing, point, camera.zoom) && !pickResizeEdge(editing, point, camera.zoom)) return;
+      if (editing && !pickCornerHandle(editing, point, camera.zoom) && !pickResizeEdge(editing, point, camera.zoom)
+        && event.target instanceof Element && event.target.closest('textarea')) return;
     }
     endTextEdit(true);
     if (view.handleUiPointer(event)) return;

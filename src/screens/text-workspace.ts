@@ -20,7 +20,7 @@ import { createPinchZoom } from '../ui/pinch-zoom';
 import { layoutLabel, shapeUiLabel } from '../ui/text';
 import { fontForRole } from '../ui/typography';
 import { positionPreviewElement } from './preview-selects';
-import { bindTextInput } from './text-input-adapter';
+import { bindTextInput } from '../text-input-adapter';
 import { createTextWorkspaceControls } from './text-workspace-controls';
 import { layoutTextWorkspace } from './text-workspace-layout';
 

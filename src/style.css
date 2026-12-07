@@ -142,6 +142,11 @@ canvas {
   background: color-mix(in srgb, var(--theme-accent, #1687ff) 35%, transparent);
 }
 
+.scene-text-input[data-outline] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .visually-hidden {
   position: fixed;
   top: 0;

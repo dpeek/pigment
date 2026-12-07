@@ -20,6 +20,7 @@ import { createLayersPanel } from './layers-panel';
 import { createPropertiesInspector } from './properties-inspector';
 import type { NodeProperty, PropertyValue } from './properties';
 import { openTextInput } from './text-input';
+import { layoutOutlineText } from '../text-layout';
 import type { AppearanceChange } from './appearance';
 import type { PaintPickerChange } from '../ui/color-picker';
 import { getSelectionBounds } from './selection';
@@ -47,7 +48,7 @@ export type EditorActions = {
   zoomIn(): void;
   zoomOut(): void;
   resetZoom(): void;
-  previewText(text: string): void;
+  previewText(text: string, composition?: string): void;
   endTextEdit(commit: boolean): void;
   setTextSizing(sizing: TextSizing): void;
   setFrameClipContent(enabled: boolean): void;
@@ -92,6 +93,8 @@ export type EditorView = {
   cancelLayerDrag(): boolean;
   setUiOccluders(overlay: UiOverlay, external: readonly Rect[]): void;
   hitUi(point: Point): boolean;
+  hitText(point: Point): boolean;
+  selectText(event: PointerEvent, point: Point): boolean;
   handleUiPointer(event: PointerEvent): boolean;
   handleUiWheel(event: WheelEvent): boolean;
   clearUiHover(): void;
@@ -304,6 +307,8 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       };
     },
     hitUi: (point) => active && controls.some((control) => control.hit(point)),
+    hitText: (point) => textInput?.hit(point) ?? false,
+    selectText: (event, point) => textInput?.select(event, point) ?? false,
     handleUiPointer(event) {
       const wasCaptured = pointerOwner !== undefined;
       // Keep a captured press with its original control when crossing other UI.
@@ -374,8 +379,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       updateProperties();
       if (node?.type === 'text' && node.id === state.editingTextId) {
         const clips = selectedEntries[0].clipFrames;
-        if (textInput) textInput.position(node, camera, clips);
-        else textInput = openTextInput(surface, node, camera, clips, actions.previewText, actions.endTextEdit);
+        const source = selectedEntries[0].node;
+        const paragraph = source.type === 'text' ? layoutOutlineText(source)?.paragraph : undefined;
+        if (textInput) textInput.position(node, camera, clips, paragraph);
+        else textInput = openTextInput(surface, node, camera, clips, actions.previewText, actions.endTextEdit, paragraph);
       } else if (textInput) {
         textInput.close();
         textInput = undefined;
@@ -408,7 +415,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       if (sharedBounds) positionRect(sharedOutline, sharedBounds, camera);
       marquee.setAttribute('visibility', state.marquee ? 'visible' : 'hidden');
       if (state.marquee) positionRect(marquee, state.marquee, camera);
-      const showHandles = node && state.tool === 'select' && state.gesture !== 'marquee'
+      const showHandles = node && !textInput?.outline && state.tool === 'select' && state.gesture !== 'marquee'
         && !propertyStack?.fillDimension && !propertyStack?.stretchDimension;
       for (const handle of handles.values()) handle.setAttribute('visibility', showHandles ? 'visible' : 'hidden');
       if (!node) {

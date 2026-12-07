@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TextEditingModel } from '../src/core/text-editing.ts';
-import { bindTextInput } from '../src/screens/text-input-adapter.ts';
+import { bindTextInput } from '../src/text-input-adapter.ts';
 
 const caret = (offset, affinity = 'downstream') => ({ offset, affinity });
 const range = (anchor, focus = anchor) => ({ anchor: caret(anchor), focus: caret(focus) });

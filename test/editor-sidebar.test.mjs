@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
+import { readFile } from 'node:fs/promises';
 import { setMaxListeners } from 'node:events';
 import { appContentBounds } from '../src/app-layout.ts';
 import { createFrameClock } from '../src/core/frame-clock.ts';
 import { createMotion } from '../src/core/motion.ts';
 import { screenToWorld } from '../src/core/camera.ts';
+import { transformPoint } from '../src/core/geometry.ts';
+import { loadGlyphFace } from '../src/core/glyph-run.ts';
 import { themeColor } from '../src/theme.ts';
+import { layoutOutlineText, setDocumentTextFaces } from '../src/text-layout.ts';
 import { layerRowBounds, layoutLayers } from '../src/editor/layers-layout.ts';
 import { layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
 import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
@@ -62,6 +66,9 @@ class ElementStub extends EventTarget {
 class InputStub extends ElementStub {
   classList = { contains: (name) => (this.className ?? '').split(/\s+/).includes(name) };
   click() { this.dispatchEvent(new Event('click')); }
+  setSelectionRange(start, end, direction) {
+    this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction;
+  }
 }
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const orderingShapes = (ids) => [...ids].map((id) => ({ type: 'rect', id, x: 100, y: 100, width: 200, height: 120 }));
@@ -97,7 +104,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
     } },
     WheelEvent: { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 },
     document: {
-      body, createElement: (tag) => tag === 'input' ? new InputStub(tag) : new ElementStub(tag),
+      body, createElement: (tag) => tag === 'input' || tag === 'textarea' ? new InputStub(tag) : new ElementStub(tag),
       createElementNS: (_, tag) => new ElementStub(tag),
       getElementById: element, querySelector: (selector) => element(selector.slice(1)),
     },
@@ -2373,6 +2380,56 @@ test('line height previews, scrubs, and returns to automatic spacing through the
   const box = descendants(surface).find((child) => child.tagName === 'foreignObject');
   assert.ok(Number(box.attributes.get('y')) + Number(box.attributes.get('height')) >= 36 * 0.7 + 8,
     'the native editor covers the last baseline even when the glyphs overlap');
+});
+
+test('outline text editing shares geometry, document history, and IME state inside a clipped transform', async (t) => {
+  const bytes = await readFile(new URL('../public/fonts/pigment-sans-latin.woff2', import.meta.url));
+  setDocumentTextFaces({ 'katagami-sans': await loadGlyphFace(Uint8Array.from(bytes).buffer) });
+  t.after(() => setDocumentTextFaces(undefined));
+  const child = { type: 'text', id: 'document-label', x: 20, y: 30, width: 110, height: 1,
+    text: 'Alpha beta gamma', fontSize: 22, sizing: 'auto-height' };
+  const transform = { a: 0, b: 1, c: -1, d: 0, tx: 660, ty: 210 };
+  const frame = { type: 'frame', id: 'text-frame', x: 0, y: 0, width: 180, height: 125, clipContent: true, transform, children: [child] };
+  const { editor, element, surface, pointer, key } = setup(t, [frame]);
+  const current = () => findNode(editor.scene, child.id);
+  const selection = () => descendants(surface).find(({ attributes }) => attributes.has('data-text-selection'));
+  const press = (input, key, modifiers) => emit(input, 'keydown', { key, ...modifiers });
+  const insert = (input, data) => emit(input, 'beforeinput', { inputType: 'insertText', data });
+  const layer = element('editor-layers').children.find((row) => row.dataset.layerId === child.id);
+  emit(layer, 'click');
+  key('keydown', 'Enter');
+  const input = document.activeElement;
+  assert.equal(input.dataset.outline, 'true');
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [0, child.text.length]);
+  assert.equal(selection().parent.attributes.get('clip-path'), 'url(#editor-text-frame-clip-0)');
+  assert.equal(selection().attributes.get('transform'), 'matrix(0 1 -1 0 630 230)');
+  const paragraph = layoutOutlineText(current()).paragraph;
+  const caret = paragraph.lines[0].carets[2];
+  const at = transformPoint(transform, { x: child.x + caret.x, y: child.y + paragraph.capHeight / 2 });
+  pointer('pointerdown', at.x, at.y, { pointerType: 'mouse' });
+  emit(window, 'pointerup', { pointerId: 1, pointerType: 'mouse', clientX: at.x, clientY: at.y });
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [2, 2]);
+  press(input, 'ArrowLeft', { shiftKey: true, altKey: true });
+  assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [0, 2, 'backward']);
+  insert(input, '🌏');
+  assert.equal(layoutOutlineText(current()).paragraph.missingCount, 1);
+  press(input, 'z', { metaKey: true });
+  assert.equal(current().text, child.text);
+  assert.equal(input.selectionDirection, 'backward');
+
+  emit(input, 'compositionstart');
+  input.value = 'épha beta gamma'; input.setSelectionRange(1, 1, 'forward');
+  emit(input, 'input', { inputType: 'insertCompositionText', data: 'é', isComposing: true });
+  assert.equal(current().text, 'épha beta gamma');
+  emit(input, 'compositionend', { data: '' });
+  assert.equal(current().text, child.text);
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 2]);
+  insert(input, 'Ox');
+  press(input, 'Enter', { ctrlKey: true });
+  assert.equal(current().text, 'Oxpha beta gamma');
+  assert.equal(current().height, layoutOutlineText(current()).height);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(current().text, child.text);
 });
 
 test('picking and dragging zoomed text respects a rectangle above it', (t) => {

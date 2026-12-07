@@ -1,6 +1,6 @@
-import type { GlyphParagraph } from '../core/glyph-paragraph.ts';
-import { textRange, type TextCommand, type TextEditingModel } from '../core/text-editing.ts';
-import type { TextCaret, TextSelection } from '../core/text-selection.ts';
+import type { GlyphParagraph } from './core/glyph-paragraph.ts';
+import { textRange, type TextCommand, type TextEditingModel } from './core/text-editing.ts';
+import type { TextCaret, TextSelection } from './core/text-selection.ts';
 
 function keyCommand(event: KeyboardEvent, mac: boolean): TextCommand | undefined {
   const { key, shiftKey: extend, altKey, ctrlKey, metaKey } = event;

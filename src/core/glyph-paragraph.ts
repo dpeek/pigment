@@ -86,6 +86,10 @@ export function prepareGlyphParagraph(face: GlyphFace, text: string, size: numbe
     }
 
     for (const { offsets, words } of paragraphs) {
+      if (width === Infinity) {
+        append(offsets, 0, offsets.length - 1);
+        continue;
+      }
       let lineStart = 0;
       for (const word of words) {
         if (widthOf(offsets[lineStart], offsets[word.to]) <= width) continue;

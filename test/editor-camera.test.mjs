@@ -74,6 +74,8 @@ function fixture(t, scene = initialScene, options = {}) {
     blockPointer: false, blockWheel: false, hasUiPointer: false, isLayerDragging: false,
     cancelLayerDrag() { const dragging = this.isLayerDragging; this.isLayerDragging = false; return dragging; },
     setUiOccluders() {},
+    hitText() { return false; },
+    selectText() { return false; },
     hitUi: () => false,
     handleUiPointer() { return this.blockPointer; },
     handleUiWheel() { return this.blockWheel; },

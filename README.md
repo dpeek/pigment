@@ -84,7 +84,7 @@ Option+Arrow on macOS and Ctrl+Arrow on Windows and Linux.
 The preview uses a hidden textarea for typing, composition, clipboard events,
 and accessibility. Pigment owns editing and undo history and draws the glyphs,
 caret, and selection. Graphemes outside the supported face appear as missing-glyph
-boxes. Editor document layers still use browser text layout and coverage.
+boxes. The editor uses the same outline layout for text layers.
 
 The navigation icons use Lucide's [pencil-ruler](https://lucide.dev/icons/pencil-ruler)
 and [shapes](https://lucide.dev/icons/shapes), catalogued as `editor` and `icons`.
@@ -296,10 +296,9 @@ Open the local URL printed by Vite. Edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
 
-Scene text defaults to Katagami Sans at weight 400. The app loads its Latin subset
-alongside WebGPU and waits before measuring its first frame. Scene layers can
-also use Katagami Serif and Mono. Browser-rendered scene layers retain system font
-fallbacks. UI labels switch to bundled outlines as their faces load.
+Scene text defaults to Katagami Sans at weight 400. The app loads the bundled Latin
+subsets of Katagami Sans, Serif, and Mono alongside WebGPU before measuring the
+document. Scene text and UI labels draw glyph outlines through the path renderer.
 
 The runtime assets are checked in. To regenerate them from the vendored source,
 run `npm run fonts:build` with `uv` installed. Use `npm run fonts:build -- --check`
@@ -354,13 +353,14 @@ press **⌘/Ctrl+Enter** to finish. **Escape** cancels the session. Double-click
 a text layer to edit it again, or press **Enter** with the layer selected.
 In **Properties**, choose a font family and type or scrub its weight. Katagami Sans
 and Serif support weights from 100 to 900. Katagami Mono supports 100 to 700.
-Family and weight belong to the selected layer. The editor uses them for drawing,
-wrapping, and the native caret. Undo restores the previous setting. Properties
+Family and weight belong to the selected layer. The editor uses one outline layout
+for drawing, wrapping, and caret placement. Undo restores the previous setting. Properties
 also lets you change its font size, line height, position, rotation, fill color, and opacity.
 The **Line height** field beside font size sets the distance between baselines in pixels.
 Auto follows the font size at 120%. Type or scrub a pixel value for fixed spacing,
 or clear the field to return to Auto. The first and last lines keep their trimmed edges.
-Creating a layer or editing its contents takes one undo step.
+Creating a layer or editing its contents takes one document undo step. While
+editing, undo and redo operate on the text in that session.
 
 Choose **Icon** or press **I**. Click to place a 24 × 24 check icon, or drag to
 set its size. The catalogue selector in **Properties** swaps the artwork. Use
