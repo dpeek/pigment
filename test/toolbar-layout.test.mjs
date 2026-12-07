@@ -71,7 +71,7 @@ const allActions = {
   hasSelection: true, canFrameSelection: true, canUnframeSelection: true, canUndo: true, canRedo: true,
   ordering: { 'send-to-back': true, 'send-backward': true, 'bring-forward': true, 'bring-to-front': true },
 };
-const tools = ['select', 'rectangle', 'text', 'icon'];
+const modesAndSnap = ['select', 'rectangle', 'text', 'icon', 'snap'];
 const actions = (layout) => layout.buttons.map((button) => button.action);
 const center = (bounds) => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
 
@@ -89,12 +89,12 @@ test('modes stay in a bottom row and selection actions switch from a column to a
       if (compact) assert.equal(modes.height, selection.width);
       else assert.equal(modes.height, selection.height);
       assert.equal(modes.y + modes.height, frame.y + frame.height);
-      assert.deepEqual(actions(current).slice(0, 4), tools);
+      assert.deepEqual(actions(current).slice(0, modesAndSnap.length), modesAndSnap);
       assert.ok(selection.x - modes.x - modes.width >= current.iconSize - 1e-9,
         'the panels retain a scaled gap even in narrow windows');
       for (let i = 0; i < current.buttons.length; i++) {
         const button = current.buttons[i];
-        const panel = i < 4 ? modes : selection;
+        const panel = i < modesAndSnap.length ? modes : selection;
         const vertical = compact && panel === selection;
         assert.ok(button.width > 0);
         assert.equal(button.width, button.height);
@@ -104,7 +104,7 @@ test('modes stay in a bottom row and selection actions switch from a column to a
         assert.ok(button.x + button.width <= panel.x + panel.width + 1e-9);
         assert.ok(button.y >= panel.y);
         assert.ok(button.y + button.height <= panel.y + panel.height + 1e-9);
-        if (i !== 0 && i !== 4) {
+        if (i !== 0 && i !== modesAndSnap.length) {
           const previous = current.buttons[i - 1];
           if (vertical) {
             assert.equal(button.x, previous.x);
@@ -254,7 +254,7 @@ test('toolbar tooltips stay within the viewport, above rows and beside the phone
     for (const availability of [{}, allActions]) {
       const current = layoutToolbar(width, 720, availability);
       for (const button of current.buttons) {
-        const left = tools.includes(button.action), panel = current.panels[left ? 0 : 1];
+        const left = modesAndSnap.includes(button.action), panel = current.panels[left ? 0 : 1];
         const vertical = !left && width < 560;
         const anchor = vertical ? { ...button, x: panel.x, width: panel.width } : { ...button, y: panel.y, height: panel.height };
         const side = vertical ? 'left' : 'top';
@@ -264,7 +264,10 @@ test('toolbar tooltips stay within the viewport, above rows and beside the phone
         if (!vertical) assert.ok(tooltip.y + tooltip.height <= panel.y);
         else if (width >= 320) assert.ok(tooltip.x + tooltip.width <= panel.x);
         assert.equal(tooltip.width, Math.min(167, width - 16));
-        assert.equal(pickToolbarButton(current, { x: tooltip.x + tooltip.width / 2, y: tooltip.y + 10 }), undefined);
+        const hit = pickToolbarButton(current, { x: tooltip.x + tooltip.width / 2, y: tooltip.y + 10 });
+        assert.notEqual(hit, button);
+        const modes = current.panels[0];
+        if (!vertical || modes.x + modes.width + tooltip.width + 8 <= panel.x) assert.equal(hit, undefined);
       }
     }
   }
@@ -281,7 +284,7 @@ test('toolbar button hitboxes include spacing and padding while the gap between 
     assert.equal(pickToolbarButton(current, buttonGap), current.buttons[1], 'the midpoint belongs to the next button');
     assert.equal(pickToolbarButton(current, { x: modes.x, y: modes.y }), first, 'outer padding belongs to the first button');
     assert.equal(pickToolbarButton(current, { x: modes.x + modes.width - 0.01, y: modes.y + modes.height - 0.01 }),
-      current.buttons[3], 'outer padding belongs to the last button');
+      current.buttons[modesAndSnap.length - 1], 'outer padding belongs to the last button');
     const canvasGap = { x: (modes.x + modes.width + selection.x) / 2, y: center(modes).y };
     assert.equal(current.panels.some((panel) => containsPoint(panel, canvasGap)), false);
     assert.equal(pickToolbarButton(current, canvasGap), undefined);
@@ -332,8 +335,8 @@ test('split toolbar rows and columns have contiguous hitboxes across buttons and
         for (const availability of [{}, allActions]) {
           const current = layoutToolbar(width, 720, availability);
           if (current.panels[0].width === 0 || current.panels[0].height === 0) continue;
-          assertContiguousHits(current, current.panels[0], current.buttons.slice(0, 4));
-          assertContiguousHits(current, current.panels[1], current.buttons.slice(4), pickToolbarButton, width < 560);
+          assertContiguousHits(current, current.panels[0], current.buttons.slice(0, modesAndSnap.length));
+          assertContiguousHits(current, current.panels[1], current.buttons.slice(modesAndSnap.length), pickToolbarButton, width < 560);
           const [left, right] = current.panels;
           const gapPoint = { x: (left.x + left.width + right.x) / 2, y: center(left).y };
           assert.equal(pickToolbarButton(current, gapPoint), undefined, 'hitboxes never bridge the canvas between panels');
@@ -380,13 +383,13 @@ test('only available selection, ordering, and history actions occupy the right t
     [allActions, ['frameSelection', 'unframeSelection', 'duplicate', 'delete',
       'send-to-back', 'send-backward', 'bring-forward', 'bring-to-front', 'undo', 'redo', 'reset']],
   ]) {
-    assert.deepEqual(actions(layoutToolbar(1280, 720, availability)), [...tools, ...expected]);
+    assert.deepEqual(actions(layoutToolbar(1280, 720, availability)), [...modesAndSnap, ...expected]);
   }
   const selected = layoutToolbar(1280, 720, allActions);
   const empty = layoutToolbar(1280, 720);
   assert.deepEqual(selected.panels[0], empty.panels[0], 'selection changes leave the mode toolbar anchored');
   assert.ok(empty.panels[1].width < selected.panels[1].width, 'unavailable actions leave no empty slots');
-  for (const button of selected.buttons.slice(4, -1)) {
+  for (const button of selected.buttons.slice(modesAndSnap.length, -1)) {
     assert.equal(pickToolbarButton(empty, center(button)), undefined);
   }
 });
@@ -399,10 +402,10 @@ test('each toolbar preserves natural spacing and nested radii', () => {
   ]) {
     const result = layoutToolbar(1280, 720, availability);
     const [modes, selection] = result.panels;
-    assert.deepEqual(modes, { x: 16, y: 658, width: 154, height: 46, cornerRadius: 23 });
+    assert.deepEqual(modes, { x: 16, y: 658, width: 190, height: 46, cornerRadius: 23 });
     assert.deepEqual(selection, { x: 1264 - selectionWidth, y: 658, width: selectionWidth, height: 46, cornerRadius: 23 });
-    assert.deepEqual(result.buttons.slice(0, 4).map((button) => button.x - modes.x), [7, 43, 79, 115]);
-    assert.deepEqual(result.buttons.slice(4).map((button) => button.x - selection.x), selectionOffsets);
+    assert.deepEqual(result.buttons.slice(0, modesAndSnap.length).map((button) => button.x - modes.x), [7, 43, 79, 115, 151]);
+    assert.deepEqual(result.buttons.slice(modesAndSnap.length).map((button) => button.x - selection.x), selectionOffsets);
     for (const button of result.buttons) {
       assert.equal(button.y, 665);
       assert.equal(button.cornerRadius, 16);
@@ -428,7 +431,7 @@ test('split toolbar geometry stays finite and bounded for tiny or empty workspac
         }
         assert.ok(result.panels[0].x + result.panels[0].width <= result.panels[1].x + 1e-9);
         for (const button of result.buttons) {
-          const panel = result.panels[tools.includes(button.action) ? 0 : 1];
+          const panel = result.panels[modesAndSnap.includes(button.action) ? 0 : 1];
           assert.ok(button.hitBounds.x >= panel.x - 1e-9);
           assert.ok(button.hitBounds.x + button.hitBounds.width <= panel.x + panel.width + 1e-9);
         }

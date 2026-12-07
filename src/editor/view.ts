@@ -34,6 +34,7 @@ export type EditorActions = {
   selectLayers(ids: readonly string[]): void;
   renameLayer(id: string, name: string): boolean;
   setTool(tool: EditorTool): void;
+  toggleSnap(): void;
   duplicate(): void;
   frameSelection(): void;
   unframeSelection(): void;
@@ -78,6 +79,7 @@ export type EditorViewState = {
   canUnframeSelection?: boolean;
   ordering?: Partial<Record<OrderingAction, boolean>>;
   tool: EditorTool;
+  snapEnabled: boolean;
   gesture: 'move' | 'resize' | 'rotate' | 'draw' | 'pan' | 'pinch' | 'marquee' | null;
   marquee?: Rect;
   snapGuides?: readonly SnapGuide[];

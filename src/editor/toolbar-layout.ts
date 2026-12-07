@@ -12,7 +12,7 @@ export { containsPoint } from '../ui/action-toolbar-layout.ts';
 const TOOL_SHORTCUTS = { select: 'V', rectangle: 'R', text: 'T', icon: 'I' } as const;
 export type EditorTool = keyof typeof TOOL_SHORTCUTS;
 const TOOLS = Object.keys(TOOL_SHORTCUTS) as EditorTool[];
-export type ToolbarAction = EditorTool | OrderingAction | 'frameSelection' | 'unframeSelection' | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
+export type ToolbarAction = EditorTool | OrderingAction | 'snap' | 'frameSelection' | 'unframeSelection' | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
 export type EditorSidebarBounds = {
   layersViewport: Rect;
@@ -55,7 +55,7 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
     { actions: history, gapBefore: selection.length || ordering.length ? 8 : 0 },
   ];
   const { toolbar, panelViewport: right, navigation, toolbarFrame, zoomBounds } = layoutEditorActionToolbars(
-    viewportWidth, viewportHeight, [{ actions: TOOLS, gapBefore: 0 }], actions);
+    viewportWidth, viewportHeight, [{ actions: [...TOOLS, 'snap'], gapBefore: 0 }], actions);
   const [modes, actionPanel] = toolbar.panels;
   const gap = EDITOR_PANEL_GAP;
   const compact = isCompactAccordionViewport(viewportWidth);
@@ -86,7 +86,7 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
 
 const LABELS: Record<ToolbarAction, string> = {
   ...LAYER_ORDER_LABELS,
-  select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon',
+  select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon', snap: 'Snap to shapes',
   frameSelection: 'Frame selection', unframeSelection: 'Unframe selection', duplicate: 'Duplicate', delete: 'Delete',
   undo: 'Undo', redo: 'Redo', reset: 'Reset',
 };
@@ -110,6 +110,7 @@ export function toolbarTooltip(action: ToolbarAction, apple: boolean): { label: 
   if (isOrderingAction(action)) return { label: LABELS[action], shortcut: layerOrderShortcut(action, apple) };
   const shortcuts: Partial<Record<ToolbarAction, string>> = {
     ...TOOL_SHORTCUTS,
+    snap: apple ? 'Hold ⌥ to bypass' : 'Hold Alt to bypass',
     frameSelection: apple ? '⌥⌘G' : 'Ctrl+Alt+G',
     unframeSelection: apple ? '⇧⌘G' : 'Ctrl+Shift+G',
     duplicate: apple ? '⌘D' : 'Ctrl+D',

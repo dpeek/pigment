@@ -66,7 +66,8 @@ export function createLayersPanel(surface: SVGSVGElement,
   const collapsed = new Set(options.initialCollapsedFrameIds);
   let selectedIds: readonly string[] = [];
   let selected = new Set<string>();
-  let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false, selectionCount: 0, tool: 'select', gesture: null };
+  let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false, selectionCount: 0,
+    tool: 'select', snapEnabled: true, gesture: null };
   let offset = 0;
   let hovered: string | undefined;
   let focused: string | undefined;

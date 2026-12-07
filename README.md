@@ -393,8 +393,9 @@ While moving a selection, edges and centers snap to nearby visible shapes within
 document-space bounds, keeping their internal spacing intact. Pink smart guides show
 the active horizontal and vertical alignments. Snapping considers targets within
 160 screen pixels along the other axis, so distant shapes do not attract the drag.
-Hold **Alt/Option** to bypass snapping; pressing or releasing it updates the preview
-immediately, even without pointer movement. A selection click never snaps the shape.
+Snapping starts on. Click the magnet in the bottom-left toolbar to toggle it.
+Hold **Alt/Option** to bypass snapping temporarily. The magnet and drag preview
+update immediately, even without pointer movement. A selection click never snaps the shape.
 Guides disappear when the drag finishes or is canceled. A snapped move is still one
 undo step; rotation, keyboard nudges, and numeric edits retain their existing behavior.
 

@@ -9,6 +9,7 @@ import { isOrderingAction, LAYER_ORDER_ACTIONS } from './ordering';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
   select: 'editor-select-tool', rectangle: 'editor-rectangle-tool', text: 'editor-text-tool', icon: 'editor-icon-tool',
+  snap: 'editor-snap',
   frameSelection: 'editor-frame-selection', unframeSelection: 'editor-unframe-selection',
   duplicate: 'editor-duplicate', delete: 'editor-delete',
   'send-to-back': 'editor-send-to-back', 'send-backward': 'editor-send-backward',
@@ -19,7 +20,7 @@ const BUTTON_IDS: Record<ToolbarAction, string> = {
 /** Two editor surfaces share pointer ownership, keyboard navigation, and tooltips. */
 export function createToolbar(surface: SVGSVGElement, actions: EditorActions, motion?: Motion) {
   let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false,
-    selectionCount: 0, tool: 'select', gesture: null };
+    selectionCount: 0, tool: 'select', snapEnabled: true, gesture: null };
   let cached: ReturnType<typeof layoutToolbar> | undefined;
   let layoutKey = '';
   function layout() {
@@ -47,6 +48,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions, mo
     activate(action) {
       if (isEditorTool(action)) actions.setTool(action);
       else if (isOrderingAction(action)) actions.order(action);
+      else if (action === 'snap') actions.toggleSnap();
       else if (action === 'delete') actions.deleteSelection();
       else actions[action]();
     },
@@ -58,7 +60,7 @@ export function createToolbar(surface: SVGSVGElement, actions: EditorActions, mo
       state = next;
       toolbar.update([...buttons.keys()].map((action) => ({
         action, icon: toolbarIcon(action), ...toolbarTooltip(action, apple),
-        selected: isEditorTool(action) ? action === state.tool : undefined,
+        selected: isEditorTool(action) ? action === state.tool : action === 'snap' ? state.snapEnabled : undefined,
         hidden: !toolbarActionAvailable(action, state),
       })), blocked || state.gesture !== null);
     },

@@ -115,7 +115,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   inspector.append(layerTree); body.append(inspector, properties);
   const surface = new ElementStub('svg'); surface.id = 'editor-surface'; body.append(surface);
   for (const [groupId, actions] of [
-    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool']],
+    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool', 'snap']],
     ['editor-selection-toolbar', ['frame-selection', 'unframe-selection', 'duplicate', 'delete',
       'send-to-back', 'send-backward', 'bring-forward', 'bring-to-front', 'undo', 'redo', 'reset']],
   ]) {
@@ -1682,6 +1682,65 @@ test('history actions appear only when available and restore focus when they dis
   assert.equal(editor.scene.children.length, 2);
   assertHistory(true, false);
   assert.equal(document.activeElement, element('editor-select-tool'));
+});
+
+test('the snap toolbar toggle controls move and resize snapping and reflects temporary Alt bypass', (t) => {
+  const { editor, element, surface, pointer, key } = setup(t, [
+    { type: 'rect', id: 'moving', x: 300, y: 180, width: 100, height: 80 },
+    { type: 'rect', id: 'target', x: 500, y: 340, width: 120, height: 100 },
+  ]);
+  const snap = element('editor-snap');
+  const pressed = () => snap.attributes.get('aria-pressed');
+  const moving = () => editor.scene.children[0];
+  const guides = descendants(surface).find((node) => node.attributes.has('data-snap-guides'));
+  assert.equal(pressed(), 'true');
+  key('keydown', 'Alt', { altKey: true });
+  assert.equal(pressed(), 'false');
+  emit(window, 'blur');
+  assert.equal(pressed(), 'true');
+
+  const button = layoutToolbar(surface.clientWidth, surface.clientHeight).buttons.find(({ action }) => action === 'snap');
+  assert.equal(button.icon, 'snap');
+  const x = button.x + button.width / 2, y = button.y + button.height / 2;
+  pointer('pointerdown', x, y);
+  pointer('pointerup', x, y);
+  assert.equal(pressed(), 'false');
+  assert.equal(surface.dataset.tool, 'select');
+  assert.equal(element('editor-undo').disabled, true);
+
+  pointer('pointerdown', 350, 220);
+  pointer('pointermove', 446, 298);
+  assert.deepEqual(getRectCorners(moving()).nw, { x: 396, y: 258 });
+  key('keydown', 'Alt', { altKey: true });
+  key('keyup', 'Alt');
+  assert.equal(pressed(), 'false');
+  assert.equal(guides.attributes.get('visibility'), 'hidden');
+  assert.deepEqual(getRectCorners(moving()).nw, { x: 396, y: 258 });
+  pointer('pointerup', 446, 298);
+  emit(element('editor-undo'), 'click');
+  assert.equal(pressed(), 'false');
+
+  pointer('pointerdown', 400, 220);
+  pointer('pointerup', 497, 220);
+  assert.equal(moving().width, 197);
+  emit(element('editor-undo'), 'click');
+  snap.focus();
+  emit(snap, 'click');
+  assert.equal(pressed(), 'true');
+  assert.equal(document.activeElement, snap);
+
+  pointer('pointerdown', 400, 220);
+  pointer('pointermove', 497, 220);
+  assert.equal(moving().width, 200);
+  assert.equal(guides.attributes.get('visibility'), 'visible');
+  key('keydown', 'Alt', { altKey: true });
+  assert.equal(pressed(), 'false');
+  assert.equal(moving().width, 197);
+  assert.equal(guides.attributes.get('visibility'), 'hidden');
+  key('keyup', 'Alt');
+  assert.equal(pressed(), 'true');
+  assert.equal(moving().width, 200);
+  pointer('pointerup', 497, 220);
 });
 
 test('selection actions follow frame eligibility and disappear when selection clears', (t) => {

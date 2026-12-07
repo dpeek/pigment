@@ -66,7 +66,7 @@ type Gesture = {
   corner?: Corner;
   edge?: Edge;
   grabOffset: Point;
-  snapping?: { bounds: Rect | undefined; targets: Rect[]; point: Point; dragged: boolean; alt: boolean; shift: boolean };
+  snapping?: { bounds: Rect | undefined; targets: Rect[]; point: Point; dragged: boolean; shift: boolean };
 };
 
 export type Editor = {
@@ -117,6 +117,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   let pan: PanGesture | null = null;
   let marquee: MarqueeGesture | null = null;
   let spaceHeld = false;
+  let altHeld = false;
+  let snappingEnabled = true;
   let snapGuides: SnapGuide[] = [];
   // Hover and UI always use screen coordinates; document gestures use world coordinates.
   let hoverPoint: Point | null = null;
@@ -127,7 +129,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   const events = new AbortController();
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
-    select, selectLayers, renameLayer, setTool, duplicate, deleteSelection, frameSelection, unframeSelection,
+    select, selectLayers, renameLayer, setTool, toggleSnap, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, importFillImage, endPropertyEdit,
     beginBackgroundEdit, previewBackgroundEdit,
@@ -252,6 +254,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       canFrameSelection: canFrameSelection(scene, selectedIds),
       canUnframeSelection: canUnframeSelection(scene, selectedIds),
       tool,
+      snapEnabled: snappingEnabled && !altHeld,
       gesture: pinch.active ? 'pinch' : pan ? 'pan' : marquee ? 'marquee' : gesture?.kind ?? null,
       marquee: marquee?.dragged ? getDrawBounds(marquee.start, marquee.current) : undefined,
       snapGuides,
@@ -685,6 +688,11 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     surface.focus({ preventScroll: true });
   }
 
+  function toggleSnap(): void {
+    snappingEnabled = !snappingEnabled;
+    publish();
+  }
+
   function allocateId(type: SceneNode['type']): string {
     let id: string;
     do { id = `${type === 'rect' ? 'rectangle' : type}-${nextId[type]++}`; }
@@ -932,7 +940,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     };
   }
 
-  function gestureSnapping(nodes: readonly SceneNode[], point: Point, event: Pick<PointerEvent, 'altKey' | 'shiftKey'>): NonNullable<Gesture['snapping']> {
+  function gestureSnapping(nodes: readonly SceneNode[], point: Point, shift: boolean): NonNullable<Gesture['snapping']> {
     const movingIds = new Set(nodes.map((node) => node.id));
     const viewport = {
       ...screenToWorld(camera, { x: 0, y: 0 }),
@@ -943,10 +951,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
         const bounds = getSelectionBounds([node]);
         return bounds && intersectRects(bounds, viewport) ? [bounds] : [];
       });
-    return { bounds: getSelectionBounds(nodes), targets, point, dragged: false, alt: event.altKey, shift: event.shiftKey };
+    return { bounds: getSelectionBounds(nodes), targets, point, dragged: false, shift };
   }
 
-  function applyMove(point: Point, bypass: boolean): void {
+  function applyMove(point: Point): void {
     if (gesture?.kind !== 'move') return;
     const raw = { x: point.x - gesture.start.x, y: point.y - gesture.start.y };
     const snapping = gesture.snapping;
@@ -954,10 +962,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     let delta = raw;
     if (snapping) {
       snapping.point = point;
-      snapping.alt = bypass;
       // Selecting a shape must never pull it into a nearby alignment.
       snapping.dragged ||= Math.hypot(raw.x, raw.y) * camera.zoom >= 3;
-      if (snapping.dragged && snapping.bounds && !bypass) {
+      if (snapping.dragged && snapping.bounds && snappingEnabled && !altHeld) {
         const result = snapTranslation(snapping.bounds, raw, snapping.targets, camera.zoom);
         delta = result.delta;
         snapGuides = result.guides;
@@ -968,7 +975,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     publish();
   }
 
-  function applyResize(point: Point, bypass: boolean, lockAspect: boolean): void {
+  function applyResize(point: Point, lockAspect: boolean): void {
     if (gesture?.kind !== 'resize') return;
     const { original, edge, corner, snapping, grabOffset } = gesture;
     const resizePoint = { x: point.x + grabOffset.x, y: point.y + grabOffset.y };
@@ -978,13 +985,12 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     snapGuides = [];
     if (snapping) {
       snapping.point = point;
-      snapping.alt = bypass;
       snapping.shift = lockAspect;
       const start = edge ? getRectEdgeCenters(original)[edge] : getRectCorners(original)[corner!];
       const handle = edge ? getRectEdgeCenters(next)[edge] : getRectCorners(next)[corner!];
       // Tangential edge motion and handle clicks must not create a size change.
       snapping.dragged ||= Math.hypot(handle.x - start.x, handle.y - start.y) * camera.zoom >= 3;
-      if (snapping.dragged && !bypass) {
+      if (snapping.dragged && snappingEnabled && !altHeld) {
         const result = snapResize(original, edge ?? corner!, resizePoint, snapping.targets, camera.zoom, lockAspect, minimum);
         next = result.node;
         snapGuides = result.guides;
@@ -994,18 +1000,16 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     publish();
   }
 
-  function applySnapModifier(key: string, pressed: boolean): boolean {
+  function handleAlt(event: KeyboardEvent): void {
+    if (!active || event.key !== 'Alt') return;
+    const held = event.type === 'keydown' || event.altKey;
     const snapping = gesture?.snapping;
-    if (!snapping || (key !== 'Alt' && key !== 'Shift')) return false;
-    if (gesture?.kind === 'move' && key === 'Alt') {
-      applyMove(snapping.point, pressed);
-      return true;
-    }
-    if (gesture?.kind === 'resize') {
-      applyResize(snapping.point, key === 'Alt' ? pressed : snapping.alt, key === 'Shift' ? pressed : snapping.shift);
-      return true;
-    }
-    return false;
+    if (snapping && event.type === 'keydown') event.preventDefault();
+    if (altHeld === held) return;
+    altHeld = held;
+    if (snapping && gesture?.kind === 'move') applyMove(snapping.point);
+    else if (snapping && gesture?.kind === 'resize') applyResize(snapping.point, snapping.shift);
+    else publish();
   }
 
   function applyGesture(event: PointerEvent): void {
@@ -1013,6 +1017,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     hoverPoint = screenPoint(event);
     const point = screenToWorld(camera, hoverPoint);
     const { original, start, kind } = gesture;
+    altHeld = Boolean(event.altKey);
     let next: SceneNode;
     if (kind === 'draw') {
       const bounds = getDrawBounds(start, point, event.shiftKey || original.type === 'icon');
@@ -1024,10 +1029,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
         next = original;
       } else next = { ...original, ...bounds };
     } else if (kind === 'move') {
-      applyMove(point, event.altKey);
+      applyMove(point);
       return;
     } else if (kind === 'resize') {
-      applyResize(point, event.altKey, event.shiftKey);
+      applyResize(point, event.shiftKey);
       return;
     } else {
       next = rotateNode(original, start, point, event.shiftKey);
@@ -1197,12 +1202,13 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (node) {
       const originals = structuredClone(kind === 'move' ? movableSelection() : [node]);
       if (!originals.length || (kind === 'move' && stackGeometry(node.id))) { publish(); return; }
+      altHeld = Boolean(event.altKey);
       gesture = {
         kind, pointerId: event.pointerId, start: point,
         original: structuredClone(node),
         originals,
         before: snapshot(), corner, edge, grabOffset,
-        snapping: kind === 'move' || kind === 'resize' ? gestureSnapping(originals, point, event) : undefined,
+        snapping: kind === 'move' || kind === 'resize' ? gestureSnapping(originals, point, event.shiftKey) : undefined,
       };
       surface.setPointerCapture(event.pointerId);
     }
@@ -1320,11 +1326,20 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     endPan(false);
     endGesture(true);
     endMarquee(true);
-    updateCursor();
+    if (altHeld) {
+      altHeld = false;
+      publish();
+    } else updateCursor();
   }, { signal: events.signal });
+  // Modifier state also applies while a focused control owns keyboard input.
+  window.addEventListener('keydown', handleAlt, { signal: events.signal, capture: true });
+  window.addEventListener('keyup', handleAlt, { signal: events.signal, capture: true });
   window.addEventListener('keyup', (event) => {
     if (!active) return;
-    if (applySnapModifier(event.key, false)) return;
+    if (event.key === 'Shift' && gesture?.kind === 'resize' && gesture.snapping) {
+      applyResize(gesture.snapping.point, false);
+      return;
+    }
     if (event.code !== 'Space' && event.key !== ' ') return;
     spaceHeld = false;
     updateCursor();
@@ -1379,8 +1394,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       if (!event.repeat) unframeSelection();
       return;
     }
-    if (applySnapModifier(event.key, true)) {
+    if (event.key === 'Shift' && gesture?.kind === 'resize' && gesture.snapping) {
       event.preventDefault();
+      applyResize(gesture.snapping.point, true);
       return;
     }
     if ((event.code === 'Space' || event.key === ' ') && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -1457,7 +1473,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       gesture.originals = gesture.originals.map(refreshNodeBounds);
       const snap = gesture.snapping;
       if (resized && snap) {
-        gesture.snapping = { ...gestureSnapping(gesture.originals, snap.point, { altKey: snap.alt, shiftKey: snap.shift }),
+        gesture.snapping = { ...gestureSnapping(gesture.originals, snap.point, snap.shift),
           dragged: snap.dragged };
       }
     }
@@ -1485,6 +1501,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
         endGesture(true);
         endMarquee(true);
         spaceHeld = false;
+        altHeld = false;
         hoverPoint = null;
         snapGuides = [];
         view.clearUiHover();

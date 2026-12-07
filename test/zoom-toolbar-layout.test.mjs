@@ -37,7 +37,8 @@ test('zoom anchors above the inspector in the top-right corner and clears naviga
   assert.equal(narrow.zoomBounds.x + narrow.zoomBounds.width, 252);
   const { panels: narrowTools, panelViewport } = layoutToolbar(260, 568);
   assert.equal(panelViewport.y, narrow.zoomBounds.y + narrow.zoomBounds.height + 8);
-  assert.equal(panelViewport.y + panelViewport.height + 8, Math.min(...narrowTools.map((panel) => panel.y)));
+  assert.ok(panelViewport.y + panelViewport.height + 8 <= Math.min(...narrowTools.map((panel) => panel.y)),
+    'the inspector reserves clearance even when the narrow toolbar scales down');
 });
 
 test('camera limits hide unavailable zoom actions while percentage sizing and the reserved stack stay fixed', () => {
