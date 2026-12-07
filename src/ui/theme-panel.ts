@@ -8,7 +8,7 @@ import { colorTokenIds, defaultThemeColor, resetTheme, restoreTheme, snapshotThe
 import type { ColorTokenId, ThemeSnapshot } from '../theme.ts';
 import { defaultMetric, metricDefinitions, metricIds, resetMetrics, restoreMetrics, snapshotMetrics, uiMetrics, updateMetric } from './metrics.ts';
 import type { MetricId, MetricsSnapshot } from './metrics.ts';
-import { defaultTypographySettings, fontForRole, inspectorLabelStyle, resetTypography, restoreTypography, snapshotTypography, typographyBaseRange, typographyFamilyOptions, typographySettings, updateTypography } from './typography.ts';
+import { defaultTypographySettings, fontForRole, inspectorLabelStyle, resetTypography, restoreTypography, snapshotTypography, typographyBaseRange, typographySettings, updateTypography } from './typography.ts';
 import type { TypographySettings } from './typography.ts';
 import { createPaintPicker } from './color-picker.ts';
 import { layoutComponentWorkspace } from '../app-layout.ts';
@@ -33,14 +33,6 @@ const sectionIds = Object.keys(themeSections) as ThemeSection[];
 const sectionIcons = { colors: 'colors', spacing: 'distribute-x', typography: 'case-sensitive' } as const;
 const colorHeights = colorTokenIds.map(() => 36);
 const spacingHeights = metricDefinitions.map(() => 32);
-const typographySelectRows = [
-  { key: 'bodyFamily', id: 'body-family', label: 'Body', accessibleLabel: 'Body font', options: typographyFamilyOptions.bodyFamily },
-  { key: 'headingFamily', id: 'heading-family', label: 'Heading', accessibleLabel: 'Heading font', options: typographyFamilyOptions.headingFamily },
-  { key: 'monoFamily', id: 'mono-family', label: 'Mono', accessibleLabel: 'Mono font', options: typographyFamilyOptions.monoFamily },
-  { key: 'interval', id: 'scale', label: 'Scale', accessibleLabel: 'Scale', options: [
-    { value: 'standard', label: 'Standard' }, { value: 'subtle', label: 'Subtle' },
-  ] },
-] as const;
 const snapshot = (): Snapshot => ({ colors: snapshotTheme(), metrics: snapshotMetrics(), typography: snapshotTypography() });
 const restore = (value: Snapshot) => { restoreTheme(value.colors); restoreMetrics(value.metrics); restoreTypography(value.typography); };
 const equal = (a: Snapshot, b: Snapshot) => JSON.stringify(a) === JSON.stringify(b);
@@ -99,7 +91,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     id: `theme-${key}`, label: themeSections[key], icon: sectionIcons[key], labelStyle: inspectorLabelStyle, initiallyExpanded: true, motion,
     shadow: 'panel', viewportWidth: () => surface.clientWidth,
     ownsPopoverEvent(event): boolean {
-      const nested = picker.isOpen || typographySelects.some(({ select }) => select.isOpen);
+      const nested = picker.isOpen || scale.isOpen;
       return event.type === 'keydown' ? nested || editing?.kind === 'field'
         : nested && (event.target === popupHit || event.target instanceof Element && !!event.target.closest('#theme-color-picker'));
     },
@@ -122,7 +114,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     return layoutThemePanel(surface.clientWidth, surface.clientHeight, {
       colors: sections.colors.expanded || expansion.colors > 0 ? colorHeights : [],
       spacing: sections.spacing.expanded || expansion.spacing > 0 ? spacingHeights : [],
-      typography: sections.typography.expanded || expansion.typography > 0 ? [32, ...typographySelectRows.map(() => selectHeight)] : [],
+      typography: sections.typography.expanded || expansion.typography > 0 ? [32, selectHeight] : [],
     }, rowControls.scrollTop, expansion, {
       colors: sections.colors.content.scrollTop, spacing: sections.spacing.content.scrollTop, typography: sections.typography.content.scrollTop,
     });
@@ -164,7 +156,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   document.getElementById('theme-color-picker')!.dataset.themePanel = 'true';
 
   function finishEditing(): void {
-    for (const { select } of typographySelects) select.close();
+    scale.close();
     finishColor(true);
     for (const field of fields.values()) field.finish(true);
   }
@@ -275,19 +267,16 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     input.dataset.themePanel = 'true';
   }
 
-  const typographySelects = typographySelectRows.map(({ key, id, label, accessibleLabel, options }, index) => {
-    const row = 1 + index;
-    const select = createSelect<TypographySettings[typeof key]>(surface, {
-      id: `theme-${id}`, label: accessibleLabel, options, motion, labelStyle: inspectorLabelStyle, semanticParent: sections.typography.content,
-      cornerRadius: ACCORDION_CONTENT_RADIUS,
-      onOpen: finishEditing,
-      onChange(value) {
-        const before = snapshot(); updateTypography({ [key]: value }); record(before); refresh();
-      },
-    });
-    select.trigger.addEventListener('focus', () => revealRow('typography', row), { signal: events.signal });
-    return { key, label, row, select };
+  const scale = createSelect<TypographySettings['interval']>(surface, {
+    id: 'theme-scale', label: 'Scale', motion, labelStyle: inspectorLabelStyle, semanticParent: sections.typography.content,
+    cornerRadius: ACCORDION_CONTENT_RADIUS,
+    options: [{ value: 'standard', label: 'Standard' }, { value: 'subtle', label: 'Subtle' }],
+    onOpen: finishEditing,
+    onChange(interval) {
+      const before = snapshot(); updateTypography({ interval }); record(before); refresh();
+    },
   });
+  scale.trigger.addEventListener('focus', () => revealRow('typography', 1), { signal: events.signal });
   function refresh() {
     const current = currentLayout();
     const { colors, spacing, typography } = current.sections;
@@ -328,11 +317,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
       extents.get(key)!.style.height = `${bodyScroll?.contentHeight ?? 0}px`;
       if (bodyScroll && bodyScroll.offset !== content.scrollTop) content.scrollTop = bodyScroll.offset;
     }
-    for (const { key, row, select } of typographySelects) {
-      const bounds = opened && typography.rows[row] ? layoutTypographySelect(typography.rows[row].bounds) : undefined;
-      select.update(typographySettings[key], bounds);
-      if (bounds && select.isOpen && !intersectRects(bounds, typography.clip)) select.close();
-    }
+    const scaleRow = typography.rows[1];
+    const scaleBounds = opened && scaleRow ? layoutTypographySelect(scaleRow.bounds) : undefined;
+    scale.update(typographySettings.interval, scaleBounds);
+    if (scaleBounds && scale.isOpen && !intersectRects(scaleBounds, typography.clip)) scale.close();
     if (sections.colors.expanded) for (let index = 0; index < colorTokenIds.length; index++) {
       const id = colorTokenIds[index], color = themeColor(id), row = colors.rows[index].bounds;
       const element = nativeButtons.get(`color-${id}`)!;
@@ -347,7 +335,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     }
     fields.get('baseSize')!.update(typographySettings.baseSize, typography.rows[0]?.field, current.compact ? typography.clip : viewport, !opened || !typography.rows[0],
       opened && typography.rows[0] ? 'baseSize' : undefined);
-    const selectPopup = typographySelects.find(({ select }) => select.isOpen)?.select.popupBounds;
+    const selectPopup = scale.popupBounds;
     popupHit.hidden = !picker.isOpen && !selectPopup;
     if (selectPopup) setBounds(popupHit, selectPopup);
     if (editing?.kind === 'color') {
@@ -372,7 +360,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     if (event.target instanceof Element && event.target.closest('input')) return;
     if (picker.handlePointer(event)) {
       clearFieldHover();
-      for (const { select } of typographySelects) select.clearHover();
+      scale.clearHover();
       // Touch can hit-test its click after Done removes the popup on pointerup.
       if (event.type === 'pointerup' && event.pointerType === 'touch' && !picker.isOpen) consumeDismissClick = true;
       refresh(); return;
@@ -381,15 +369,14 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     const at = point(event);
     const layout = currentLayout();
     if (sections.typography.expanded) {
-      const owner = typographySelects.find(({ select }) => select.pointerId !== undefined || select.hitPopup(at));
-      const field = owner ?? (containsFieldPoint(layout.sections.typography.clip, at)
-        ? typographySelects.find(({ select }) => select.hit(at)) : undefined);
-      for (const item of typographySelects) if (item !== field) item.select.clearHover();
-      if (field && field.select.handlePointer(event)) {
+      const hit = scale.pointerId !== undefined || scale.hitPopup(at)
+        || (containsFieldPoint(layout.sections.typography.clip, at) && scale.hit(at));
+      if (hit && scale.handlePointer(event)) {
         clearFieldHover();
         if (event.type === 'pointerup' && event.pointerType === 'touch') consumeDismissClick = true;
         refresh(); return;
       }
+      if (!hit) scale.clearHover();
     }
     for (const [id, field] of fields) {
       const section = id === 'baseSize' ? 'typography' : 'spacing';
@@ -410,7 +397,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const) surface.addEventListener(type, pointer, { signal: events.signal });
   surface.addEventListener('pointerleave', () => {
     hover = undefined; picker.clearHover();
-    for (const { select } of typographySelects) select.clearHover();
+    scale.clearHover();
     clearFieldHover();
   }, { signal: events.signal });
   window.addEventListener('pointerdown', (event) => {
@@ -427,7 +414,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   surface.addEventListener('wheel', (event) => {
     if (!opened) return;
     event.preventDefault(); event.stopPropagation();
-    for (const { select } of typographySelects) if (select.handleWheel(event)) return;
+    if (scale.handleWheel(event)) return;
     if (picker.isOpen || editing || event.ctrlKey || event.metaKey) return;
     const current = currentLayout();
     const key = sectionIds.find((key) => current.sections[key].popover && event.target instanceof Element &&
@@ -439,7 +426,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
   }, { signal: events.signal, passive: false });
   function keydown(event: KeyboardEvent): void {
     if (!opened || !owned(event.target)) return;
-    if (event.key === 'Escape' && compactContent && !editing && !typographySelects.some(({ select }) => select.isOpen)) return;
+    if (event.key === 'Escape' && compactContent && !editing && !scale.isOpen) return;
     event.stopPropagation();
     if (event.defaultPrevented || event.isComposing || picker.isOpen) return;
     if (event.target instanceof Element && event.target.closest('input,textarea')) return;
@@ -470,7 +457,7 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
     get occluders(): readonly Rect[] {
       if (!opened) return [];
       const current = currentLayout();
-      const popup = picker.popupBounds ?? typographySelects.find(({ select }) => select.isOpen)?.select.popupBounds;
+      const popup = picker.popupBounds ?? scale.popupBounds;
       const panels = sectionIds.flatMap((key) => {
         const visible = intersectRects(current.sections[key].panel, current.scroll.viewport);
         const popover = current.sections[key].popover;
@@ -535,12 +522,10 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         typeRows.labels.push({ text: fitLabel('Base font size', base.field.row.x - base.label.x - 4, font), font,
           x: base.label.x, y: base.label.y + base.label.height / 2, color: themeColor('text') });
         drawField('baseSize', 'typography');
-        for (const { row, label, select } of typographySelects) {
-          const { bounds, label: labelBounds } = typography.rows[row], field = layoutTypographySelect(bounds);
-          typeRows.labels.push({ text: fitLabel(label, field.x - labelBounds.x - 4, font), font,
-            x: labelBounds.x, y: labelBounds.y + labelBounds.height / 2, color: themeColor('text') });
-          layers.push(...select.fieldLayers({}, typography.clip));
-        }
+        const { bounds, label } = typography.rows[1], field = layoutTypographySelect(bounds);
+        typeRows.labels.push({ text: fitLabel('Scale', field.x - label.x - 4, font), font,
+          x: label.x, y: label.y + label.height / 2, color: themeColor('text') });
+        layers.push(...scale.fieldLayers({}, typography.clip));
       }
       const thumb = current.scroll.thumb;
       if (thumb) layers.push({ rectangles: [{ type: 'rect', id: 'theme-scrollbar', ...thumb, cornerRadius: 2, fill: { type: 'solid', color: themeColor('border') } }],
@@ -550,12 +535,11 @@ export function createThemePanel(surface: HTMLElement, motion?: Motion) {
         if (scroll?.thumb) layers.push({ rectangles: [{ type: 'rect', id: `theme-${key}-scrollbar`, ...scroll.thumb,
           cornerRadius: 2, fill: { type: 'solid', color: themeColor('border') } }], icons: [], labels: [], clip: scroll.viewport });
       }
-      const menu = typographySelects.find(({ select }) => select.isOpen)?.select.popupLayers ?? [];
-      return { rectangles: [], labels: [], icons: [], layers: [...layers, ...menu, ...uiLayers(picker.overlay)] };
+      return { rectangles: [], labels: [], icons: [], layers: [...layers, ...scale.popupLayers, ...uiLayers(picker.overlay)] };
     },
     destroy(): void {
       setActive(false); events.abort(); picker.destroy();
-      for (const { select } of typographySelects) select.destroy();
+      scale.destroy();
       for (const field of fields.values()) field.destroy();
       for (const key of sectionIds) sections[key].destroy();
       surface.replaceChildren();

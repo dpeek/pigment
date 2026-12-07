@@ -212,7 +212,7 @@ export function createPaintControls(surface: SVGSVGElement, actions: Actions, se
     const rectFill = button.target === 'fill' && isBoxNode(node);
     const mode = rectFill ? 'rect-fill' : button.target === 'stroke' ? 'rect-stroke' : colorOnly ? 'color' : 'paint';
     picker.open(pickerPaint, pickerAnchor(button), TITLES[button.target], mode,
-      rectFill ? node : undefined);
+      (rectFill || mode === 'rect-stroke') && isBoxNode(node) ? node : undefined);
   }
 
   const groups = new Map(PAINT_TARGETS.map((target) => {

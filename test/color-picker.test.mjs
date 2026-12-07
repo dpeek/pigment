@@ -56,8 +56,9 @@ function setup(t, initial = { type: 'solid', color: { r: 1, g: 0, b: 0, a: 0.4 }
         if (config.solidOnly) paint = { type: 'solid', color: change.color };
         else if (paint.type !== 'linear-gradient') paint = { ...paint, color: change.color };
         else paint = { ...paint, colors: paint.colors.map((color, i) => i === change.stop ? change.color : color) };
-      } else if (change.kind === 'glassProfile' || change.kind === 'glassSetting') {
-        paint = editGlassPaint(paint, change);
+      } else if (change.kind === 'glassSetting') {
+        const { width, height } = config.imageBounds ?? anchor;
+        paint = editGlassPaint(paint, change, Math.min(width, height));
       } else {
         const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.type === 'image' ? themeColor('accent') : paint.color;
         paint = change.mode === 'linear-gradient'
@@ -268,35 +269,32 @@ test('Glass is selectable by pointer and keyboard and edits its tint as a single
 });
 
 test('opening an existing glass paint focuses Glass and preserves its optical settings', (t) => {
-  const initial = { type: 'liquid-glass', color: { r: 0.8, g: 0.9, b: 1, a: 0.7 }, refraction: 20, blur: 4 };
+  const initial = { type: 'liquid-glass', color: { r: 0.8, g: 0.9, b: 1, a: 0.7 }, lens: { bend: 2, frost: 4 } };
   const { button, paint } = setup(t, initial);
   assert.equal(document.activeElement.id, 'editor-paint-picker-glass');
   button('swatch-accent').dispatchEvent(new Event('click'));
   assert.deepEqual(paint(), { ...initial, color: themeColor('accent') });
 });
 
-test('glass sliders preview pointer and keyboard updates and restore each profile’s settings', (t) => {
-  const initial = { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 }, refraction: 20 };
+test('glass sliders preview pointer and keyboard updates using one set of lens settings', (t) => {
+  const initial = { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 } };
   const { button, paint, layout, pointer, changes, key, closes, surface } = setup(t, initial, { idPrefix: 'fill', allowImage: true });
   surface.clientWidth = 320;
   surface.clientHeight = 360;
   const bend = button('bend');
-  assert.equal(bend.value, '20');
-  button('lens').dispatchEvent(new Event('click'));
   assert.equal(bend.value, '1.7');
+  assert.equal(button('classic'), undefined);
+  assert.equal(button('lens'), undefined);
   bend.value = '-0.5';
   bend.dispatchEvent(new Event('input'));
-  const { bounds } = layout().glassControls.sliders.find(({ part }) => part === 'depth');
+  const { bounds } = layout().glassControls.find(({ part }) => part === 'depth');
   const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   pointer('pointerdown', point);
   pointer('pointerup', { ...point, x: bounds.x + bounds.width + 20 });
   assert.deepEqual(paint().lens, { bend: -0.5, depth: 1 });
   assert.equal(button('depth').value, '1');
-  button('classic').dispatchEvent(new Event('click'));
-  assert.equal(bend.value, '20');
-  button('lens').dispatchEvent(new Event('click'));
   assert.equal(bend.value, '-0.5');
-  assert.equal(changes.at(-1).kind, 'glassProfile');
+  assert.deepEqual(changes.at(-1), { kind: 'glassSetting', property: 'depth', value: 1 });
   assert.equal(key('Escape', bend).defaultPrevented, true);
   assert.deepEqual(closes, [false]);
 });

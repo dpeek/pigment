@@ -2,8 +2,8 @@ import type { Point, Rect } from '../core/geometry.ts';
 import type { IconId } from '../icons/index.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { fieldFitsClip } from '../ui/numeric-field-layout.ts';
-import { layoutEditorDisclosure, layoutEditorPanels, layoutEditorPanelScroll, measureEditorPanelHeight } from './panel-layout.ts';
-import { containsPoint } from './toolbar-layout.ts';
+import { layoutEditorSidebar, layoutEditorPanelScroll } from './panel-layout.ts';
+import { containsPoint, layoutToolbar, type EditorSidebarBounds } from './toolbar-layout.ts';
 import type { ArrangementAction } from './arrangement.ts';
 
 export const ARRANGEMENT_LABELS: Record<ArrangementAction, string> = {
@@ -28,15 +28,13 @@ export type ArrangementButton = Rect & { action: ArrangementAction; icon: IconId
 
 /** The same content rectangles drive rendering, scrolling and pointer hit testing. */
 export function layoutArrangementPanel(
-  viewportWidth: number, viewportHeight: number, offset = 0, layerCount = 3,
-  layersExpansion: number | boolean = 1, expansion: number | boolean = 1, panelViewport?: Rect,
+  viewportWidth: number, viewportHeight: number, offset = 0, expansion: number | boolean = 1,
+  bounds: EditorSidebarBounds = layoutToolbar(viewportWidth, viewportHeight),
 ) {
   const contentHeight = measureLayout(content).height;
-  const desiredHeight = measureEditorPanelHeight(contentHeight);
-  const { detail, popoverViewport } = layoutEditorPanels(viewportWidth, viewportHeight, layerCount, desiredHeight, layersExpansion, panelViewport);
   const progress = Math.max(0, Math.min(1, Number(expansion)));
-  const { panel, header, popover, body, viewport } = layoutEditorDisclosure(detail, progress, desiredHeight, popoverViewport);
-  const { scroll, contentWidth: width } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!popoverViewport);
+  const { panel, header, popover, body, viewport } = layoutEditorSidebar(bounds, 'right', contentHeight, progress);
+  const { scroll, contentWidth: width } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!bounds.popoverViewport);
   const clip = { ...body, width: Math.max(0, viewport.x + width - body.x) };
   const resolved = layout(content, { ...viewport, width, y: viewport.y - scroll.offset, height: contentHeight });
   const buttons: ArrangementButton[] = ARRANGEMENT_ACTIONS.map((action) => ({ action, icon: action, ...findLayout(resolved, action).bounds }));

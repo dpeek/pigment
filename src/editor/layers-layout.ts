@@ -1,6 +1,6 @@
 import type { Point, Rect } from '../core/geometry.ts';
-import { containsPoint } from './toolbar-layout.ts';
-import { layoutEditorDisclosure, layoutEditorPanels, layoutEditorPanelScroll, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
+import { containsPoint, layoutToolbar, type EditorSidebarBounds } from './toolbar-layout.ts';
+import { layoutEditorSidebar, layoutEditorPanelScroll, LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
 
 export { LAYER_ROW_HEIGHT, LAYER_ROW_GAP, LAYER_ROW_STRIDE } from './panel-layout.ts';
@@ -15,16 +15,14 @@ export type LayersLayout = {
   rowCount: number;
 };
 
-/** First sidebar panel with a fixed heading above its clipped row viewport. */
+/** A fixed heading above the layer list, between the left toolbars. */
 export function layoutLayers(viewportWidth: number, viewportHeight: number, rowCount: number, offset: number,
-  expansion: number | boolean = 1, panelViewport?: Rect): LayersLayout {
+  expansion: number | boolean = 1, bounds: EditorSidebarBounds = layoutToolbar(viewportWidth, viewportHeight)): LayersLayout {
   const contentHeight = Math.max(0, rowCount * LAYER_ROW_STRIDE - LAYER_ROW_GAP);
-  const { layers, openLayersHeight, popoverViewport } = layoutEditorPanels(viewportWidth, viewportHeight, rowCount, Infinity, expansion, panelViewport);
-  const openPanel = popoverViewport ? layers : { ...layers, height: openLayersHeight };
   const { panel, header, popover, viewport: openViewport, body: rowClip } =
-    layoutEditorDisclosure(openPanel, Number(expansion), openLayersHeight, popoverViewport);
+    layoutEditorSidebar(bounds, 'left', Math.max(LAYER_ROW_HEIGHT, contentHeight), Number(expansion));
   const viewport = expansion ? openViewport : rowClip;
-  const { scroll, contentWidth: rowsWidth } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!popoverViewport);
+  const { scroll, contentWidth: rowsWidth } = layoutEditorPanelScroll(viewport, contentHeight, offset, !!bounds.popoverViewport);
   return { panel, popover, header, scroll, rowClip, rowsWidth, rowCount };
 }
 

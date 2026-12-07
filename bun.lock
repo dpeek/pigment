@@ -4,9 +4,11 @@
   "workspaces": {
     "": {
       "name": "renderer-playground",
+      "dependencies": {
+        "text-shaper": "0.1.28",
+      },
       "devDependencies": {
         "@webgpu/types": "0.1.74",
-        "text-shaper": "0.1.28",
         "typescript": "7.0.2",
         "vite": "8.4.0",
       },

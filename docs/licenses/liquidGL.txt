@@ -2,10 +2,9 @@ Liquid-glass shader inspiration and adapted techniques
 Source: https://github.com/naughtyduk/liquidGL
 Reference: scripts/liquidGL.js, v3.0.0 (accessed 2026-12-02)
 
-src/shaders/glass.wgsl adapts the dual-profile bevel, radial-to-corner
-refraction direction, centered magnification, RGB dispersion and multiplicative
-tint ordering. It uses Pigment's own geometry, transforms, backdrop compositing,
-multiscale backdrop filtering and surface lighting. No upstream demo assets are used.
+Pigment's original glass shader adapted the dual-profile bevel and radial-to-corner
+refraction direction. Centered magnification and multiplicative tint ordering
+carry forward in src/shaders/glass.wgsl. No upstream demo assets are used.
 
 MIT License
 

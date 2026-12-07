@@ -120,7 +120,7 @@ export async function verifyFrameClipRendering(): Promise<void> {
     // A transparent group leaves the preceding backdrop available to the glass shader.
     const stripe: RectNode = { ...flood, id: 'stripe', x: 36, width: 6, fill: green };
     const glass: RectNode = { ...flood, id: 'lens', x: 0, y: 0, width: 96, height: 72, fill: {
-      type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 }, refraction: 0, blur: 0, magnification: 1.5, specular: 0,
+      type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 }, lens: { bend: 0, zoom: 1.5, rim: 0 },
     } };
     const label = sizeTextNode({ type: 'text', id: 'text', x: 4, y: 23, text: 'H H', fontSize: 34, fill: red });
     const icon: SceneNode = { type: 'icon', id: 'icon', iconId: 'minus', x: 53, y: 34, width: 46, height: 46, fill: green };
@@ -135,7 +135,7 @@ export async function verifyFrameClipRendering(): Promise<void> {
     }
     // A magnifying glass border reads a child stripe that lies outside the border itself.
     const glassBorder = { width: 8, paint: { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 },
-      refraction: 0, blur: 0, magnification: 1.5, specular: 0 } } as const;
+      lens: { bend: 0, zoom: 1.5, rim: 0 } } } as const;
     const childStripe = { ...stripe, x: frame.x + 11, width: 10 };
     const magnifiedBorder: FrameNode = { ...frame, fill: blue, stroke: glassBorder, children: [childStripe] };
     const borderResult = capture([magnifiedBorder]);

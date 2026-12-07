@@ -11,8 +11,7 @@ globalThis.OffscreenCanvas = class {
     return { measureText(text) {
       measurements++;
       const size = Number(this.font.match(/([\d.]+)px/)[1]);
-      const advance = this.font.includes('"Pigment Serif"') ? 0.9 : 0.5;
-      return { width: text.length * size * advance, actualBoundingBoxAscent: size * 0.7 };
+      return { width: text.length * size * 0.5, actualBoundingBoxAscent: size * 0.7 };
     } };
   }
 };
@@ -38,14 +37,14 @@ test('the five specimens expose matching visual and accessible families and metr
   }
 });
 
-test('switching families alone reflows mixed specimens using the selected face for each role', () => {
+test('changing base size reflows mixed specimens with the default faces', () => {
   const small = { ...viewport, width: 300 };
   const before = renderTypographyPreview(small, 0).overlay;
-  updateTypography({ bodyFamily: 'katagami-serif', headingFamily: 'system-sans', monoFamily: 'system-mono' });
+  updateTypography({ baseSize: 28 });
   const after = renderTypographyPreview(small, 0).overlay;
   const body = (overlay) => overlay.rectangles.find(({ id }) => id === 'typography-body');
   assert.ok(body(after).height > body(before).height);
-  for (const [role, face] of [['title', 'System Sans'], ['body', 'Katagami Serif'], ['code', 'System Mono']]) {
+  for (const [role, face] of [['title', 'Katagami Sans'], ['body', 'Katagami Sans'], ['code', 'Katagami Mono']]) {
     const specimen = typographySpecimens.find((entry) => entry.role === role);
     assert.ok(describeTypographySpecimen(specimen).includes(face));
     assert.ok(after.labels.some((label) => label.font === resolveTextStyle(role).font && specimen.sample.includes(label.text)));

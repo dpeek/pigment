@@ -42,6 +42,11 @@
     <section id="icon-catalog-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <section id="icon-editor-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <section id="components-screen" role="tabpanel" aria-labelledby="screen-components" tabindex="0" hidden inert></section>
+    <section id="text-screen" role="tabpanel" aria-labelledby="screen-text" tabindex="0" hidden inert>
+      <textarea id="specimen-input" aria-label="Edit text specimen" rows="1" spellcheck="false"></textarea>
+      <button type="button" id="specimen-handle" role="slider" aria-label="Resize paragraph width" aria-valuemin="1" aria-valuemax="2048" aria-valuenow="360"></button>
+      <output id="specimen-status" class="visually-hidden"></output>
+    </section>
     <aside id="theme-panel" aria-label="Theme" tabindex="0" hidden inert></aside>
     <p id="error" role="alert" hidden></p>
     <script type="module" src="/src/main.ts"></script>

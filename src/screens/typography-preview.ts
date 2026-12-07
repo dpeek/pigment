@@ -6,7 +6,7 @@ import { themeColor } from '../theme.ts';
 import type { TextLabel, UiOverlay, UiRect } from '../ui.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import type { ScrollContainer } from '../ui/scroll-container.ts';
-import { fitLabel, measureText } from '../ui/text.ts';
+import { fitLabel, measureText, uiLabelMetricsRevision } from '../ui/text.ts';
 import { inspectorLabelStyle, resolveRoleFamily, resolveTextStyle, typographyRevision } from '../ui/typography.ts';
 import type { TextRole } from '../ui/typography.ts';
 
@@ -83,15 +83,16 @@ function measurePreview(width: number) {
   return { rectangles, labels, height: y - 12 + margin };
 }
 
-let cached: { width: number; type: number; fonts: number; content: ReturnType<typeof measurePreview> } | undefined;
+let cached: { width: number; type: number; fonts: number; uiLabels: number; content: ReturnType<typeof measurePreview> } | undefined;
 
 export function renderTypographyPreview(viewport: Rect, offset: number): { overlay: UiOverlay; scroll: ScrollContainer } {
   if (viewport.width <= 0 || viewport.height <= 0) {
     return { overlay: { rectangles: [], labels: [], icons: [], clip: viewport }, scroll: layoutScrollContainer(viewport, 0, 0) };
   }
   const type = typographyRevision();
-  if (!cached || cached.width !== viewport.width || cached.type !== type || cached.fonts !== fontMetricsRevision) {
-    cached = { width: viewport.width, type, fonts: fontMetricsRevision, content: measurePreview(viewport.width) };
+  if (!cached || cached.width !== viewport.width || cached.type !== type || cached.fonts !== fontMetricsRevision
+    || cached.uiLabels !== uiLabelMetricsRevision) {
+    cached = { width: viewport.width, type, fonts: fontMetricsRevision, uiLabels: uiLabelMetricsRevision, content: measurePreview(viewport.width) };
   }
   const content = cached.content;
   const scroll = layoutScrollContainer(viewport, content.height, Number.isFinite(offset) ? offset : 0);

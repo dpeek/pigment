@@ -9,7 +9,7 @@ import { ACCORDION_PANEL_INSET, insetAccordionPanel, isCompactAccordionViewport,
 import { uiMetrics } from '../ui/metrics.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import { fitLabel } from '../ui/text.ts';
-import { resolveTextStyle, typographySettings } from '../ui/typography.ts';
+import { resolveRoleFamily, resolveTextStyle, typographySettings } from '../ui/typography.ts';
 import { createPreviewScroller } from './preview-scroller.ts';
 
 export function createAccordionPreview(surface: HTMLElement, viewportBounds: () => Rect, motion?: Motion) {
@@ -23,7 +23,7 @@ export function createAccordionPreview(surface: HTMLElement, viewportBounds: () 
   surface.append(element, popoverHit);
   const examples = ([
     { id: 'typography', label: 'Typography', icon: 'case-sensitive', initiallyExpanded: true,
-      lines: () => [fontFamilies[typographySettings.bodyFamily].label, `Base font size · ${typographySettings.baseSize}px`] },
+      lines: () => [fontFamilies[resolveRoleFamily('body')].label, `Base font size · ${typographySettings.baseSize}px`] },
     { id: 'padding', label: 'Padding', icon: 'frame', initiallyExpanded: false,
       lines: () => [`Horizontal · ${uiMetrics.controlPaddingXEm}em`, `Vertical · ${uiMetrics.controlPaddingYEm}em`] },
   ] as const).map(({ id, label, icon, initiallyExpanded, lines }) => {

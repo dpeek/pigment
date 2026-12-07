@@ -27,6 +27,11 @@ type NodeBounds = Rect & {
   transform?: Affine2D;
 };
 
+type BoxBounds = NodeBounds & {
+  /** In a parent stack, use a share of the remaining space along its main axis. */
+  layoutFill?: boolean;
+};
+
 type BoxAppearance = {
   /** Local CSS pixels; defaults to 0 and clamps to half the shorter side. */
   cornerRadius?: number;
@@ -46,7 +51,7 @@ type BoxAppearance = {
   dropShadow?: DropShadow;
 };
 
-export type RectNode = NodeBounds & BoxAppearance & { type: 'rect' };
+export type RectNode = BoxBounds & BoxAppearance & { type: 'rect' };
 
 export const TEXT_SIZING_MODES = ['auto-width', 'auto-height', 'fixed'] as const;
 export type TextSizing = typeof TEXT_SIZING_MODES[number];
@@ -75,12 +80,23 @@ export type IconNode = NodeBounds & {
   fillEnabled?: boolean;
 };
 
-/**
- * Fixed bounds around a subtree, transparent by default. Children inherit the
- * frame's transform. Resizing its bounds leaves their local geometry intact.
- */
-export type FrameNode = NodeBounds & BoxAppearance & {
+export const STACK_DIRECTIONS = ['row', 'column'] as const;
+export const FRAME_LAYOUT_MODES = ['free', ...STACK_DIRECTIONS] as const;
+export type FrameLayoutMode = typeof FRAME_LAYOUT_MODES[number];
+export const STACK_ALIGNMENTS = ['start', 'center', 'end', 'stretch'] as const;
+export type FrameLayout = {
+  direction: typeof STACK_DIRECTIONS[number];
+  align?: typeof STACK_ALIGNMENTS[number];
+  gap?: number;
+  paddingX?: number;
+  paddingY?: number;
+};
+
+/** Fixed bounds around a subtree. Children inherit the frame's transform. */
+export type FrameNode = BoxBounds & BoxAppearance & {
   type: 'frame';
+  /** Arranges children in scene order. Omit for free positioning. */
+  layout?: FrameLayout;
   /** Clip descendants to the frame outline. Defaults to false. */
   clipContent?: boolean;
   /** Painter's order within this frame. */

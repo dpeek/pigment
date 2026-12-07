@@ -1,21 +1,34 @@
 import { DEFAULT_TEXT_FAMILY, fontWeightRange, normalizeFontWeight, resolveFontFamily } from '../font.ts';
 import type { FontFamilyId } from '../font.ts';
 import { isBoxNode, type FrameNode, type RectNode, type SceneNode } from '../scene.ts';
+import type { StackChildGeometry } from '../frame-layout.ts';
 import { getTextLineHeight, sizeTextNode } from '../text-layout.ts';
 import { getNodeMetrics, getRectCorners, resizeNodeGeometry, setNodeRotation, translateNode } from './geometry.ts';
 
 export const GEOMETRY_PROPERTIES = ['x', 'y', 'width', 'height', 'rotation'] as const;
 export const RECT_PROPERTIES = Object.freeze([...GEOMETRY_PROPERTIES, 'cornerRadius'] as const);
 export type RectProperty = typeof RECT_PROPERTIES[number];
-export const TEXT_PROPERTIES = [...GEOMETRY_PROPERTIES, 'fontSize', 'fontWeight', 'lineHeight'] as const;
-export type NodeProperty = RectProperty | typeof TEXT_PROPERTIES[number];
+export const TEXT_STYLE_PROPERTIES = ['fontWeight', 'fontSize', 'lineHeight'] as const;
+export type TextStyleProperty = typeof TEXT_STYLE_PROPERTIES[number];
+export const TEXT_PROPERTIES = [...GEOMETRY_PROPERTIES, ...TEXT_STYLE_PROPERTIES] as const;
+export const FRAME_LAYOUT_PROPERTIES = ['gap', 'paddingX', 'paddingY'] as const;
+type FrameLayoutProperty = typeof FRAME_LAYOUT_PROPERTIES[number];
+export type NodeProperty = RectProperty | typeof TEXT_PROPERTIES[number] | FrameLayoutProperty;
 export type PropertyValue = number | 'auto';
 export const MAX_PROPERTY_VALUE = 1_000_000;
+
+export function isFrameLayoutProperty(property: NodeProperty): property is FrameLayoutProperty {
+  return property === 'gap' || property === 'paddingX' || property === 'paddingY';
+}
+
+export function isStackPropertyLocked(stack: StackChildGeometry | undefined, property: NodeProperty): boolean {
+  return !!stack && (property === 'x' || property === 'y' || property === stack.fillDimension || property === stack.stretchDimension);
+}
 
 export function propertyMinimum(property: NodeProperty, family: FontFamilyId = DEFAULT_TEXT_FAMILY): number {
   if (property === 'fontWeight') return fontWeightRange(resolveFontFamily(family)).minimum;
   if (property === 'x' || property === 'y' || property === 'rotation') return -MAX_PROPERTY_VALUE;
-  return property === 'cornerRadius' || property === 'lineHeight' ? 0 : 0.01;
+  return property === 'cornerRadius' || property === 'lineHeight' || isFrameLayoutProperty(property) ? 0 : 0.01;
 }
 
 export function propertyMaximum(property: NodeProperty, family: FontFamilyId = DEFAULT_TEXT_FAMILY): number {
@@ -30,6 +43,7 @@ export function getNodeProperty(node: SceneNode, property: NodeProperty): number
   if (property === 'fontWeight') return node.type === 'text' ? normalizeFontWeight(resolveFontFamily(node.fontFamily), node.fontWeight) : 0;
   if (property === 'lineHeight') return node.type === 'text' ? getTextLineHeight(node) : 0;
   if (property === 'cornerRadius') return isBoxNode(node) ? node.cornerRadius ?? 0 : 0;
+  if (isFrameLayoutProperty(property)) return node.type === 'frame' ? node.layout?.[property] ?? 0 : 0;
   return node[property];
 }
 
@@ -69,6 +83,9 @@ export function setNodeProperty(node: SceneNode, property: NodeProperty, value: 
     return sizeTextNode(text);
   }
   if (value === 'auto' || value === getNodeProperty(node, property)) return node;
+  if (isFrameLayoutProperty(property)) {
+    return node.type === 'frame' && node.layout ? { ...node, layout: { ...node.layout, [property]: value } } : node;
+  }
   if (property === 'x' || property === 'y') {
     const delta = value - getNodeProperty(node, property);
     return translateNode(node, { x: property === 'x' ? delta : 0, y: property === 'y' ? delta : 0 });

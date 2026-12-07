@@ -4,7 +4,7 @@ import test from 'node:test';
 import { restoreTheme, snapshotTheme, themeColor, updateThemeColor } from '../src/theme.ts';
 import { renderTooltip } from '../src/ui/tooltip.ts';
 import { renderPanel } from '../src/ui/panel.ts';
-import { resolveTextStyle, restoreTypography, snapshotTypography, updateTypography } from '../src/ui/typography.ts';
+import { resolveTextStyle } from '../src/ui/typography.ts';
 
 register('./raster-test-loader.mjs', import.meta.url);
 const { renderListRow } = await import('../src/ui/list-row.ts');
@@ -31,25 +31,17 @@ test('a focused selected layer separates its accent ring from its accent fill', 
   assert.equal(extra.length, 0);
 });
 
-test('headings, layer names, and inline tooltip text use their assigned families', () => {
-  const original = snapshotTypography();
+test('headings, layer names, and inline tooltip text use Katagami', () => {
   const bounds = { x: 0, y: 0, width: 100, height: 32 };
-  try {
-    updateTypography({ bodyFamily: 'system-sans', headingFamily: 'katagami-serif', monoFamily: 'system-mono' });
-    const panel = renderPanel('panel', bounds, 'Properties');
-    const row = renderListRow({ id: 'row', bounds, label: 'Background' }, {
-      selected: false, hovered: false, pressed: false, focused: false, disabled: false,
-    });
-    const tip = renderTooltip({ anchor: bounds, label: 'Undo', shortcut: '⌘Z' }, 320, 120, () => 14, 8.5);
-    assert.match(panel.labels[0].font, /"Pigment Serif"/);
-    assert.equal(row.labels[0].font, resolveTextStyle('label').font);
-    assert.match(row.labels[0].font, /system-ui, sans-serif/);
-    const [label, shortcut] = tip.layers[0].labels;
-    assert.equal(label.font, '12px system-ui, sans-serif');
-    assert.equal(shortcut.font, label.font);
-  } finally {
-    restoreTypography(original);
-  }
+  const panel = renderPanel('panel', bounds, 'Properties');
+  const row = renderListRow({ id: 'row', bounds, label: 'Background' });
+  const tip = renderTooltip({ anchor: bounds, label: 'Undo', shortcut: '⌘Z' }, 320, 120, () => 14, 8.5);
+  assert.match(panel.labels[0].font, /"Pigment Sans"/);
+  assert.equal(row.labels[0].font, resolveTextStyle('label').font);
+  assert.match(row.labels[0].font, /"Pigment Sans"/);
+  const [label, shortcut] = tip.layers[0].labels;
+  assert.equal(label.font, '12px "Pigment Sans", system-ui, sans-serif');
+  assert.equal(shortcut.font, label.font);
 });
 
 test('component drawings and tooltip text follow theme edits and restoration', () => {

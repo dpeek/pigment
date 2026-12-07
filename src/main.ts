@@ -1,6 +1,7 @@
 import './style.css';
-import { AFTERGLOW_COVER_ID, EXAMPLE_SCENE_BOUNDS, albumPage, scene } from './example-scene';
+import { AFTERGLOW_COLLAPSED_FRAMES, AFTERGLOW_COVER_ID, EXAMPLE_SCENE_BOUNDS, scene } from './example-scene';
 import afterglowCoverUrl from './assets/pigment.jpeg';
+import { createBundledGlyphFonts } from './bundled-glyph-fonts';
 import { createLiquidGlassScene } from './liquid-glass-scene';
 import { createRenderer } from './renderer';
 import { createFrameClock } from './core/frame-clock';
@@ -8,6 +9,7 @@ import { createMotion } from './core/motion';
 import { observeFrameInputs } from './app-invalidation';
 import { createEditor } from './editor/editor';
 import { initialSceneCamera } from './editor/initial-camera';
+import { createTextWorkspace } from './screens/text-workspace';
 import { createIconCatalog } from './screens/icon-catalog';
 import { createIconEditor } from './screens/icon-editor';
 import { createComponentsScreen } from './screens/components';
@@ -16,14 +18,15 @@ import { createThemePanel } from './ui/theme-panel';
 import { createThemeToolbar } from './ui/theme-toolbar';
 import { loadThemeOverrides } from './ui/theme-overrides';
 import { uiLayers } from './ui';
+import { createLabelShaper, drawGlyphLabels } from './ui/glyph-labels';
+import { setUiLabelShaper, shapeUiLabel } from './ui/text';
 import { createTooltipController } from './ui/tooltip';
 import { createScreenNavigation } from './screen-navigation';
 import { appToolbarFrame, layoutComponentWorkspace, type Screen } from './app-layout';
 import { isIconId } from './icons';
 import type { IconId } from './icons';
 import { colorTokenIds, themeColor, themeRevision } from './theme';
-import { DEFAULT_FONT_FAMILY, fontFamilies } from './font';
-import { typographyRevision, typographySettings } from './ui/typography';
+import { DEFAULT_FONT_FAMILY, DEFAULT_TEXT_FAMILY } from './font';
 
 type Route = { screen: Screen; icon?: IconId; page?: ComponentPage };
 
@@ -32,6 +35,7 @@ function readRoute(): Route {
     const page = location.hash.slice('#components/'.length);
     return { screen: 'components', page: Object.hasOwn(componentPageNames, page) ? page as ComponentPage : 'button' };
   }
+  if (location.hash === '#text') return { screen: 'text' };
   if (location.hash === '#icons') return { screen: 'icons' };
   if (location.hash.startsWith('#icons/')) {
     const id = location.hash.slice('#icons/'.length);
@@ -53,17 +57,24 @@ async function start(): Promise<void> {
   const editorScreen = document.querySelector<HTMLElement>('#editor-screen')!;
   const catalogScreen = document.querySelector<HTMLElement>('#icon-catalog-screen')!;
   const iconEditorScreen = document.querySelector<HTMLElement>('#icon-editor-screen')!;
+  const textScreen = document.querySelector<HTMLElement>('#text-screen')!;
   const componentsScreen = document.querySelector<HTMLElement>('#components-screen')!;
   const themeSurface = document.querySelector<HTMLElement>('#theme-panel')!;
   const navigationElement = document.querySelector<HTMLElement>('#screen-navigation')!;
   const events = new AbortController();
   const clock = createFrameClock(frame);
   const motion = createMotion(clock.invalidate);
+  let activeScreen: Screen | undefined;
+  const glyphFonts = createBundledGlyphFonts(events.signal, (loaded) => {
+    if (loaded) setUiLabelShaper(createLabelShaper(glyphFonts.faces));
+    if (activeScreen) clock.invalidate();
+  });
 
   function stop(): void {
     clock.destroy();
     motion.destroy();
     events.abort();
+    setUiLabelShaper(undefined);
   }
 
   const params = new URLSearchParams(location.search);
@@ -73,6 +84,8 @@ async function start(): Promise<void> {
   const fontReady = document.fonts.load(`16px "${DEFAULT_FONT_FAMILY}"`).catch((error) => {
     console.warn('Using the system font because the default font failed to load.', error);
   });
+  void glyphFonts.load(DEFAULT_TEXT_FAMILY);
+  void glyphFonts.load('katagami-mono');
   const renderer = await createRenderer(canvas, (error) => {
     stop();
     showError(error);
@@ -105,7 +118,7 @@ async function start(): Promise<void> {
       },
       removeImage: renderer.removeImage,
       initialCamera: glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
-      initialCollapsedFrameIds: glassDemo ? undefined : albumPage.children.filter((node) => node.type === 'frame').map((node) => node.id),
+      initialCollapsedFrameIds: glassDemo ? undefined : AFTERGLOW_COLLAPSED_FRAMES,
     });
   const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }), undefined, motion);
   const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }), motion);
@@ -113,9 +126,8 @@ async function start(): Promise<void> {
   const themeToolbar = createThemeToolbar(themeSurface, theme, motion);
   const components = createComponentsScreen(componentsScreen, (page) => navigate({ screen: 'components', page }), motion,
     () => themeToolbar.top);
+  const textWorkspace = createTextWorkspace(textScreen, glyphFonts, clock.invalidate, events.signal, motion);
   let appliedThemeRevision = -1;
-  let appliedTypographyRevision = -1;
-  let activeScreen: Screen | undefined;
   let activeIcon: IconId | undefined;
   let activePage: ComponentPage | undefined;
   const navigation = createScreenNavigation(navigationElement,
@@ -168,10 +180,12 @@ async function start(): Promise<void> {
     const isIconEditor = screen === 'icons' && icon !== undefined;
     const isCatalog = screen === 'icons' && !isIconEditor;
     const isComponents = screen === 'components';
+    const isText = screen === 'text';
     // End edits before hiding their controls; keep each screen's state alive.
     if (!isEditor) editor.setActive(false);
     if (!isIconEditor) iconEditor.setActive(false);
     if (!isComponents) components.setActive(false);
+    if (!isText) textWorkspace.deactivate();
     theme.setActive(isComponents);
     themeToolbar.setActive(isComponents);
     editorScreen.hidden = !isEditor;
@@ -182,6 +196,9 @@ async function start(): Promise<void> {
     iconEditorScreen.inert = !isIconEditor;
     componentsScreen.hidden = !isComponents;
     componentsScreen.inert = !isComponents;
+    textScreen.hidden = !isText;
+    textScreen.inert = !isText;
+    if (isText) void textWorkspace.activate();
     catalog.setActive(isCatalog);
     if (isIconEditor) { iconEditor.open(icon); iconEditor.setActive(true); }
     if (isEditor) {
@@ -195,13 +212,13 @@ async function start(): Promise<void> {
     navigation.setBackVisible(isIconEditor);
     document.body.dataset.screen = screen;
     if (!isComponents) document.title = isEditor ? 'Renderer playground'
-      : isIconEditor ? `${icon} · Icon editor` : 'Icons · Renderer playground';
+      : isText ? 'Text · Renderer playground' : isIconEditor ? `${icon} · Icon editor` : 'Icons · Renderer playground';
     canvas.setAttribute('aria-label', isEditor ? 'WebGPU canvas'
       : isIconEditor ? `Editing ${icon} path points`
-      : isComponents ? 'Component explorer' : 'Icon catalog');
+      : isText ? 'Text specimen' : isComponents ? 'Component explorer' : 'Icon catalog');
     if (restoreFocus) {
       (isEditor ? editorScreen.querySelector<SVGSVGElement>('#editor-surface')!
-        : isIconEditor ? iconEditorScreen : isComponents ? componentsScreen : catalogScreen)
+        : isText ? textScreen : isIconEditor ? iconEditorScreen : isComponents ? componentsScreen : catalogScreen)
         .focus({ preventScroll: true });
     }
   }
@@ -214,12 +231,6 @@ async function start(): Promise<void> {
       motion.sample(timestamp);
       editor.updateMotion();
       iconEditor.updateMotion();
-      if (appliedTypographyRevision !== typographyRevision()) {
-        const style = document.documentElement.style;
-        style.setProperty('--theme-body-font', fontFamilies[typographySettings.bodyFamily].stack);
-        style.setProperty('--theme-mono-font', fontFamilies[typographySettings.monoFamily].stack);
-        appliedTypographyRevision = typographyRevision();
-      }
       if (appliedThemeRevision !== themeRevision()) {
         for (const id of colorTokenIds) {
           const { r, g, b, a } = themeColor(id);
@@ -229,11 +240,14 @@ async function start(): Promise<void> {
       }
       const themeOverlay = theme.overlay;
       const dock = navigation.overlay;
-      const current = activeScreen === 'editor' ? editor : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
+      const current = activeScreen === 'editor' ? editor
+        : activeScreen === 'text' ? textWorkspace
+        : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
       const overlay = current.overlay;
       const layers = [...uiLayers(overlay), dock, ...uiLayers(themeToolbar.overlay), ...uiLayers(themeOverlay)];
       const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
       clock.wakeAt(tooltips.nextDeadline);
+      const isText = activeScreen === 'text';
       const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
       if (tooltip) layers.push(...uiLayers(tooltip));
       if (activeScreen === 'editor') {
@@ -241,8 +255,9 @@ async function start(): Promise<void> {
       }
       renderer.render(current.scene, {
         rectangles: [], labels: [], icons: [],
-        layers,
-      }, activeScreen === 'editor' ? editor.camera : undefined);
+        layers: drawGlyphLabels(layers, shapeUiLabel),
+      }, activeScreen === 'editor' ? editor.camera : isText ? textWorkspace.camera : undefined,
+      isText ? textWorkspace.glyphRuns : undefined);
     } catch (error) {
       stop();
       showError(error);

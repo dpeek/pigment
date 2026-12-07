@@ -1,4 +1,5 @@
 import type { Color } from './core/color';
+import type { GlyphRun } from './core/glyph-run';
 import { intersectRects, rectFitsClip, type Affine2D, type Rect } from './core/geometry.ts';
 import { DEFAULT_DROP_SHADOW } from './scene.ts';
 import { themeColor } from './theme.ts';
@@ -14,6 +15,7 @@ export type TextLabel = {
   y: number;
   color: Color;
   align?: 'left' | 'center';
+  glyphRun?: GlyphRun;
   /** Maps document runs to screen space. UI labels already use screen coordinates. */
   transform?: Affine2D;
 };

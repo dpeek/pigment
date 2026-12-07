@@ -2,34 +2,34 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { layerRowBounds, layoutLayers, pickLayerRow, visibleLayerRange,
   pickLayerInsertion, layerInsertionY, layerDragScrollVelocity } from '../src/editor/layers-layout.ts';
-import { editorPanelViewport, EDITOR_PANEL_GAP, layoutEditorPanelHeader, layoutEditorPanels, layoutTopPanelBody, measureEditorPanelHeight, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
+import { layoutEditorPanelHeader, layoutEditorSidebar, layoutTopPanelBody, measureEditorPanelHeight, measureTopPanelHeight } from '../src/editor/panel-layout.ts';
+import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
 import { clampScrollOffset, layoutScrollContainer, scrollOffsetFromThumb, scrollToReveal } from '../src/ui/scroll-container.ts';
 import { layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
-import { accordionHeaderHeight } from '../src/ui/accordion-layout.ts';
-import { inspectorLabelStyle } from '../src/ui/typography.ts';
 
 test('Layers floats at the top of the panel region with rows directly below its fixed heading', () => {
   for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720], [1920, 1080]]) {
     for (const count of [0, 3, 10, 100]) {
       const { panel, popover, header, scroll } = layoutLayers(width, height, count, 0);
-      const viewport = editorPanelViewport(width, height);
+      const chrome = layoutToolbar(width, height);
+      const viewport = chrome.layersViewport;
+      const available = chrome.popoverViewport ?? viewport;
+      const desiredHeight = measureEditorPanelHeight(Math.max(32, scroll.contentHeight));
       if (width < 560) {
         assert.equal(panel.height, panel.width);
-        assert.equal(panel.x + panel.width, viewport.x + viewport.width);
-        assert.ok(popover.x + popover.width + 8 <= panel.x);
-        const desiredHeight = measureEditorPanelHeight(Math.max(32, scroll.contentHeight));
-        assert.equal(popover.height, Math.min(desiredHeight, viewport.height));
-        assert.equal(scroll.maximum > 0, scroll.contentHeight > scroll.viewport.height);
-        if (desiredHeight <= viewport.height) assert.equal(scroll.track, undefined);
+        assert.ok(popover.x >= panel.x + panel.width + 8);
+        assert.ok(popover.x + popover.width <= available.x + available.width);
       } else {
         assert.equal(panel.width, viewport.width);
-        assert.equal(panel.x, viewport.x);
         assert.equal(popover, undefined);
-        assert.ok(scroll.viewport.height <= 224);
       }
       const surface = popover ?? panel;
       const title = layoutEditorPanelHeader(surface);
+      assert.equal(panel.x, viewport.x);
       assert.equal(panel.y, viewport.y);
+      assert.equal(surface.height, Math.min(desiredHeight, available.height));
+      assert.equal(scroll.maximum > 0, scroll.contentHeight > scroll.viewport.height);
+      if (desiredHeight <= available.height) assert.equal(scroll.track, undefined);
       assert.ok(panel.x + panel.width <= width);
       assert.ok(panel.y + panel.height <= viewport.y + viewport.height);
       assert.equal(scroll.viewport.x, title.x);
@@ -56,13 +56,13 @@ test('scrolled hit testing follows visible rows and excludes clipped areas, gaps
   assert.equal(pickLayerRow(layout, { x: viewport.x + viewport.width - 4, y: viewport.y + 10 }), undefined);
   const { first, end } = visibleLayerRange(layout);
   assert.equal(first, 0);
-  assert.equal(end, 7);
+  assert.equal(end, Math.ceil((viewport.height + 17) / 34));
   assert.equal(pickLayerRow(layout, { x: viewport.x + 10, y: viewport.y + viewport.height - 1 }), end - 1);
   assert.ok(layerRowBounds(layout, first).y < viewport.y);
   assert.ok(layerRowBounds(layout, end - 1).y + 32 > viewport.y + viewport.height);
 });
 
-test('collapsing Layers leaves its trigger in place and releases the tree viewport for the detail panel', () => {
+test('collapsing Layers leaves its trigger and the Properties panel in place', () => {
   const open = layoutLayers(1280, 720, 30, 100);
   const closed = layoutLayers(1280, 720, 30, 100, false);
   assert.deepEqual(closed.header, open.header);
@@ -71,23 +71,24 @@ test('collapsing Layers leaves its trigger in place and releases the tree viewpo
   assert.deepEqual(visibleLayerRange(closed), { first: 0, end: 0 });
   const point = { x: open.scroll.viewport.x + 5, y: open.scroll.viewport.y + 5 };
   assert.equal(pickLayerRow(closed, point), undefined);
-  const detail = layoutEditorPanels(1280, 720, 30, Infinity, false).detail;
-  assert.equal(detail.y, closed.panel.y + closed.panel.height + EDITOR_PANEL_GAP);
+  const { panel } = layoutPropertiesPanel(1280, 720);
+  assert.ok(open.panel.x + open.panel.width < panel.x);
+  assert.equal(panel.y, layoutToolbar(1280, 720).panelViewport.y);
 });
 
 test('the heading stays fixed while rows use the full body and scroll to the last layer', () => {
   for (const width of [180, 320, 1280]) {
-    const height = 720 + 2000 - editorPanelViewport(width, 2000).height;
+    const height = 720;
     const top = layoutLayers(width, height, 100, 0);
     const bottom = layoutLayers(width, height, 100, 1e6);
     assert.deepEqual(top.header, bottom.header);
-    if (top.popover) assert.equal(top.popover.height, editorPanelViewport(width, height).height);
-    else assert.equal(top.scroll.viewport.height, 224);
+    const chrome = layoutToolbar(width, height);
+    assert.equal((top.popover ?? top.panel).height, (chrome.popoverViewport ?? chrome.layersViewport).height);
     const first = layerRowBounds(top, 0), last = layerRowBounds(bottom, 99);
     const title = layoutEditorPanelHeader(top.popover ?? top.panel);
     const bottomSurface = bottom.popover ?? bottom.panel;
     assert.equal(first.y, title.y + title.height + 4);
-    assert.equal(last.y + last.height, bottomSurface.y + bottomSurface.height - 2);
+    assert.ok(Math.abs(last.y + last.height - (bottomSurface.y + bottomSurface.height - 2)) < 1e-9);
     assert.equal(pickLayerRow(top, { x: first.x + 8, y: first.y + 16 }), 0);
     assert.equal(pickLayerRow(bottom, { x: last.x + 8, y: last.y + 16 }), 99);
     assert.equal(pickLayerRow(top, { x: top.header.x + 8, y: top.header.y + 16 }), undefined);
@@ -96,9 +97,9 @@ test('the heading stays fixed while rows use the full body and scroll to the las
 
 test('a short inspector below navigation leaves one detail control and a complete layer row usable', () => {
   for (const width of [320, 1280]) {
-    const height = 200 + 2000 - editorPanelViewport(width, 2000).height;
+    const height = 320;
     const current = layoutLayers(width, height, 100, 0);
-    const detail = layoutPropertiesPanel(width, height, 0, 100).clip;
+    const detail = layoutPropertiesPanel(width, height).clip;
     assert.ok(detail.height >= 32);
     assert.ok(current.scroll.viewport.height >= 32);
     const first = layerRowBounds(current, 0);
@@ -113,6 +114,20 @@ test('small layer lists size the panel to the rows without reserving an action r
     assert.equal(current.panel.height, height);
     assert.equal(current.scroll.viewport.height, height - current.header.height - 8);
   }
+});
+
+test('Layers adds a scrollbar only after one more row exceeds the distance between its toolbars', () => {
+  const width = 1280, height = 720;
+  const { layersViewport } = layoutToolbar(width, height);
+  const fitting = layoutLayers(width, height, 15, 100);
+  const overflowing = layoutLayers(width, height, 16, 100);
+  assert.ok(fitting.panel.height < layersViewport.height);
+  assert.equal(fitting.scroll.maximum, 0);
+  assert.equal(fitting.scroll.track, undefined);
+  assert.deepEqual(overflowing.panel, layersViewport);
+  assert.equal(overflowing.scroll.maximum, 2);
+  assert.ok(overflowing.scroll.track);
+  assert.equal(layoutLayers(width, height, 15, overflowing.scroll.offset).scroll.offset, 0);
 });
 
 test('drag insertion targets split row midpoints and exclude the heading, scrollbar and outside points', () => {
@@ -170,9 +185,9 @@ test('drag edge scrolling accelerates toward the edge and stops outside rows or 
   assert.equal(layerDragScrollVelocity(top, { x, y: viewport.y + 1 }), 0);
   const bottom = layoutLayers(1280, 720, 100, 1e6);
   assert.equal(layerDragScrollVelocity(bottom, { x, y: viewport.y + viewport.height - 1 }), 0);
-  const short = layoutLayers(1280, 300, 100, 100);
+  const short = layoutLayers(1280, 212, 100, 100);
   const shortViewport = short.scroll.viewport;
-  assert.equal(shortViewport.height, 32);
+  assert.ok(shortViewport.height > 0 && shortViewport.height < 48);
   assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 4 }) < 0);
   assert.ok(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height * 3 / 4 }) > 0);
   assert.equal(layerDragScrollVelocity(short, { x, y: shortViewport.y + shortViewport.height / 2 }), 0);
@@ -205,38 +220,18 @@ test('scrollbar thumb movement maps to the complete content range', () => {
   assert.equal(scrollOffsetFromThumb(scroll, scroll.thumb.y), scroll.offset);
 });
 
-test('details follow the actual layer list height with a consistent gap across viewport sizes', () => {
-  for (const [width, height] of [[180, 240], [320, 568], [556, 805], [1280, 720]]) {
-    for (const count of [1, 3, 100]) {
-      const layers = layoutLayers(width, height, count, 1e6);
-      const properties = layoutEditorPanels(width, height, count, 200).detail;
-      assert.equal(layers.panel.x, properties.x);
-      assert.equal(layers.panel.width, properties.width);
-      const viewport = editorPanelViewport(width, height);
-      const gap = Math.min(EDITOR_PANEL_GAP, Math.max(0, viewport.height - 2 * (accordionHeaderHeight(inspectorLabelStyle) + 4)));
-      assert.equal(layers.panel.y + layers.panel.height + gap, properties.y);
-      assert.ok(properties.y + properties.height <= viewport.y + viewport.height);
-      assert.equal(pickLayerRow(layers, { x: properties.x + 10, y: properties.y + 33 }), undefined);
-    }
-  }
-});
-
 test('short floating panel regions keep both headings within the available height', () => {
   for (const width of [0, 24, 48, 60, 100, 1280]) {
     for (const height of [0, 8, 24, 50, 100]) {
-      const viewport = editorPanelViewport(width, height);
-      const { layers, detail } = layoutEditorPanels(width, height, 100, 376);
-      for (const panel of [layers, detail]) {
+      const chrome = layoutToolbar(width, height);
+      for (const [side, viewport] of [['left', chrome.layersViewport], ['right', chrome.panelViewport]]) {
+        const { panel } = layoutEditorSidebar(chrome, side, 1000, 1);
         assert.ok(Object.values(panel).every(Number.isFinite));
         assert.ok(panel.width >= 0 && panel.height >= 0);
         assert.ok(panel.x >= viewport.x && panel.y >= viewport.y);
         assert.ok(panel.x + panel.width <= viewport.x + viewport.width);
         assert.ok(panel.y + panel.height <= height);
       }
-      assert.ok(layers.y + layers.height <= detail.y);
-      const availableHeight = viewport.height;
-      const visibleHeader = Math.min(accordionHeaderHeight(inspectorLabelStyle), availableHeight / 2, viewport.width);
-      assert.ok(layers.height >= visibleHeader && detail.height >= visibleHeader);
     }
   }
 });
@@ -264,7 +259,7 @@ test('large layer lists still address only the visible range and reach the final
   const current = layoutLayers(1280, 720, count, Number.MAX_SAFE_INTEGER);
   const { first, end } = visibleLayerRange(current);
   assert.equal(end, count);
-  assert.ok(end - first <= 8);
+  assert.ok(end - first <= Math.ceil(current.rowClip.height / 34) + 1);
   const last = layerRowBounds(current, count - 1);
   assert.equal(last.y + last.height, current.scroll.viewport.y + current.scroll.viewport.height);
   assert.equal(pickLayerRow(current, { x: last.x + 8, y: last.y + 16 }), count - 1);

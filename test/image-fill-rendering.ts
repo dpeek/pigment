@@ -98,7 +98,7 @@ export async function verifyImageFillRendering(): Promise<void> {
     expectPixel(composited, 64, 32, blue, 'earlier sibling through transparent pixels');
 
     const glass: RectNode = { ...card, stroke: { width: 6, paint: {
-      type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 }, refraction: 0, blur: 0, specular: 0,
+      type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 }, lens: { bend: 0, zoom: 1, rim: 0 },
     } } };
     const glassStroke = capture(backed, glass);
     expectPixel(glassStroke, 32, 32, [0, 255, 0], 'image inside glass stroke');

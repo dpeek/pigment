@@ -8,7 +8,7 @@ import { createInteractionFills } from './ui/interaction-fill.ts';
 import { metricsRevision } from './ui/metrics';
 import { typographyRevision } from './ui/typography';
 
-const LABELS: Record<DockItem, string> = { back: 'Back to icons', editor: 'Editor', icons: 'Icons', components: 'Components' };
+const LABELS: Record<DockItem, string> = { back: 'Back to icons', editor: 'Editor', icons: 'Icons', components: 'Components', text: 'Text' };
 
 /** Screen tabs, or a contextual Back action, share GPU visuals and native hit areas. */
 export function createScreenNavigation(element: HTMLElement, change: (screen: Screen) => void, motion?: Motion, frame?: () => Rect, back?: () => void) {

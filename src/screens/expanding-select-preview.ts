@@ -212,7 +212,7 @@ export function createExpandingSelectPreview(surface: HTMLElement, viewportBound
       const cornerRadius = radius + padding;
       if (open) positionPreviewElement(backgroundHit, background, origin);
       const glass: UiRect = { type: 'rect', id, ...background, cornerRadius,
-        fill: { type: 'liquid-glass', profile: 'lens', color: themeColor('surface'), lens: { rim: 0.4 } },
+        fill: { type: 'liquid-glass', color: themeColor('surface'), lens: { rim: 0.4 } },
         shadow: 'glass' };
       const rectangles = trigger.matches(':focus-visible') ? [glass, focusOutline(`${id}-focus`, background, cornerRadius)] : [glass];
       return { rectangles, icons: [], labels, clip: pane };
@@ -284,7 +284,7 @@ export function createExpandingSelectPreview(surface: HTMLElement, viewportBound
       }
       const lens: UiRect = { type: 'rect', id: `${id}-hover-lens`, ...field,
         y: keyboardNavigation ? field.y : rowTop(lensRow), cornerRadius: radius,
-        fill: { type: 'liquid-glass', profile: 'lens', color: { r: 1, g: 1, b: 1, a: expansion },
+        fill: { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: expansion },
           lens: { depth: 0.7, bend: 0.55, zoom: 1.035, dispersion: 0.1, rim: 0.16 } } };
       if (intersectRects(lens, clip)) overlay.layers.push({ rectangles: [lens], icons: [], labels: [], clip });
     }

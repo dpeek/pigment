@@ -10,7 +10,7 @@ export function renderToolbarPanel(id: string, bounds: Rect & { cornerRadius: nu
   const rect = surfaceRect(id, bounds, bounds.cornerRadius, 'glass');
   rect.fill = {
     type: 'liquid-glass', color: themeColor('surface'),
-    refraction: 8, blur: 3, bevelWidth: 0.2, dispersion: 0.02, specular: 0.8,
+    lens: { depth: 0.4, bend: 1.1, dispersion: 0.1, zoom: 1, frost: 3, rim: 0.4 },
   };
   return rect;
 }

@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { register } from 'node:module';
 import { Face, Font, UnicodeBuffer, shape } from 'text-shaper';
-import { AFTERGLOW_COVER_ID, scene, EXAMPLE_SCENE_BOUNDS } from '../src/example-scene.ts';
+import { AFTERGLOW_COVER_ID, scene as authored, EXAMPLE_SCENE_BOUNDS } from '../src/example-scene.ts';
 import { IDENTITY, compose, intersectRects, transformBounds, translation } from '../src/core/geometry.ts';
 import { getRectCorners, pickNode, translateNode } from '../src/editor/geometry.ts';
-import { findNode, replaceWorldNodes, resolveScene } from '../src/editor/scene-tree.ts';
+import { findNode, mapNodes, replaceWorldNodes, resolveScene } from '../src/editor/scene-tree.ts';
 import { getTextLineHeight } from '../src/text-layout.ts';
+import { reflowScene } from '../src/frame-layout.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
 const { isIconId } = await import('../src/icons/index.ts');
@@ -16,24 +17,31 @@ const inside = (outer, inner) => inner.x >= outer.x - 1e-9 && inner.y >= outer.y
   && inner.x + inner.width <= outer.x + outer.width + 1e-9
   && inner.y + inner.height <= outer.y + outer.height + 1e-9;
 
-const entries = resolveScene(scene);
-const worldBounds = (id) => {
-  const { world } = entries.find(({ node }) => node.id === id);
-  return transformBounds(world.transform ?? IDENTITY, world);
-};
-
-// The authored auto-width layers have one-pixel placeholders until their font loads.
+// Measure the authored text before checking stack geometry, as the editor does.
 const fontFile = await readFile(new URL('../public/fonts/pigment-sans-latin.woff2', import.meta.url));
 const albumFont = await Font.loadAsync(Uint8Array.from(fontFile).buffer);
-function labelBounds(node) {
+function textDimensions(node) {
   const face = new Face(albumFont, { wght: node.fontWeight ?? 400 });
   const lines = node.text.split('\n');
   const widths = lines.map((line) => {
     const { positions } = shape(face, new UnicodeBuffer().addStr(line));
     return positions.reduce((sum, glyph) => sum + glyph.xAdvance, 0) * node.fontSize / face.unitsPerEm;
   });
-  return { ...worldBounds(node.id), width: Math.max(...widths),
+  return { width: Math.max(...widths),
     height: node.fontSize + (lines.length - 1) * getTextLineHeight(node) };
+}
+const scene = reflowScene({ ...authored, children: mapNodes(authored.children, (node) => {
+  if (node.type !== 'text') return node;
+  const { width, height } = textDimensions(node);
+  return { ...node, width, height: height - node.fontSize * 0.28 };
+}) });
+const entries = resolveScene(scene);
+function worldBounds(id, nodes = entries) {
+  const { world } = nodes.find(({ node }) => node.id === id);
+  return transformBounds(world.transform ?? IDENTITY, world);
+}
+function labelBounds(node) {
+  return { ...worldBounds(node.id), ...textDimensions(node) };
 }
 
 test('starter scene uses named editable layers and valid shared icons within its authored bounds', () => {
@@ -45,8 +53,9 @@ test('starter scene uses named editable layers and valid shared icons within its
   assert.equal(page.cornerRadius, 24);
   assert.equal(page.clipContent, true);
   assert.equal(page.dropShadow, undefined);
-  assert.deepEqual(page.children.map((node) => node.id),
-    ['album-artwork', 'album-description', 'track-list', 'album-home', 'glass-player', 'album-search']);
+  assert.deepEqual(page.children.map((node) => node.id), ['album-content', 'album-footer']);
+  assert.deepEqual(page.children[0].children.map((node) => node.id), ['album-artwork', 'album-note', 'track-list']);
+  assert.deepEqual(page.children[1].children.map((node) => node.id), ['album-home', 'glass-player', 'album-search']);
   const ids = entries.map(({ node }) => node.id);
   assert.equal(new Set(ids).size, ids.length, 'layer IDs must remain unambiguous for selection and history');
   for (const { node, world } of entries) {
@@ -54,8 +63,8 @@ test('starter scene uses named editable layers and valid shared icons within its
     assert.ok([node.x, node.y, node.width, node.height, ...Object.values(node.transform ?? IDENTITY)].every(Number.isFinite));
     assert.ok(node.width > 0 && node.height > 0, `${node.id} has selectable bounds`);
     if (node.type === 'icon') assert.ok(isIconId(node.iconId), `${node.id} resolves catalog artwork`);
-    // Text is auto-sized when fonts load. The track list extends through the page's bottom clip.
-    if (node.type !== 'text' && node.id !== 'track-list') {
+    // The track list extends through the page's bottom clip.
+    if (node.id !== 'track-list' && !node.id.startsWith('track-8-')) {
       assert.ok(inside(EXAMPLE_SCENE_BOUNDS, transformBounds(world.transform ?? IDENTITY, world)), `${node.id} fits the initial composition`);
     }
     if (node.type === 'frame') {
@@ -122,7 +131,7 @@ test('the cover has a round glass back button and a glass share and more toolbar
   assert.ok(Math.max(back.y + back.height, actions.y + actions.height) < worldBounds('album-title').y);
   for (const [id, icons] of [['album-back', ['back']], ['album-actions', ['share', 'more']]]) {
     const control = findNode(scene, id);
-    assert.equal(control.fill.blur, 2);
+    assert.equal(control.fill.lens.frost, 2);
     if (id === 'album-back') assert.equal(control.width, control.height);
     else assert.ok(control.width > control.height);
     assert.deepEqual(control.children.map((node) => node.iconId), icons);
@@ -162,11 +171,10 @@ test('the track list continues behind and below the floating player', () => {
     assert.equal(number?.text, isPlaying ? undefined : String(track));
     for (const label of row.filter((node) => node.type === 'text')) {
       assert.equal(label.fontSize, title.fontSize);
-      assert.equal(label.y, title.y);
+      assert.equal(worldBounds(label.id).y, worldBounds(title.id).y);
     }
     const labels = row.filter((node) => node.type === 'text').map((node) => {
       const bounds = worldBounds(node.id);
-      // Auto-width text has a one-pixel placeholder until fonts load. Reserve a line for its ink.
       return { ...bounds, height: Math.max(bounds.height, node.fontSize) };
     });
     assert.ok(labels.every((label) => inside(playlist, label) && label.y >= previousBottom));
@@ -191,8 +199,9 @@ test('Home and Search flank the floating player with balanced gaps and page inse
     const [icon] = control.children;
     assert.equal(icon.type, 'icon');
     assert.equal(icon.iconId, iconId);
-    assert.equal(icon.x + icon.width / 2, control.width / 2);
-    assert.equal(icon.y + icon.height / 2, control.height / 2);
+    const placed = worldBounds(icon.id);
+    assert.equal(placed.x + placed.width / 2, bounds.x + bounds.width / 2);
+    assert.equal(placed.y + placed.height / 2, bounds.y + bounds.height / 2);
   }
 });
 
@@ -229,30 +238,80 @@ test('untinted glass samples the finished artwork while its editable playback co
   const ids = entries.map(({ node }) => node.id);
   const playback = findNode(scene, 'glass-player');
   assert.deepEqual(playback.fill.color, { r: 1, g: 1, b: 1, a: 1 });
-  assert.equal(playback.fill.blur, 4);
+  assert.equal(playback.fill.lens.frost, 4);
   const glassIndex = ids.indexOf(playback.id);
   for (const id of ['album-title', 'album-artwork', ...ids.filter((id) => /^track-\d+-title$/.test(id))]) {
     const index = ids.indexOf(id);
     assert.ok(index >= 0 && index < glassIndex, `${id} is available in the backdrop`);
   }
   const controls = playback.children;
-  assert.deepEqual(controls.map((node) => node.id), ['playback-thumbnail', 'playback-title', 'playback-artist', 'pause-track']);
+  assert.deepEqual(controls.map((node) => node.id), ['playback-thumbnail', 'playback-labels', 'pause-track']);
   assert.deepEqual(controls[0].fill, { type: 'image', assetId: AFTERGLOW_COVER_ID });
   assert.equal(controls[0].cornerRadius, 4);
-  assert.equal(controls[3].iconId, 'pause');
-  const barBounds = transformBounds(playback.transform, playback);
+  assert.deepEqual(controls[1].children.flatMap((row) => row.children.map(({ id }) => id)), ['playback-title', 'playback-artist']);
+  assert.equal(controls[1].clipContent, true);
+  assert.equal(controls[1].layoutFill, true);
+  assert.equal(controls[2].iconId, 'pause');
+  const barBounds = worldBounds(playback.id);
   const [page] = scene.children;
   assert.equal(pickNode(page.children, {
     x: barBounds.x + barBounds.width / 2, y: barBounds.y + barBounds.height / 2,
-  })?.id, playback.id, 'the bar is picked as a group before the UI underneath');
+  })?.id, 'album-footer', 'the controls are picked before the content underneath');
+});
+
+test('narrowing the page shrinks the playback labels while keeping its two controls fixed', () => {
+  const [page] = scene.children;
+  const playback = findNode(scene, 'glass-player');
+  const reduction = 64;
+  const resized = reflowScene(replaceWorldNodes(scene, [{ ...page, width: page.width - reduction }]));
+  const [thumbnail, labels, pause] = findNode(resized, playback.id).children;
+  assert.equal(thumbnail, playback.children[0]);
+  assert.equal(labels.width, playback.children[1].width - reduction);
+  assert.equal(labels.transform.tx, playback.children[1].transform.tx);
+  assert.equal(pause.width, playback.children[2].width);
+  assert.equal(pause.transform.tx, playback.children[2].transform.tx - reduction);
+  assert.equal(reflowScene(resized), resized, 'the same stack layout is stable across frames');
+});
+
+test('resizing Afterglow reflows the full-bleed cover, track columns and pinned controls', () => {
+  const [page] = scene.children;
+  for (const [width, height] of [[260, 590], [420, 740]]) {
+    const resized = reflowScene(replaceWorldNodes(scene, [{ ...page, width, height }]));
+    const entries = resolveScene(resized);
+    const bounds = (id) => worldBounds(id, entries);
+    assert.equal(bounds('album-artwork').width, width);
+    assert.equal(bounds('album-note').width, width);
+    assert.equal(bounds('album-back').x, 12);
+    const actions = bounds('album-actions');
+    assert.equal(actions.x + actions.width, width - 12);
+    for (const id of ['album-title', 'album-artist', 'album-meta', 'album-play']) {
+      const item = bounds(id);
+      assert.equal(item.x + item.width / 2, width / 2, id);
+    }
+    const row = bounds('track-1-row'), next = bounds('track-2-row');
+    assert.equal(row.width, width - 32);
+    assert.equal(next.y, row.y + row.height);
+    const title = bounds('track-1-title-cell'), time = bounds('track-1-time-cell');
+    assert.equal(time.x + time.width, row.x + row.width - 8);
+    assert.equal(time.x - (title.x + title.width), 13);
+    const footer = bounds('album-footer'), search = bounds('album-search');
+    assert.equal(footer.width, width);
+    assert.equal(footer.y + footer.height, height);
+    assert.equal(search.x + search.width, width - 10);
+    assert.equal(bounds('glass-player').width, width - 100);
+    assert.equal(reflowScene(resized), resized);
+  }
 });
 
 test('moving the glass player carries its sharp controls without moving the UI behind it', () => {
-  const initial = structuredClone(scene);
-  const before = resolveScene(scene);
+  const footer = findNode(scene, 'album-footer');
+  const free = { ...footer, layout: undefined };
+  const movable = replaceWorldNodes(scene, [free]);
+  const initial = structuredClone(movable);
+  const before = resolveScene(movable);
   const playback = before.find(({ node }) => node.id === 'glass-player');
   const delta = { x: -12, y: -120 };
-  const moved = replaceWorldNodes(scene, [translateNode(playback.world, delta)]);
+  const moved = reflowScene(replaceWorldNodes(movable, [translateNode(playback.world, delta)]));
   const after = new Map(resolveScene(moved).map(({ node, world }) => [node.id, world]));
   const descendants = new Set(resolveScene({ ...scene, children: [playback.node] }).map(({ node }) => node.id));
   for (const { node, world } of before) {
@@ -261,5 +320,5 @@ test('moving the glass player carries its sharp controls without moving the UI b
       : world;
     assert.deepEqual(getRectCorners(after.get(node.id)), getRectCorners(expected), node.id);
   }
-  assert.deepEqual(scene, initial, 'moving a frame preserves the reset source scene');
+  assert.deepEqual(movable, initial, 'moving a frame preserves the reset source scene');
 });

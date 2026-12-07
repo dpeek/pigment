@@ -1,6 +1,6 @@
 import type { Point, Rect } from '../core/geometry.ts';
 import { GLASS_SETTINGS } from '../core/paint.ts';
-import type { GlassProfile, GlassSetting, ImageFit, RectFill } from '../core/paint.ts';
+import type { GlassSetting, ImageFit, RectFill } from '../core/paint.ts';
 import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
 import { containsFieldPoint } from './numeric-field-layout.ts';
 import { appContentBounds } from '../app-layout.ts';
@@ -14,7 +14,7 @@ export const imagePositions = positionNames.map((name, index) => ({
 }));
 export type ImagePlacementPart = ImageFit | typeof imagePositions[number]['part'];
 export type ColorPickerPart = 'solid' | 'linear' | 'glass' | 'image' | 'replace' | 'start' | 'end' | 'sv' | 'hue' | 'alpha' | 'done' | 'panel'
-  | ImagePlacementPart | GlassProfile | GlassSetting | `swatch:${ColorTokenId}`;
+  | ImagePlacementPart | GlassSetting | `swatch:${ColorTokenId}`;
 export type ColorPickerToolbarBounds = { top: number; bottomPanels: readonly Rect[] };
 export type ColorPickerLayoutOptions = { solidOnly?: boolean; allowImage?: boolean; imagePlacement?: boolean; imageError?: boolean; glassControls?: boolean; toolbars?: ColorPickerToolbarBounds };
 export type ColorPickerLayout = {
@@ -25,10 +25,7 @@ export type ColorPickerLayout = {
   glass?: Rect;
   image?: Rect;
   error?: Rect;
-  glassControls?: {
-    profiles: Record<GlassProfile, Rect>;
-    sliders: { part: GlassSetting; bounds: Rect }[];
-  };
+  glassControls?: { part: GlassSetting; bounds: Rect }[];
   placement?: {
     sizingLabel: Rect; alignmentLabel: Rect; grid: Rect;
     controls: { part: ImagePlacementPart; bounds: Rect }[];
@@ -64,10 +61,7 @@ function pickerContent(mode: RectFill['type'], scale: number, padding: number, d
         box('glass', { width: 'fill', height: 28 * scale }),
         ...(options.allowImage ? [box('image', { width: 'fill', height: 28 * scale })] : []),
       ], { width: 'fill', gap: swatchGap })] : []),
-      ...(showGlassControls ? [column([
-        row([action('classic'), action('lens')], { width: 'fill', gap: swatchGap }),
-        ...opticalRows,
-      ], { width: 'fill', gap: 5 * scale })] : []),
+      ...(showGlassControls ? [column(opticalRows, { width: 'fill', gap: 5 * scale })] : []),
       ...(!options.solidOnly && mode === 'linear-gradient' ? [column([
         box('gradient', { width: 'fill', height: 18 * scale }),
         row([
@@ -169,10 +163,9 @@ export function layoutColorPicker(viewportWidth: number, viewportHeight: number,
     ...(!solidOnly && options.allowImage ? { image: bounds('image') } : {}),
     ...(options.imageError ? { error: bounds('error') } : {}),
     ...(placement ? { placement } : {}),
-    ...(mode === 'liquid-glass' && options.glassControls ? { glassControls: {
-      profiles: { classic: bounds('classic'), lens: bounds('lens') },
-      sliders: GLASS_SETTINGS.map((part) => ({ part, bounds: bounds(part) })),
-    } } : {}),
+    ...(mode === 'liquid-glass' && options.glassControls ? {
+      glassControls: GLASS_SETTINGS.map((part) => ({ part, bounds: bounds(part) })),
+    } : {}),
     ...(!solidOnly && mode === 'linear-gradient' ? { gradient: bounds('gradient'), start: bounds('start'), end: bounds('end') } : {}),
     footer: bounds('footer'), done: bounds('done'),
     ...(mode === 'image' ? { preview: bounds('preview'), replace: bounds('replace'), swatches: [] } : {
@@ -194,13 +187,8 @@ export function pickColorPickerPart(layout: ColorPickerLayout, point: Point): Co
   for (const { part, bounds } of layout.placement?.controls ?? []) {
     if (containsFieldPoint(bounds, point)) return part;
   }
-  if (layout.glassControls) {
-    for (const part of ['classic', 'lens'] as const) {
-      if (containsFieldPoint(layout.glassControls.profiles[part], point)) return part;
-    }
-    for (const { part, bounds } of layout.glassControls.sliders) {
-      if (containsFieldPoint(bounds, point)) return part;
-    }
+  for (const { part, bounds } of layout.glassControls ?? []) {
+    if (containsFieldPoint(bounds, point)) return part;
   }
   return 'panel';
 }

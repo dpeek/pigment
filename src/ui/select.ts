@@ -12,7 +12,7 @@ import { containsFieldPoint } from './numeric-field-layout.ts';
 import { surfaceRect } from './panel.ts';
 import { clampScrollOffset, scrollOffsetFromThumb, scrollToReveal } from './scroll-container.ts';
 import { layoutSelectContent, layoutSelectPopup, resolveSelectSize, selectFieldWidth, selectOptionAt } from './select-layout.ts';
-import { fitLabel, measureText } from './text.ts';
+import { layoutLabel, measureText, uiLabelMetricsRevision, type ShapeLabel } from './text.ts';
 import type { ControlLabelStyle } from './typography.ts';
 
 export type SelectOption<Value extends string = string> = { value: Value; label: string; icon?: IconId };
@@ -20,8 +20,9 @@ type SelectContent = Pick<SelectOption, 'label' | 'icon'>;
 /** Omit width to fit the current value or placeholder, measured from the left edge. */
 export type SelectBounds = Omit<Rect, 'width'> & { width?: number };
 
-export function measureSelectWidth(option: SelectContent, style = resolveSelectSize()): number {
-  return selectFieldWidth(measureText(option.label, style.font), !!option.icon, style);
+export function measureSelectWidth(option: SelectContent, style = resolveSelectSize(), shapeLabel?: ShapeLabel): number {
+  const advance = shapeLabel?.(option.label, style.font)?.advance ?? measureText(option.label, style.font);
+  return selectFieldWidth(advance, !!option.icon, style);
 }
 
 export type SelectOptions<Value extends string> = {
@@ -29,8 +30,10 @@ export type SelectOptions<Value extends string> = {
   label: string;
   options: readonly SelectOption<Value>[];
   placeholder?: string;
+  labelForUnlistedValue?(value: Value): string;
   /** A fixed label style for chrome with its own type hierarchy. */
   labelStyle?: ControlLabelStyle;
+  labelShaper?: () => ShapeLabel | undefined;
   /** Override the theme radius when the field nests inside a rounded panel. */
   cornerRadius?: number;
   semanticParent?: HTMLElement;
@@ -90,18 +93,22 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
   let searchTime = 0;
 
   let measuredOptions = '', optionWidth = 0;
+  let measuredShaper: ShapeLabel | undefined;
   function fieldBounds(style?: ReturnType<typeof resolveSelectSize>): Rect | undefined {
     if (!placement) return undefined;
-    return { ...placement, width: placement.width ?? measureSelectWidth(displayed, style ?? resolveSelectSize(config.labelStyle)) };
+    return { ...placement, width: placement.width ?? measureSelectWidth(displayed,
+      style ?? resolveSelectSize(config.labelStyle), config.labelShaper?.()) };
   }
   function layout(style = resolveSelectSize(config.labelStyle)) {
-    const key = `${style.font},${fontMetricsRevision},${metricsRevision()}`;
-    if (measuredOptions !== key) {
+    const key = `${style.font},${fontMetricsRevision},${uiLabelMetricsRevision},${metricsRevision()}`;
+    const shapeLabel = config.labelShaper?.();
+    if (measuredOptions !== key || measuredShaper !== shapeLabel) {
       optionWidth = 0;
       for (const option of config.options) {
-        optionWidth = Math.max(optionWidth, measureSelectWidth(option, style));
+        optionWidth = Math.max(optionWidth, measureSelectWidth(option, style, shapeLabel));
       }
       measuredOptions = key;
+      measuredShaper = shapeLabel;
     }
     const viewport = config.popupViewport?.() ?? { x: 0, y: 0, width: surface.clientWidth, height: surface.clientHeight };
     return layoutSelectPopup(fieldBounds(style)!, viewport, config.options.length, offset, style.height, optionWidth);
@@ -111,7 +118,9 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
     trigger.hidden = !placement;
     trigger.disabled = disabled || !placement || !config.options.length;
     trigger.value = value ?? '';
-    displayed = config.options.find((option) => option.value === value) ?? placeholder;
+    const option = config.options.find((option) => option.value === value);
+    displayed = option ?? (value !== undefined && config.labelForUnlistedValue
+      ? { label: config.labelForUnlistedValue(value) } : placeholder);
     trigger.textContent = displayed.label;
     trigger.setAttribute('aria-expanded', String(opened));
     listbox.hidden = !opened;
@@ -255,8 +264,8 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
     const content = {
       icons: [...(displayed.icon ? [{ source: iconCatalog[displayed.icon], ...leading, color }] : []),
         { source: iconCatalog['chevron-down'], ...trailing, color }],
-      labels: [{ text: fitLabel(displayed.label, labelWidth, style.font), font: style.font,
-        x: labelX, y: bounds.y + bounds.height / 2, color }], clip,
+      labels: [layoutLabel({ text: displayed.label, font: style.font, x: labelX, y: bounds.y + bounds.height / 2, color },
+        config.labelShaper?.(), labelWidth)], clip,
     };
     // Keep text and icons inside the field while allowing its halo to reach the surrounding viewport.
     return focused
@@ -348,6 +357,7 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
       if (!opened) return [];
       const style = resolveSelectSize(config.labelStyle);
       const current = layout(style);
+      const shapeLabel = config.labelShaper?.();
       const visible = new Set<string>();
       const layers: UiLayer[] = [{ rectangles: [surfaceRect(`${config.id}-select-popup`, current.panel, 6, 'panel')], labels: [], icons: [] }];
       for (const { index, bounds: row } of current.rows) {
@@ -357,7 +367,7 @@ export function createSelect<Value extends string>(surface: HTMLElement | SVGSVG
         visible.add(id);
         layers.push({
           ...renderListRow({
-            id, bounds: row, label: option.label, icon: option.icon, style, motion: optionFills,
+            id, bounds: row, label: option.label, icon: option.icon, style, motion: optionFills, shapeLabel,
             trailingIcon: selected ? 'check' : undefined, reserveTrailingIcon: true, trailingIconColor: themeColor('accent'),
           }, {
             pressed: pressed?.part === 'option' && pressed.index === index && hoveredOption === index,

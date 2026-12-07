@@ -13,10 +13,10 @@ export const fontFamilies = {
 } as const;
 
 export type FontFamilyId = keyof typeof fontFamilies;
-export type MonoFamilyId = Extract<FontFamilyId, `${string}-mono`>;
-export const fontFamilyOptions = (Object.keys(fontFamilies) as FontFamilyId[]).map((value) => ({
-  value, label: fontFamilies[value].label,
-}));
+export type KatagamiFamilyId = Extract<FontFamilyId, `katagami-${string}`>;
+export const fontFamilyOptions = (Object.keys(fontFamilies) as FontFamilyId[])
+  .filter((value): value is KatagamiFamilyId => value.startsWith('katagami-'))
+  .map((value) => ({ value, label: fontFamilies[value].label }));
 
 export const DEFAULT_TEXT_FAMILY = 'katagami-sans' satisfies FontFamilyId;
 export const DEFAULT_TEXT_WEIGHT = 400;

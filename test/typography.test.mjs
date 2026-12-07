@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
   defaultTypographySettings, fontForRole, inspectorLabelStyle, resetTypography, resolveTextStyle, restoreTypography, snapshotTypography,
-  typographyBaseRange, typographyFamilyOptions, typographyRevision, typographySettings, updateTypography,
+  typographyBaseRange, typographyRevision, typographySettings, updateTypography,
 } from '../src/ui/typography.ts';
 
 afterEach(resetTypography);
@@ -42,26 +42,20 @@ test('live settings, independent snapshots and revisions support theme undo', ()
   assert.equal(live.baseSize, 14);
 });
 
-test('family choices follow their assignment across presets, fixed controls and restored snapshots', () => {
-  const families = ['katagami-sans', 'katagami-serif', 'katagami-mono', 'system-sans', 'system-serif', 'system-mono'];
-  assert.deepEqual(typographyFamilyOptions.bodyFamily.map(({ value }) => value), families);
-  assert.deepEqual(typographyFamilyOptions.headingFamily.map(({ value }) => value), ['body', ...families]);
-  assert.deepEqual(typographyFamilyOptions.monoFamily.map(({ value }) => value), ['katagami-mono', 'system-mono']);
+test('Katagami stays assigned to theme roles across scale changes and restored snapshots', () => {
   const revision = typographyRevision();
-  updateTypography({ bodyFamily: 'katagami-serif', baseSize: 28 });
+  updateTypography({ baseSize: 28 });
   assert.equal(typographyRevision(), revision + 1);
-  for (const role of ['title', 'body', 'caption', 'label']) assert.match(resolveTextStyle(role).font, /"Pigment Serif"/);
-  assert.equal(inspectorLabelStyle.font, '500 12px "Pigment Serif", ui-serif, serif');
-  assert.equal(fontForRole('body', 13), '13px "Pigment Serif", ui-serif, serif');
+  for (const role of ['title', 'body', 'caption', 'label']) assert.match(resolveTextStyle(role).font, /"Pigment Sans"/);
+  assert.equal(inspectorLabelStyle.font, '500 12px "Pigment Sans", system-ui, sans-serif');
+  assert.equal(fontForRole('body', 13), '13px "Pigment Sans", system-ui, sans-serif');
   const inherited = snapshotTypography();
-  updateTypography({ headingFamily: 'katagami-sans', monoFamily: 'system-mono' });
-  updateTypography({ bodyFamily: 'system-serif' });
-  assert.equal(resolveTextStyle('body').font, '400 28px ui-serif, serif');
-  assert.equal(resolveTextStyle('title').font, '600 32px "Pigment Sans", system-ui, sans-serif');
-  assert.equal(resolveTextStyle('code').font, '400 28px ui-monospace, monospace');
+  updateTypography({ interval: 'subtle' });
+  assert.equal(resolveTextStyle('body').font, '400 28px "Pigment Sans", system-ui, sans-serif');
+  assert.equal(resolveTextStyle('title').font, '600 30px "Pigment Sans", system-ui, sans-serif');
+  assert.equal(resolveTextStyle('code').font, '400 28px "Pigment Mono", ui-monospace, monospace');
   restoreTypography(inherited);
   assert.deepEqual(snapshotTypography(), inherited);
-  assert.match(resolveTextStyle('title').font, /"Pigment Serif"/);
   restoreTypography({ baseSize: 19, interval: 'subtle' });
   assert.deepEqual(snapshotTypography(), { ...defaultTypographySettings, baseSize: 19, interval: 'subtle' });
 });
@@ -73,10 +67,6 @@ test('invalid settings and partial restores leave every setting and revision unt
     assert.throws(() => updateTypography({ baseSize, interval: 'subtle' }), RangeError);
   }
   assert.throws(() => updateTypography({ baseSize: 20, interval: 'toString' }), RangeError);
-  for (const settings of [
-    { bodyFamily: 'unknown' }, { bodyFamily: ['katagami-sans'] }, { bodyFamily: undefined },
-    { headingFamily: 'constructor' }, { monoFamily: 'katagami-serif' },
-  ]) assert.throws(() => updateTypography({ baseSize: 20, ...settings }), RangeError);
   assert.throws(() => restoreTypography({ baseSize: 20 }), RangeError);
   assert.throws(() => restoreTypography({ interval: 'standard' }), RangeError);
   assert.deepEqual(typographySettings, before);

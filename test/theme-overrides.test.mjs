@@ -31,7 +31,7 @@ afterEach(() => {
 
 test('only edited values round-trip and returning to defaults clears their overrides', () => {
   storage.setItem('unrelated', 'keep');
-  const typography = { baseSize: 20, interval: 'subtle', bodyFamily: 'system-sans', headingFamily: 'katagami-serif', monoFamily: 'system-mono' };
+  const typography = { baseSize: 20, interval: 'subtle' };
   updateThemeColor('accent', accent);
   updateMetric('contentGapEm', 0);
   updateTypography(typography);
@@ -59,7 +59,7 @@ test('restoration skips retired keys and invalid individual values while applyin
   storage.setItem(key, JSON.stringify({
     colors: { hover: null, border: { r: 1, g: 0, b: 0, a: 2 }, retiredColor: accent, accent },
     metrics: { controlPadding: 10, contentGap: 8, controlRadius: '12', toolbarPadding: -1, toolbarGap: 0 },
-    typography: { headingFamily: 'missing-family', monoFamily: 'katagami-serif', baseSize: 30, interval: 'subtle' },
+    typography: { bodyFamily: 'system-sans', headingFamily: 'katagami-serif', monoFamily: 'system-mono', baseSize: 30, interval: 'subtle' },
   }));
   expected.colors.accent = accent;
   expected.metrics.toolbarGap = 0;

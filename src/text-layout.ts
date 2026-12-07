@@ -18,6 +18,7 @@ type TextLayout = Pick<TextNode, 'text' | 'fontSize'> & {
   inputPaddingTop: number;
   width: number;
   height: number;
+  lines: { baseline: number; advance: number }[];
   runs: { text: string; x: number; y: number; ink: Rect }[];
 };
 const layouts = new WeakMap<TextContent, TextLayout>();
@@ -153,6 +154,7 @@ export function layoutText(node: TextContent): TextLayout {
       }
     }
   }
+  const lineMetrics: TextLayout['lines'] = [];
   const runs: TextLayout['runs'] = [];
   let width = 0;
   for (const [index, line] of lines.entries()) {
@@ -168,11 +170,12 @@ export function layoutText(node: TextContent): TextLayout {
       if (ink.width > 0 && ink.height > 0) runs.push({ text, x, y: baseline - capHeight / 2, ink });
       x += metrics.width;
     }
+    lineMetrics.push({ baseline, advance: x });
     width = Math.max(width, x);
   }
   const result = { text: node.text, fontSize: node.fontSize, requestedLineHeight: node.lineHeight, wrapWidth, font,
     fontRevision: fontMetricsRevision, capHeight, lineHeight, inputTopInset, inputPaddingTop,
-    width: Math.max(1, width), height: Math.max(1, capHeight + (lines.length - 1) * lineHeight), runs };
+    width: Math.max(1, width), height: Math.max(1, capHeight + (lines.length - 1) * lineHeight), lines: lineMetrics, runs };
   layouts.set(node, result);
   lastLayout = result;
   return result;

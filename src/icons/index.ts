@@ -5,6 +5,7 @@ import { frameGraphic, unframeGraphic } from './frame';
 import { rectangleGraphic } from './rectangle';
 import { textGraphic } from './text';
 import { lineHeightGraphic } from './line-height';
+import { arrowsFromAxisVerticalGraphic } from './arrows-from-axis-vertical';
 import { duplicateGraphic } from './duplicate';
 import { deleteGraphic } from './delete';
 import { redoGraphic } from './redo';
@@ -65,7 +66,7 @@ const sources = {
   text: path(textGraphic), duplicate: path(duplicateGraphic), delete: path(deleteGraphic),
   undo: path(undoGraphic), redo: path(redoGraphic), reset: path(resetGraphic),
   rotation: path(rotationGraphic), 'corner-radius': path(cornerRadiusGraphic), 'stroke-width': path(strokeWidthGraphic),
-  blur: path(blurGraphic), 'line-height': path(lineHeightGraphic),
+  blur: path(blurGraphic), 'line-height': path(lineHeightGraphic), 'arrows-from-axis-vertical': path(arrowsFromAxisVerticalGraphic),
   check: path(checkGraphic), minus: path(minusGraphic), plus: path(plusGraphic), back: path(backGraphic), 'chevron-down': path(chevronDownGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),

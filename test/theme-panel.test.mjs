@@ -284,7 +284,7 @@ test('padding fields scrub in hundredths of an em and resize the typography cont
   const { panel, surface, element, click, pointer } = setup(t);
   const rect = (id) => panel.overlay.layers.flatMap((layer) => layer.rectangles).find((item) => item.id === id);
   click('theme-colors');
-  const before = rect('theme-body-family');
+  const before = rect('theme-scale');
   const input = element('theme-metric-controlPaddingYEm');
   assert.equal(input.value, '0.67');
   assert.match(input.attributes.get('aria-description'), /font size/);
@@ -294,9 +294,10 @@ test('padding fields scrub in hundredths of an em and resize the typography cont
   pointer(surface, 'pointermove', x + 50, y);
   pointer(surface, 'pointerup', x + 50, y);
   assert.equal(uiMetrics.controlPaddingYEm, 1.17);
-  const after = rect('theme-body-family');
+  const after = rect('theme-scale');
   assert.equal(after.height, before.height + 12);
-  assert.ok(after.y + after.height < rect('theme-heading-family').y);
+  const baseSize = rect('theme-base-size');
+  assert.ok(baseSize.y + baseSize.height < after.y);
 });
 
 test('theme controls retain the editor panel inset while standalone labels stay padded', (t) => {
@@ -323,11 +324,10 @@ test('theme controls retain the editor panel inset while standalone labels stay 
     const bottom = (bounds) => bounds.y + bounds.height;
     assert.equal(bottom(rect('theme-metric-toolbarRadius')), bottom(rect('theme-spacing')) - 2);
     assert.equal(bottom(rect('theme-scale')), bottom(rect('theme-typography')) - 2);
-    for (const name of ['Base font size', 'Body', 'Scale']) assert.equal(label(name).x, typography.x + 8);
-    for (const id of ['theme-base-size', 'theme-body-family', 'theme-scale']) {
+    for (const name of ['Base font size', 'Scale']) assert.equal(label(name).x, typography.x + 8);
+    for (const id of ['theme-base-size', 'theme-scale']) {
       assert.equal(right(rect(id)), right(typography));
     }
-    assert.equal(rect('theme-scale').x, rect('theme-body-family').x);
     const colorRow = rect('theme-color-row-surface');
     assert.equal(colorRow.x, colors.x);
     assert.equal(right(colorRow), right(colors));
@@ -409,59 +409,52 @@ test('the Scale menu in the compact Typography popover accepts pointer selection
   assert.equal(element('theme-typography-content').hidden, false);
 });
 
-test('family selectors commit by keyboard and share full theme undo, redo and reset', (t) => {
+test('theme typography keeps its scale selector and uses the default font families', (t) => {
   const { panel, element, click, key, baseline } = setup(t);
-  const body = element('theme-body-family'), heading = element('theme-heading-family'), mono = element('theme-mono-family');
-  for (const trigger of [body, heading, mono]) {
-    assert.equal(trigger.attributes.get('role'), 'combobox');
-    assert.equal(trigger.attributes.get('aria-haspopup'), 'listbox');
-  }
-  assert.equal(heading.value, 'body');
-  body.focus(); key(window, 'ArrowDown'); key(window, 'ArrowDown');
+  for (const id of ['theme-body-family', 'theme-heading-family', 'theme-mono-family']) assert.equal(element(id), undefined);
+  const scale = element('theme-scale');
+  assert.equal(scale.attributes.get('role'), 'combobox');
+  assert.equal(scale.attributes.get('aria-haspopup'), 'listbox');
+  scale.focus(); key(window, 'End');
   key(window, 'Escape'); assert.deepEqual(snapshotTypography(), baseline.typography);
-  click(body.id); key(window, 'ArrowDown'); key(window, 'Enter');
-  assert.equal(typographySettings.bodyFamily, 'katagami-serif');
-  assert.equal(typographySettings.headingFamily, 'body');
+  click(scale.id); key(window, 'End'); key(window, 'Enter');
+  assert.equal(typographySettings.interval, 'subtle');
   assert.equal(panel.canPerform('reset'), true);
-  heading.focus(); key(window, 'End'); key(window, 'Enter');
-  assert.equal(typographySettings.headingFamily, 'system-mono');
-  mono.focus(); key(window, 'End'); key(window, 'Enter');
-  assert.equal(typographySettings.monoFamily, 'system-mono');
   const changed = snapshotTypography();
   panel.perform('reset'); assert.deepEqual(snapshotTypography(), baseline.typography);
   panel.perform('undo'); assert.deepEqual(snapshotTypography(), changed);
-  panel.perform('undo'); assert.equal(mono.value, baseline.typography.monoFamily);
-  panel.perform('redo'); assert.equal(mono.value, 'system-mono');
-  click(mono.id); panel.setActive(false);
-  assert.equal(mono.attributes.get('aria-expanded'), 'false');
-  assert.equal(mono.hidden, true);
-  assert.equal(mono.disabled, true);
+  panel.perform('undo'); assert.equal(scale.value, baseline.typography.interval);
+  panel.perform('redo'); assert.equal(scale.value, 'subtle');
+  click(scale.id); panel.setActive(false);
+  assert.equal(scale.attributes.get('aria-expanded'), 'false');
+  assert.equal(scale.hidden, true);
+  assert.equal(scale.disabled, true);
 });
 
-test('focusing an offscreen family reveals it and places the menu above a short inspector', (t) => {
+test('focusing the offscreen scale reveals it and places the menu above a short inspector', (t) => {
   const { panel, surface, element, click, pointer } = setup(t);
   surface.clientWidth = 640; surface.clientHeight = 480;
-  const mono = element('theme-mono-family');
-  mono.focus(); click(mono.id);
+  const scale = element('theme-scale');
+  scale.focus(); click(scale.id);
   assert.ok(Number(surface.dataset.scrollOffset) > 0);
   const rects = panel.overlay.layers.flatMap((layer) => layer.rectangles);
-  const trigger = rects.find((rect) => rect.id === mono.id);
-  const popup = rects.find((rect) => rect.id === mono.id + '-select-popup');
+  const trigger = rects.find((rect) => rect.id === scale.id);
+  const popup = rects.find((rect) => rect.id === scale.id + '-select-popup');
   const viewport = surface.children[0];
   const top = parseFloat(viewport.style.top), bottom = top + parseFloat(viewport.style.height);
   assert.ok(trigger.y >= top && trigger.y + trigger.height <= bottom, 'focus reveals the entire native field in the scroll viewport');
   assert.equal(bottom, surface.clientHeight);
-  const triggerLayer = panel.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === mono.id));
+  const triggerLayer = panel.overlay.layers.find((layer) => layer.rectangles.some((rect) => rect.id === scale.id));
   assert.ok(triggerLayer.clip.y >= top && triggerLayer.clip.y + triggerLayer.clip.height <= bottom);
   assert.ok(trigger.y >= triggerLayer.clip.y && trigger.y + trigger.height <= triggerLayer.clip.y + triggerLayer.clip.height,
     'the GPU clip reveals the same complete field as the native control');
   assert.ok(popup.y + popup.height < trigger.y);
   assert.deepEqual(panel.occluders.at(-1), { x: popup.x, y: popup.y, width: popup.width, height: popup.height });
   const underlyingPanels = panel.occluders.slice(0, -1);
-  const option = rects.find((rect) => rect.id === mono.id + '-row-1');
+  const option = rects.find((rect) => rect.id === scale.id + '-row-1');
   const x = option.x + option.width / 2, y = option.y + option.height / 2;
   pointer(surface, 'pointerdown', x, y); pointer(surface, 'pointerup', x, y);
-  assert.equal(typographySettings.monoFamily, 'system-mono');
+  assert.equal(typographySettings.interval, 'subtle');
   assert.deepEqual(panel.occluders, underlyingPanels, 'closing the menu removes only its popup occluder');
 });
 

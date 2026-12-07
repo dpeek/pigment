@@ -709,7 +709,7 @@ test('Select V2 expands around the selected label and shows it once in list orde
   assert.equal(backgroundHit.hidden, true);
   assert.equal(lens(), undefined);
   assert.equal(closed.fill.type, 'liquid-glass');
-  assert.equal(closed.fill.profile, 'lens');
+  assert.equal(closed.fill.lens.rim, 0.4);
   assert.deepEqual(screen.overlay.layers[0].icons, []);
   assert.deepEqual(labels().map(({ text }) => text), ['Regular']);
   assert.equal(closed.width, fittedWidth('Regular'));
@@ -807,7 +807,6 @@ test('Select V2 uses one label style and refracts rows with one moving lens', (t
   assert.equal(first.y + first.height / 2, row('Light').y);
   assert.deepEqual([first.x, first.width, first.height, first.cornerRadius], [menu.x + 4, menu.width - 8, pill.height, menu.cornerRadius - 4]);
   assert.equal(first.fill.type, 'liquid-glass');
-  assert.equal(first.fill.profile, 'lens');
   assert.ok(first.fill.lens.zoom > 1);
   const { layers } = screen.overlay;
   const labelLayer = layers.findIndex(({ labels }) => labels.some(({ text }) => text === 'Regular'));

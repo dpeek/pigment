@@ -60,7 +60,7 @@ function setup(t, motion) {
   return { navigation, surface, toolbar, tabs, changes, backChanges, button, key };
 }
 
-test('navigation exposes only the three screens while inspectors remain persistent', (t) => {
+test('navigation exposes the four screens while inspectors remain persistent', (t) => {
   const { navigation, surface, tabs, changes, backChanges, button } = setup(t);
   assert.deepEqual(tabs.children.map((element) => element.id), SCREENS.map((screen) => `screen-${screen}`));
   assert.equal(tabs.getAttribute('aria-orientation'), 'horizontal');
@@ -114,17 +114,18 @@ test('a held floating tab keeps its glass press until the owning key or pointer 
 
 test('horizontal navigation keys move focus and select screens with wraparound', (t) => {
   const { button, key, changes } = setup(t);
-  for (const [pressed, target] of [['ArrowLeft', 'icons'], ['ArrowRight', 'editor'], ['Home', 'editor'], ['End', 'components']]) {
+  for (const [pressed, target] of [['ArrowLeft', 'icons'], ['ArrowRight', 'text'], ['Home', 'editor'], ['End', 'text']]) {
     button('screen-components').focus();
     assert.equal(key('screen-components', pressed).defaultPrevented, true);
     assert.equal(document.activeElement, button(`screen-${target}`));
     assert.equal(button(`screen-${target}`).getAttribute('aria-selected'), 'true');
   }
+  assert.equal(button('screen-text').getAttribute('aria-controls'), 'text-screen');
   const count = changes.length;
   assert.equal(key('screen-components', 'ArrowUp').defaultPrevented, true);
   assert.equal(key('screen-components', 'ArrowDown').defaultPrevented, true);
   assert.equal(changes.length, count);
-  assert.equal(document.activeElement, button('screen-components'));
+  assert.equal(document.activeElement, button('screen-text'));
 });
 
 test('typography, padding and viewport size update the floating pill and native hit areas together', (t) => {
@@ -254,12 +255,12 @@ test('icon editing replaces screen tabs with a compact Back action and restores 
   assert.equal(document.activeElement, button('screen-icons'));
   assert.equal(tabs.hidden, false);
   assert.ok(tabs.children.every((tab) => !tab.hidden && !tab.disabled));
-  assert.deepEqual(tabs.children.map((tab) => tab.tabIndex), [-1, 0, -1]);
+  assert.deepEqual(tabs.children.map((tab) => tab.tabIndex), [-1, 0, -1, -1]);
   assert.equal(button('screen-icons').getAttribute('aria-controls'), 'icon-catalog-screen');
   assert.equal(navigation.overlay.rectangles[0].width, original.width);
   assert.deepEqual(navigation.overlay.tooltipTargets.map((target) => target.id), SCREENS.map((screen) => `screen-${screen}`));
   button('screen-editor').focus();
   key('screen-editor', 'ArrowLeft');
-  assert.equal(document.activeElement, button('screen-components'), 'restored tab arrows wrap within the screen tablist');
-  assert.deepEqual(changes, ['components']);
+  assert.equal(document.activeElement, button('screen-text'), 'restored tab arrows wrap within the screen tablist');
+  assert.deepEqual(changes, ['text']);
 });

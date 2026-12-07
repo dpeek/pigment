@@ -3,6 +3,7 @@ import { intersectRects, type Rect } from '../core/geometry.ts';
 import type { UiLayer } from '../ui.ts';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout.ts';
 import { createSelect, type SelectBounds, type SelectFieldState, type SelectOption } from '../ui/select.ts';
+import type { ShapeLabel } from '../ui/text.ts';
 import type { ControlLabelStyle } from '../ui/typography.ts';
 
 type PreviewSelect<Value extends string> = {
@@ -11,6 +12,8 @@ type PreviewSelect<Value extends string> = {
   options: readonly SelectOption<Value>[];
   semanticParent?: HTMLElement;
   labelStyle?: ControlLabelStyle;
+  cornerRadius?: number;
+  labelShaper?: () => ShapeLabel | undefined;
   pinned?: SelectFieldState;
   onChange(value: Value): void;
 };
@@ -123,6 +126,11 @@ export function createPreviewSelects<Value extends string>(surface: HTMLElement,
       syncPopupHit();
     },
     get hasFocus() { return fields.some(({ select }) => select.trigger === document.activeElement); },
+    get popupBounds() { return fields.find(({ select }) => select.isOpen)?.select.popupBounds; },
+    close() {
+      for (const { select } of fields) select.close();
+      syncPopupHit();
+    },
     get layers(): UiLayer[] {
       if (!pane) return [];
       syncPopupHit();

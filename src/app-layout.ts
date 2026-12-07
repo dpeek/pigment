@@ -10,7 +10,7 @@ import { layoutActionToolbarAtCorner } from './ui/action-toolbar-layout.ts';
 export const APP_SIDEBAR_WIDTH = 300;
 export const SIDEBAR_PADDING = 12;
 export const SIDEBAR_GAP = 12;
-export const SCREENS = ['editor', 'icons', 'components'] as const;
+export const SCREENS = ['editor', 'icons', 'components', 'text'] as const;
 export type Screen = typeof SCREENS[number];
 export const DOCK_ITEMS = SCREENS;
 export type DockItem = Screen | 'back';

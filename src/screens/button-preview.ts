@@ -9,7 +9,7 @@ import type { ButtonContent, ButtonState } from '../ui/button.ts';
 import type { ButtonSize } from '../ui/button-size.ts';
 import { metricsRevision } from '../ui/metrics.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
-import { measureText } from '../ui/text.ts';
+import { measureText, uiLabelMetricsRevision } from '../ui/text.ts';
 import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { createButtonPreviewControls } from './button-preview-controls.ts';
@@ -95,7 +95,7 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
 
   function currentLayout() {
     const viewport = container.viewport(viewportBounds());
-    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision].join(',');
+    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision, uiLabelMetricsRevision].join(',');
     if (revision !== measuredAt) { measurements = measureExamples(); measuredAt = revision; }
     const x = scroller.scrollLeft, y = scroller.scrollTop;
     const key = [viewport.x, viewport.y, viewport.width, viewport.height, x, y, revision, active].join(',');

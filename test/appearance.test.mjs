@@ -298,7 +298,7 @@ test('glass edits preserve optical settings, geometry and the previous paint for
     assert.equal(getPaint(restored, target), getPaint(original, target));
     assert.equal(getPaint(setAppearance(restored, { kind: 'paintMode', target, mode: 'liquid-glass' }), target), getPaint(glass, target));
   }
-  const paint = { type: 'liquid-glass', color: colors[0], refraction: 18, blur: 3 };
+  const paint = { type: 'liquid-glass', color: colors[0], lens: { bend: 1.8, frost: 3 } };
   const original = freeze({ ...structuredClone(node), fill: paint });
   const tint = { r: 0.9, g: 0.7, b: 0.5, a: 0.4 };
   const edited = setAppearance(original, { kind: 'color', target: 'fill', stop: 0, color: tint });
@@ -312,6 +312,12 @@ test('glass edits preserve optical settings, geometry and the previous paint for
   assert.notEqual(duplicateRectNode(resized, 'glass-copy').fill.color, resized.fill.color);
   const disabled = setAppearance(original, { kind: 'enabled', target: 'fill', enabled: false });
   assert.equal(setAppearance(disabled, { kind: 'color', target: 'fill', stop: 0, color: tint }), disabled);
+
+  const legacy = freeze({ ...structuredClone(node), fill: { type: 'liquid-glass', color: colors[0],
+    bevelWidth: 0.25, refraction: 18.75, magnification: 1.1, dispersion: 0.1, blur: 3, specular: 0.8 } });
+  const migrated = setAppearance(legacy, { kind: 'glassSetting', target: 'fill', property: 'frost', value: 4 });
+  assert.deepEqual(migrated.fill, { type: 'liquid-glass', color: colors[0],
+    lens: { depth: 0.5, bend: 1.5, dispersion: 0.5, zoom: 1.1, frost: 4, rim: 0.4 } });
 });
 
 test('glass mode is unavailable to text, icons and drop shadows', () => {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { containsFieldPoint, layoutNumericField } from '../src/ui/numeric-field-layout.ts';
 
 test('compact fields divide their background into adjacent scrub and text regions', () => {
@@ -53,4 +54,26 @@ test('a trailing scrub handle leaves a separate value region for text and the na
     assert.equal(containsFieldPoint(trailing.value, { x: boundary.x - 0.01, y: boundary.y }), true);
     assert.equal(containsFieldPoint(trailing.label, { x: row.x + width, y: boundary.y }), false);
   }
+});
+
+test('engine-painted drafts clip their selection and caret to the scrolled value region', async (t) => {
+  register('./raster-test-loader.mjs', import.meta.url);
+  const { renderNumericField } = await import('../src/ui/numeric-field.ts');
+  const canvas = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    getContext() { return { measureText: () => ({ actualBoundingBoxAscent: 9 }) }; }
+  };
+  t.after(() => {
+    if (canvas === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = canvas;
+  });
+  const layout = layoutNumericField({ x: 120, y: 30, width: 80, height: 32 }, 'start', 0);
+  const drawing = { id: 'weight', label: '', layout, valueText: '583.25',
+    shapeLabel: (text) => ({ glyphs: [], advance: text.length * 8, capHeight: 9 }) };
+  const [selected] = renderNumericField({ ...drawing, draft: { start: 1, end: 4, scrollLeft: 6 } }).layers;
+  assert.equal(selected.clip, layout.value);
+  assert.equal(selected.labels[0].x, 118);
+  assert.deepEqual(selected.rectangles.map(({ id, x, width }) => [id, x, width]), [['weight-selection', 126, 24]]);
+  const [collapsed] = renderNumericField({ ...drawing, draft: { start: 2, end: 2, scrollLeft: 6 } }).layers;
+  assert.deepEqual(collapsed.rectangles.map(({ id, x, width }) => [id, x, width]), [['weight-caret', 134, 1]]);
 });

@@ -8,7 +8,7 @@ import type { InteractionFills } from './interaction-fill.ts';
 import { themeColor } from '../theme.ts';
 import { layoutListRowContent, resolveListRowSize } from './list-row-layout.ts';
 import { uiMetrics } from './metrics.ts';
-import { fitLabel } from './text.ts';
+import { layoutLabel, type ShapeLabel } from './text.ts';
 
 export type ListRowState = { selected?: boolean; hovered?: boolean; pressed?: boolean; focused?: boolean; disabled?: boolean };
 export type ListRowProps = {
@@ -23,6 +23,7 @@ export type ListRowProps = {
   align?: 'left' | 'center';
   cornerRadius?: number;
   style?: ReturnType<typeof resolveListRowSize>;
+  shapeLabel?: ShapeLabel;
   motion?: InteractionFills;
 };
 
@@ -55,12 +56,10 @@ export function renderListRow(props: ListRowProps, state: ListRowState = {}): Ui
   if (props.trailingIcon && content.trailing.width > 0) icons.push({
     source: iconCatalog[props.trailingIcon], ...content.trailing, color: foreground(props.trailingIconColor ?? themeColor('text')),
   });
-  const label = bounds.height >= measureFontBox(style.font).capHeight ? fitLabel(props.label, content.labelWidth, style.font) : '';
-  return {
-    rectangles, icons,
-    labels: label ? [{ text: label, font: style.font,
-      x: content.labelX + (props.align === 'center' ? content.labelWidth / 2 : 0),
-      y: bounds.y + bounds.height / 2, align: props.align ?? 'left', color: textColor,
-    }] : [],
-  };
+  const label = layoutLabel({ text: props.label, font: style.font,
+    x: content.labelX + (props.align === 'center' ? content.labelWidth / 2 : 0),
+    y: bounds.y + bounds.height / 2, align: props.align ?? 'left', color: textColor,
+  }, props.shapeLabel, content.labelWidth);
+  const visible = label.text && bounds.height >= (label.glyphRun?.capHeight ?? measureFontBox(style.font).capHeight);
+  return { rectangles, icons, labels: visible ? [label] : [] };
 }

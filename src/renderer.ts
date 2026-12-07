@@ -8,7 +8,7 @@ import { IDENTITY, compose, intersectRects, invert, transformBounds } from './co
 import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
-import { glassProfile, glassValue, IMAGE_CENTER, type Paint, type RectFill } from './core/paint';
+import { glassSettings, glassValue, IMAGE_CENTER, type Paint, type RectFill } from './core/paint';
 import type { Color } from './core/color';
 import type { Stroke } from './core/stroke';
 import type { DropShadow, FrameNode, Scene, SceneNode } from './scene';
@@ -20,13 +20,15 @@ import { createRasterRenderer } from './raster-renderer';
 import { createImageAssets } from './image-assets';
 import { createGlassBackdrop } from './glass-backdrop';
 import type { PathBackend, RasterCacheOptions, RasterRenderer } from './raster-renderer';
+import type { GlyphRun } from './core/glyph-run';
 import { layoutText } from './text-layout';
 import { GpuTimer } from './gpu-timer';
+import { layoutFrameChildren } from './frame-layout';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
 // affine basis, translation, radius + stroke width, stroke paint, blur + opacity,
-// checkerboard, fill/stroke glass parameters (profile, refraction/bend, blur),
-// and fill/stroke optics (bevel width, magnification, dispersion, specular).
+// checkerboard, fill/stroke glass parameters (enabled, bend, frost),
+// and fill/stroke optics (depth, zoom, dispersion, rim).
 // Solid paints use identical stops and a zero-length line; absent paints are zeroed.
 // Core geometry types stay independent of this packed representation.
 const FLOATS_PER_RECT = 55;
@@ -61,12 +63,12 @@ function glassFilterRadius(rect: RenderRect): number | undefined {
     if (paint?.type !== 'liquid-glass' || paint.color.a <= 0) continue;
     // Adjacent pixels can bend in opposite directions. Bound both derivative axes
     // (including the outer color channels) so even a clear rim can use the mip chain.
-    const lens = glassProfile(paint) === 'lens';
-    const bend = Math.abs(glassValue(paint, 'bend'));
-    const pull = lens ? bend * Math.min(rect.width, rect.height) * glassValue(paint, 'depth') / 4 : bend;
-    const split = glassValue(paint, 'dispersion') * (lens ? 0.2 : 1);
+    const shortSide = Math.min(rect.width, rect.height);
+    const settings = glassSettings(paint, shortSide);
+    const pull = Math.abs(glassValue(settings, 'bend')) * shortSide * glassValue(settings, 'depth') / 4;
+    const split = glassValue(settings, 'dispersion') * 0.2;
     const displacement = pull * (1 + split);
-    radius = Math.max(radius ?? 0, glassValue(paint, 'frost') + 2 * Math.SQRT2 * displacement);
+    radius = Math.max(radius ?? 0, glassValue(settings, 'frost') + 2 * Math.SQRT2 * displacement);
   }
   return radius;
 }
@@ -75,7 +77,7 @@ type DocumentLayer = Omit<UiLayer, 'rectangles'> & { rectangles: readonly Render
 const noClipFrames: readonly FrameNode[] = [];
 
 /** Each batch shares a clip stack, and draws rectangles, then icons, then text. */
-export function documentLayers(scene: Scene, camera: Camera, width: number, height: number): DocumentLayer[] {
+export function documentLayers(scene: Scene, camera: Camera, width: number, height: number, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>): DocumentLayer[] {
   const newLayer = (clipFrames: readonly FrameNode[]) => ({
     rectangles: [] as RenderRect[], icons: [] as UiIcon[], labels: [] as TextLabel[], clipFrames,
   });
@@ -120,7 +122,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
       const frameEdge = node.clipContent ? 'clip' : stroke ? 'underBorder' : undefined;
       batch('rect', contents).rectangles.push({ ...rect, fill, stroke: node.clipContent ? undefined : stroke, frameEdge });
     }
-    visit(node.children, world, contents);
+    visit(layoutFrameChildren(node), world, contents);
     if (stroke) batch('rect', contents).rectangles.push({ ...rect, stroke, frameEdge: node.clipContent ? 'clip' : undefined });
   }
 
@@ -145,6 +147,17 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
         const visible = transformBounds(inverse, viewport);
         visible.x -= node.x;
         visible.y -= node.y;
+        const shaped = glyphRuns?.get(node.id);
+        if (shaped) {
+          for (const { drawing, ink } of shaped.glyphs) {
+            if (!drawing || !ink || !intersectRects(ink, visible)) continue;
+            batch('icon', clips).icons.push({
+              source: { kind: 'path', graphic: drawing.graphic }, x: node.x + drawing.x, y: node.y + drawing.y,
+              width: drawing.width, height: drawing.height, color: node.fill.color, transform,
+            });
+          }
+          continue;
+        }
         const { runs, font } = layoutText(node);
         for (const run of runs) {
           if (!intersectRects(run.ink, visible)) continue;
@@ -159,7 +172,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
 }
 
 export type Renderer = {
-  render(scene: Scene, overlay?: UiOverlay, camera?: Camera): void;
+  render(scene: Scene, overlay?: UiOverlay, camera?: Camera, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>): void;
   /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
   /** Release the texture. Layers referencing this ID draw a transparent fill. */
@@ -344,11 +357,12 @@ export async function createRenderer(
     );
   }
 
-  function writeGlass(offset: number, opticsOffset: number, paint?: RectFill): void {
+  function writeGlass(offset: number, opticsOffset: number, shortSide: number, paint?: RectFill): void {
     const glass = paint?.type === 'liquid-glass' ? paint : undefined;
-    instanceData.set(glass ? [glassProfile(glass) === 'lens' ? 2 : 1, glassValue(glass, 'bend'), glassValue(glass, 'frost')] : [0, 0, 0], offset);
-    instanceData.set(glass ? [glassValue(glass, 'depth'), glassValue(glass, 'zoom'),
-      glassValue(glass, 'dispersion'), glassValue(glass, 'rim')] : [0, 1, 0, 0], opticsOffset);
+    const settings = glass && glassSettings(glass, shortSide);
+    instanceData.set(glass ? [1, glassValue(settings, 'bend'), glassValue(settings, 'frost')] : [0, 0, 0], offset);
+    instanceData.set(glass ? [glassValue(settings, 'depth'), glassValue(settings, 'zoom'),
+      glassValue(settings, 'dispersion'), glassValue(settings, 'rim')] : [0, 1, 0, 0], opticsOffset);
   }
 
   function writeRect(
@@ -370,8 +384,9 @@ export async function createRenderer(
     instanceData[offset + 39] = checkerboard?.light ?? 0;
     instanceData[offset + 40] = checkerboard?.dark ?? 0;
     // Shadows use the glass opacity as a silhouette, never the refracted backdrop.
-    writeGlass(offset + 41, offset + 47, shadow ? undefined : fill);
-    writeGlass(offset + 44, offset + 51, shadow || frameEdge === 'underBorder' ? undefined : stroke?.paint);
+    const shortSide = Math.min(width, height);
+    writeGlass(offset + 41, offset + 47, shortSide, shadow ? undefined : fill);
+    writeGlass(offset + 44, offset + 51, shortSide, shadow || frameEdge === 'underBorder' ? undefined : stroke?.paint);
   }
 
   function writeNode(index: number, rect: RenderRect, transform: Affine2D): number {
@@ -392,7 +407,7 @@ export async function createRenderer(
   return {
     registerImage: imageAssets.register,
     removeImage: imageAssets.remove,
-    render(scene, overlay, camera = DEFAULT_CAMERA) {
+    render(scene, overlay, camera = DEFAULT_CAMERA, glyphRuns) {
       if (destroyed) return;
       const frameStarted = performance.now();
       const width = canvas.clientWidth;
@@ -406,7 +421,7 @@ export async function createRenderer(
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
 
-      const ordered = documentLayers(scene, camera, width, height);
+      const ordered = documentLayers(scene, camera, width, height, glyphRuns);
       if (overlay) ordered.push(...uiLayers(overlay));
       const layers = ordered.flatMap((layer) => {
         const scissor = clipToScissor(layer.clip, width, height, pixelWidth, pixelHeight);

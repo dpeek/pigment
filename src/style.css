@@ -5,7 +5,7 @@
 
 :root {
   color-scheme: dark;
-  font-family: var(--theme-body-font, "Pigment Sans", system-ui, sans-serif);
+  font-family: "Pigment Sans", system-ui, sans-serif;
   background: var(--theme-canvas-background, #161616);
   color: var(--theme-text, white);
 }
@@ -185,7 +185,7 @@ canvas {
   pointer-events: none;
   background: transparent;
   color: var(--theme-text, white);
-  font-family: var(--theme-mono-font, ui-monospace, monospace);
+  font-family: "Pigment Mono", ui-monospace, monospace;
   font-size: 13px;
   caret-color: var(--theme-text, white);
 }
@@ -234,3 +234,38 @@ canvas {
   color: var(--theme-text, white);
   background: var(--theme-accent, #1687ff);
 }
+
+#text-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+#specimen-input {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  transform-origin: top left;
+  opacity: 0;
+}
+
+#specimen-handle {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+
+#specimen-properties { position: absolute; }
+#specimen-properties > label { position: absolute; cursor: pointer; }

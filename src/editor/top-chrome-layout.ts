@@ -6,6 +6,7 @@ import { uiMetrics } from '../ui/metrics.ts';
 import { inspectorLabelStyle, resolveTextStyle } from '../ui/typography.ts';
 
 const gap = 8;
+export { gap as EDITOR_PANEL_GAP };
 const panelMaxWidth = 276;
 
 /** The percentage has one stable width across the supported camera range. */

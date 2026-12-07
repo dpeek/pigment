@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
-import { compose, translation } from '../src/core/geometry.ts';
+import { compose, rotation, transformBounds, translation } from '../src/core/geometry.ts';
 import { cameraTransform } from '../src/core/camera.ts';
 
 register(new URL('./raster-test-loader.mjs', import.meta.url));
@@ -56,4 +56,60 @@ test('clip boundaries split adjacent rectangle batches and empty clips skip thei
     [['background'], []], [['inside'], ['outer']], [['nested'], ['outer', 'inner']],
     [['after-inner'], ['outer']], [['outside'], []],
   ]);
+});
+
+test('rendering an authored stack positions its children before applying frame and camera transforms', () => {
+  const stack = {
+    ...frame('stack', [rect('fixed'), { ...rect('fill', rotation(Math.PI / 2)), layoutFill: true }], translation(100, 80)),
+    width: 80, height: 100, layout: { direction: 'column', align: 'stretch', gap: 8, paddingX: 4, paddingY: 2 },
+  };
+  const scene = { background: fill, children: [stack] };
+  const before = structuredClone(scene);
+  const camera = { x: -20, y: 20, zoom: 2 };
+  const drawn = documentLayers(scene, camera, 800, 600).flatMap(({ rectangles }) => rectangles).slice(1);
+  assert.deepEqual(drawn.map((node) => Object.values(transformBounds(node.transform, node)).map(Math.round)), [
+    [188, 184, 144, 60], [188, 260, 144, 116],
+  ]);
+  assert.deepEqual(scene, before);
+});
+
+test('one bundled-font run supplies advances, source clusters and scene paths without browser metrics', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { loadGlyphFace } = await import('../src/core/glyph-run.ts');
+  const bytes = await readFile(new URL('../public/fonts/pigment-sans-latin.woff2', import.meta.url));
+  const face = await loadGlyphFace(Uint8Array.from(bytes).buffer);
+  const layout = (text) => face.layout(text, 14);
+  const tight = layout('AV');
+  const spaced = layout('AV ');
+  assert.ok(tight.advance < layout('A').advance + layout('V').advance);
+  assert.equal(spaced.advance, tight.advance + layout(' ').advance);
+  assert.equal(spaced.glyphs.at(-1).drawing, undefined);
+  assert.deepEqual(spaced.glyphs.slice(0, 2), tight.glyphs);
+  const accented = layout('e\u0301g');
+  assert.deepEqual(accented.glyphs.map((glyph) => glyph.cluster), [0, 2]);
+  assert.ok(accented.glyphs[0].ink.y < 0);
+  assert.ok(accented.glyphs[1].ink.y + accented.glyphs[1].ink.height > accented.capHeight);
+  assert.equal(accented.glyphs[0].drawing.graphic, layout('é').glyphs[0].drawing.graphic);
+  assert.equal(face.layout('é', 72).glyphs[0].drawing.graphic, accented.glyphs[0].drawing.graphic);
+  for (const [text, missing] of [['A🌏', '🌏'], ['A\nV', '\n'], ['\t', '\t'], ['A\u200eV', '\u200e']]) {
+    assert.deepEqual(layout(text).glyphs.filter((glyph) => glyph.missing).map((glyph) => glyph.missing), [missing]);
+  }
+  assert.equal(layout('').advance, 0);
+  const node = { type: 'text', id: 'sample', text: 'AV ', x: 10, y: 20, fontSize: 14,
+    width: spaced.advance, height: spaced.capHeight, fill };
+  const runs = new Map([[node.id, spaced]]);
+  const scene = { background: fill, children: [node] };
+  const camera = { x: 0, y: 0, zoom: 1 };
+  const [layer] = documentLayers(scene, camera, 100, 60, runs);
+  assert.equal(layer.labels.length, 0);
+  assert.deepEqual(layer.icons.map((icon) => icon.source.graphic), tight.glyphs.map((glyph) => glyph.drawing.graphic));
+  assert.equal(layer.icons[0].x, node.x + spaced.glyphs[0].drawing.x);
+  assert.equal(layer.icons[0].y, node.y + spaced.glyphs[0].drawing.y);
+  const [offscreen] = documentLayers(scene, { ...camera, x: 200 }, 100, 60, runs);
+  assert.equal(offscreen.icons.length, 0);
+  const missing = layout('A🌏');
+  const [marked] = documentLayers({ background: fill, children: [{ ...node, text: 'A🌏', width: missing.advance }] },
+    camera, 100, 60, new Map([[node.id, missing]]));
+  assert.equal(marked.labels.length, 0);
+  assert.equal(marked.icons.at(-1).source.graphic, missing.glyphs.at(-1).drawing.graphic);
 });

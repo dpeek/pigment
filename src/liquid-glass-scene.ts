@@ -38,23 +38,23 @@ export function createLiquidGlassScene(viewportWidth: number, viewportHeight: nu
     text('backdrop-number', '01', 633, 450, 24, 0xe0fffa, 0.9),
     {
       ...rect('glass-card', 172, 252, 392, 182, {
-        type: 'liquid-glass', color: color(0xe2ecff), refraction: 20, blur: 0.35,
-        bevelWidth: 0.2, magnification: 1.035, dispersion: 0.045, specular: 1.1,
+        type: 'liquid-glass', color: color(0xe2ecff),
+        lens: { depth: 0.4, bend: 1.1, dispersion: 0.4, zoom: 1.04, frost: 0.5, rim: 0.55 },
       }, 46),
       transform: compose(translation(368, 343), compose(rotation(-0.055), translation(-368, -343))),
       dropShadow: { offsetX: 0, offsetY: 10, blur: 22, color: color(0x060d2b, 0.14) },
     },
     {
       ...rect('glass-orb', 370, 352, 112, 112, {
-        type: 'liquid-glass', profile: 'lens', color: color(0xffffff),
+        type: 'liquid-glass', color: color(0xffffff),
       }, 56),
       name: 'Lens orb',
       dropShadow: { offsetX: 0, offsetY: 8, blur: 14, color: color(0x060d2b, 0.14) },
     },
     {
       ...rect('glass-pill', 86, 442, 220, 62, {
-        type: 'liquid-glass', color: color(0xffe8da), refraction: 14, blur: 2.2,
-        bevelWidth: 0.25, magnification: 1.02, dispersion: 0.035,
+        type: 'liquid-glass', color: color(0xffe8da),
+        lens: { depth: 0.55, bend: 1.6, dispersion: 0.25, zoom: 1.02, frost: 2, rim: 0.5 },
       }, 31),
       dropShadow: { offsetX: 0, offsetY: 6, blur: 12, color: color(0x060d2b, 0.2) },
     },

@@ -6,13 +6,14 @@ full-bleed cover, with glass Back, Share, and More controls in the upper corners
 Below the artwork, a two-line album note introduces eight tracks, with the last row
 partly visible at the bottom edge. Three dots mark the playing track in the number column. Circular Home and
 Search buttons flank a floating glass player with artwork, title, artist, and pause.
-Drag **Glass playback bar** across the cover to see the artwork refract
-beneath its text and icons. The controls are editable artwork.
-The player opens centered in the full canvas with a 24 px inset. Layers and Properties float over it.
-The outer **Afterglow** frame clips the page to 24 px corners. It opens expanded in
-Layers, with the artwork, track list, and player frames collapsed. Double-click a
-frame to edit its contents, or expand it in Layers. Select **Album artwork** and
-open its Fill picker to replace or reposition the cover.
+Resize the outer **Afterglow** frame to see the full-bleed cover, track columns,
+and playback controls reflow. The player stays at the bottom, and its cover and
+pause icon keep their size while the label area takes the available width. To
+move or resize the player independently, set **Playback controls → Layout** to
+**Free**. Drag **Glass playback bar** over the cover to see the artwork refract beneath it.
+The album opens centered in the canvas with a 24 px inset and rounded corners.
+Double-click a frame to edit its contents, or expand it in Layers. Select **Album
+artwork** and open its Fill picker to replace or reposition the cover.
 The editor supports frames, rectangles, text, and icons from the shared catalogue.
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
@@ -20,26 +21,22 @@ See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction 
 Open `/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
 card, pill, or orb across the colorful artwork to see the background bend through it.
 To apply the effect to your own rectangle or frame, choose **Glass** in its
-Fill or Stroke picker. **Lens** is the default for new glass paints. It adapts
-[Glissé](https://glisse.kelvinzhang.com/)'s circular bevel, inward refraction and
-spectral color separation. The orb uses Lens. The card and pill use **Classic**,
-Pigment's broader rolled rim inspired by [liquidGL](https://github.com/naughtyduk/liquidGL).
-Existing paints without a profile use Classic. Both profiles sample the actual
-scene pixels behind the shape. A glass stroke can also sample the shape's fill.
-See the MIT notices for [Glissé](docs/licenses/glisse.txt) and [liquidGL](docs/licenses/liquidGL.txt).
+Fill or Stroke picker. The shader adapts [Glissé](https://glisse.kelvinzhang.com/)'s
+circular bevel, inward refraction and spectral color separation. It samples scene
+pixels behind the shape. A glass stroke can also sample the shape's fill.
+See the [Glissé attribution and MIT notice](docs/licenses/glisse.txt).
 
 The picker exposes **Depth**, **Bend**, **Dispersion**, **Zoom**, **Frost**, and **Rim**.
-Depth sets the width of the bend. In Lens it is a fraction of half the shorter side,
-and Bend scales the pull with that depth. A negative Bend reverses the pull.
+Depth sets the width of the bend as a fraction of half the shorter side.
+Bend scales the pull with that depth. A negative Bend reverses the pull.
 Dispersion sets color separation, Zoom magnifies around the center, Frost softens
-the backdrop in local pixels, and Rim controls the highlight. Tint and opacity
-apply to both profiles. Use the shape's Width and Height to resize the lens.
+the backdrop in local pixels, and Rim controls the highlight. Use the shape's
+Width and Height to resize the lens.
 Picker changes preview on canvas and commit as one undo step with **Done**.
 
-The scene API accepts `{ type: 'liquid-glass', profile: 'lens', color, lens: { depth: 0.55, bend: 1.7, dispersion: 1.4, zoom: 1.29, frost: 0, rim: 0.8 } }`.
-Omit `lens` to use those defaults. Classic uses the optional `bevelWidth`, `refraction`,
-`dispersion`, `magnification`, `blur`, and `specular` fields. Classic refraction and
-blur default to 12 and 1.5 local pixels. Each profile retains its settings when switching.
+The scene API accepts `{ type: 'liquid-glass', color, lens: { depth: 0.55, bend: 1.7, dispersion: 1.4, zoom: 1.29, frost: 0, rim: 0.8 } }`.
+Omit `lens` to use those defaults. The renderer translates older glass fields
+into lens settings. Explicit `lens` values take precedence.
 
 White tint preserves the backdrop; colored tints dye transmission before highlights.
 Each visible lens snapshots the layers behind it and prefilters the region it can
@@ -53,15 +50,42 @@ Reloading restores the demo, and **Reset** restores its initial scene through th
 undo history. Leave off `?demo=glass` to open Afterglow. Reset restores the original album
 document and opening camera; the zoom percentage button still returns to 100%.
 
-Use the **Editor / Icons / Components** icon buttons in the floating top-left glass toolbar to switch screens; hover
+Use the **Editor / Icons / Components / Text** icon buttons in the floating top-left glass toolbar to switch screens; hover
 to see their labels or use Left/Right while focused to switch. Its hit areas meet without gaps,
 and the canvas extends to the left edge below it. **Icons** shows the
 shared icon catalog in a responsive grid, with semantic names below each icon.
-It uses the same WebGPU renderer, direct vector icons, and browser-rendered text as the editor.
+The icon catalog, editor controls, and component previews paint their labels from
+bundled Katagami outlines using the same WebGPU path renderer as the icons.
 All icons are stored as editable path data. Each card shows one icon and its
 lower-kebab-case ID, such as `corner-radius` or `align-center-x`. Components and
 layouts reference these same IDs, checked by the `IconId` type and resolved through
 the shared `iconCatalog` in `src/icons/index.ts`.
+Open `/#text` to edit a resizable, zoomable paragraph. Drag its blue right edge
+to change the width. The focused handle also accepts arrow keys, with Shift for
+ten-pixel increments. The Text properties panel controls Katagami family, weight,
+size, line height, and guides. Pigment uses the bundled face to measure and shape
+each line and paints it through the active path backend (direct Slug by default).
+
+The outline layout preserves hard breaks and blank lines. It can wrap at spaces or after
+a visible hyphen (- or ‐) between letters, keeping the hyphen on the first line.
+Long words can also wrap at grapheme boundaries. Trailing spaces stay on the preceding
+line and contribute to its advance. Each line has cap-height and baseline guides.
+Hovering a glyph shows its ID and source offset. Click in the preview to type. Double-click selects a word,
+and triple-click selects a paragraph including its hard break. Drag after either
+gesture to extend in whole words or paragraphs. Shift-click extends the selection
+from its anchor. Resizing and zoom preserve the selected source range.
+
+Left and Right move by grapheme. Up, Down, Page Up and Page Down retain the
+horizontal caret position across visual lines. Home and End move to visual line
+boundaries, as do Command+Left and Command+Right on macOS. Hold Shift to extend
+any movement. Word navigation and deletion use the platform shortcuts, including
+Option+Arrow on macOS and Ctrl+Arrow on Windows and Linux.
+
+The preview uses a hidden textarea for typing, composition, clipboard events,
+and accessibility. Pigment owns editing and undo history and draws the glyphs,
+caret, and selection. Graphemes outside the supported face appear as missing-glyph
+boxes. Editor document layers still use browser text layout and coverage.
+
 The navigation icons use Lucide's [pencil-ruler](https://lucide.dev/icons/pencil-ruler)
 and [shapes](https://lucide.dev/icons/shapes), catalogued as `editor` and `icons`.
 The component page dropdown uses these shared, editable Lucide icons.
@@ -148,9 +172,10 @@ unfinished pen paths are discarded.
 The `#icons` URL opens the catalog, and `#icons/rectangle` opens that icon's editor.
 Browser Back/Forward switches screens. Reloading also resets the example document.
 
-Along the editor’s right edge, **Layers** sits below the zoom controls.
-**Properties** or **Arrange** follows 8px below Layers, depending on the selection.
-Each panel’s content scrolls when it exceeds the space above the selection and history toolbar.
+**Layers** sits between the navigation and creation toolbars on the left.
+**Properties** or **Arrange** sits below Zoom on the right, above the selection
+and history toolbar. Each panel grows to fit its contents and scrolls when it
+runs out of vertical space.
 On screens at least 560px wide, all three panels start expanded. Below 560px,
 accordions across the app use fixed icon buttons. Tap a button to open its titled
 popover beside it. Tap the button again, tap outside, or press Escape to close it.
@@ -272,9 +297,9 @@ background, rectangle geometry, corner radii, strokes, transforms, colors, or or
 no GPU resources embedded in its nodes.
 
 Scene text defaults to Katagami Sans at weight 400. The app loads its Latin subset
-alongside WebGPU and waits before measuring its first frame. Scene layers and
-the UI theme can also request Katagami Serif and Mono. The browser fetches each
-when needed and uses system fallbacks for other characters or a failed request.
+alongside WebGPU and waits before measuring its first frame. Scene layers can
+also use Katagami Serif and Mono. Browser-rendered scene layers retain system font
+fallbacks. UI labels switch to bundled outlines as their faces load.
 
 The runtime assets are checked in. To regenerate them from the vendored source,
 run `npm run fonts:build` with `uv` installed. Use `npm run fonts:build -- --check`
@@ -382,7 +407,7 @@ or reports a guide that the constrained geometry did not reach. Alt/Option and S
 update the preview immediately when pressed or released. Clicking a handle or moving
 along an edge without resizing does not pull the shape into a snap.
 
-With two or more shapes selected, the **Arrange** panel below Layers aligns their left,
+With two or more shapes selected, the **Arrange** panel on the right aligns their left,
 horizontal center, right, top, vertical center, or bottom against the selection's
 combined bounds. Bounds follow each shape's transformed geometry in document space.
 With three or more selected, **Distribute horizontal spacing** and **Distribute vertical
@@ -631,13 +656,19 @@ saves before the next action. Clearing the name restores its generated label.
 Custom names are independent of stable layer IDs, survive duplication, and support
 undo/redo. Text and icon layers retain their content-based labels until renamed.
 **Frame selection** in the toolbar, or **⌘/Ctrl+Alt+G**, wraps selected siblings
-in a transparent frame without changing their canvas positions. The frame takes
-the frontmost selected layer's stacking position, and its children retain their
-relative order. Expand or collapse frames with their disclosure arrows; keyboard
+in a transparent frame. Free-positioned siblings keep their canvas positions.
+The frame takes the frontmost selected layer's stacking position, and its children
+retain their relative order. Expand or collapse frames with their disclosure arrows; keyboard
 Left/Right collapses, expands, or navigates between parents and children.
 Double-click a frame on the canvas to edit inside it, or select a child in Layers.
 New shapes are created in the frame being edited. **Escape** returns to its parent.
 Moving or rotating a frame carries its contents. Resizing changes its fixed bounds.
+In **Properties → Layout**, choose **Row** or **Column** to arrange its children.
+Set the gap, horizontal and vertical padding, and cross-axis alignment. Use
+**Stretch** to size axis-aligned child rectangles and frames across the stack.
+Those layers can also share the remaining space along the stack with **Fill remaining space**.
+Reorder stacked children in Layers. The bottom layer comes first in the stack.
+Choose **Free** to edit child positions independently from their current positions.
 In Properties, **Fill** paints behind the children, **Stroke** draws an inset border
 over them, and **Drop shadow** casts from the frame's own fill and stroke.
 **Corner radius** rounds that outline. Enable **Clip content** to crop descendants
@@ -647,9 +678,9 @@ the Layers panel still gives access to every child. New frames start with clippi
 off and retain their radius when clipping is toggled. Duplicate creates a complete
 independent subtree, and delete, undo, and redo operate on the whole subtree.
 **Unframe selection** in the toolbar, or **⌘/Ctrl+Shift+G**, removes selected frames
-and promotes their children into each frame's exact stacking position. Canvas
-position, size, rotation, and shear stay unchanged, and the promoted children become
-selected. Multiple frames can be removed in one undo step; other selected layers
+and promotes their children into each frame's stacking position. A free-positioned
+parent preserves their canvas geometry. A stack reflows the promoted children.
+The promoted children become selected. Multiple frames can be removed in one undo step; other selected layers
 remain selected. If both a frame and its descendant are selected, only the outer
 frame is removed, preserving nested frames for another Unframe action. Empty frames
 are removed without creating replacement layers.

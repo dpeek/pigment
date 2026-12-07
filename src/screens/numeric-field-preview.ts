@@ -8,7 +8,7 @@ import { renderNumericField } from '../ui/numeric-field.ts';
 import { layoutNumericField } from '../ui/numeric-field-layout.ts';
 import { scrollToReveal } from '../ui/scroll-container.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
-import { fitLabel, measureText } from '../ui/text.ts';
+import { fitLabel, measureText, uiLabelMetricsRevision } from '../ui/text.ts';
 import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { dimensions, labels, layoutNumericFieldPreview, values } from './numeric-field-preview-layout.ts';
@@ -101,7 +101,7 @@ export function createNumericFieldPreview(surface: HTMLElement, viewportBounds: 
 
   function currentLayout() {
     const viewport = container.viewport(viewportBounds());
-    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision].join(',');
+    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision, uiLabelMetricsRevision].join(',');
     const x = scroller.scrollLeft, y = scroller.scrollTop;
     const key = [viewport.x, viewport.y, viewport.width, viewport.height, x, y, revision, columns, active].join(',');
     if (matrix && layoutKey === key) return matrix;

@@ -5,7 +5,10 @@ import type { RectNode, SceneNode } from '../src/scene';
 import { sizeTextNode } from '../src/text-layout';
 
 const solid = (r: number, g: number, b: number): SolidPaint => ({ type: 'solid', color: { r, g, b, a: 1 } });
-const glass: LiquidGlassPaint = { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 }, refraction: 12, blur: 1.5 };
+const glass: LiquidGlassPaint = {
+  type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 },
+  lens: { depth: 0.36, bend: 1, dispersion: 0.175, zoom: 1, frost: 1.5, rim: 0.5 },
+};
 const card: RectNode = { type: 'rect', id: 'glass', x: 20, y: 20, width: 200, height: 140, cornerRadius: 24, fill: glass };
 const rectangle = (id: string, x: number, y: number, width: number, height: number, fill: SolidPaint): RectNode =>
   ({ type: 'rect', id, x, y, width, height, fill });
@@ -83,8 +86,8 @@ export async function verifyGlassRendering(): Promise<void> {
 
       const stripes = Array.from({ length: 30 }, (_, index) => rectangle(`stripe-${index}`, index * 8, 0, 8, 180,
         index % 2 ? solid(0.8, 0.8, 0.8) : solid(0.1, 0.1, 0.1)));
-      const noRefraction = await capture([...stripes, { ...card, fill: { ...glass, refraction: 0, blur: 0 } }]);
-      const withRefraction = await capture([...stripes, { ...card, fill: { ...glass, refraction: 18, blur: 0 } }]);
+      const noRefraction = await capture([...stripes, { ...card, fill: { ...glass, lens: { ...glass.lens, bend: 0, frost: 0 } } }]);
+      const withRefraction = await capture([...stripes, { ...card, fill: { ...glass, lens: { ...glass.lens, bend: 1.5, frost: 0 } } }]);
       let displacedPixels = 0;
       for (let index = 0; index < withRefraction.data.length; index += 4) {
         if (Math.abs(withRefraction.data[index] - noRefraction.data[index]) > 12) displacedPixels++;
@@ -94,7 +97,7 @@ export async function verifyGlassRendering(): Promise<void> {
       // White glass has a genuinely clear interior. A neutral tint must not lift
       // dark artwork, and turning off frost/specular must preserve fine detail.
       const clearPaint: LiquidGlassPaint = {
-        ...glass, blur: 0, magnification: 1, dispersion: 0, specular: 0,
+        ...glass, lens: { ...glass.lens, frost: 0, zoom: 1, dispersion: 0, rim: 0 },
       };
       const stripeSource = await capture(stripes);
       const clearLens = await capture([...stripes, { ...card, fill: clearPaint }]);
@@ -106,7 +109,7 @@ export async function verifyGlassRendering(): Promise<void> {
           }
         }
       }
-      const magnified = await capture([...stripes, { ...card, fill: { ...clearPaint, magnification: 1.25 } }]);
+      const magnified = await capture([...stripes, { ...card, fill: { ...clearPaint, lens: { ...clearPaint.lens, zoom: 1.25 } } }]);
       let enlargedPixels = 0;
       for (let y = 65 * pixelRatio; y < 115 * pixelRatio; y++) {
         for (let x = 65 * pixelRatio; x < 175 * pixelRatio; x++) {
@@ -117,7 +120,7 @@ export async function verifyGlassRendering(): Promise<void> {
       if (enlargedPixels < 200 * pixelRatio ** 2) throw new Error(`Glass (${pixelRatio}×): magnification did not enlarge interior artwork`);
 
       // Dispersion splits monochrome detail at the bevel, leaving the flat center neutral.
-      const dispersedPaint: LiquidGlassPaint = { ...clearPaint, refraction: 18, dispersion: 0.2 };
+      const dispersedPaint: LiquidGlassPaint = { ...clearPaint, lens: { ...clearPaint.lens, bend: 1.5, dispersion: 2 } };
       const dispersed = await capture([...stripes, { ...card, fill: dispersedPaint }]);
       let fringePixels = 0;
       for (let index = 0; index < dispersed.data.length; index += 4) {
@@ -129,7 +132,7 @@ export async function verifyGlassRendering(): Promise<void> {
         ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 1);
 
       const lensPaint: LiquidGlassPaint = {
-        type: 'liquid-glass', color: glass.color, profile: 'lens', lens: { bend: 3, zoom: 1, dispersion: 0, rim: 0 },
+        type: 'liquid-glass', color: glass.color, lens: { bend: 3, zoom: 1, dispersion: 0, rim: 0 },
       };
       const edgeBackdrop = [rectangle('edge-red', 0, 0, 40, 180, solid(1, 0, 0)),
         rectangle('edge-blue', 40, 0, 200, 180, solid(0, 0, 1))];
@@ -137,22 +140,17 @@ export async function verifyGlassRendering(): Promise<void> {
       assertPixel('Lens bend did not pull the backdrop inward', inward, 28, 90, ([r, , b]) => b > r + 120);
       const shallow = await capture([...edgeBackdrop, { ...card, fill: { ...lensPaint, lens: { ...lensPaint.lens, depth: 0.05 } } }]);
       assertPixel('Lens depth did not narrow the bevel', shallow, 28, 90, ([r, , b]) => r > b + 120);
-      const spectral = await capture([...stripes, { ...card, fill: { ...lensPaint, lens: { ...lensPaint.lens, dispersion: 2 } } }]);
-      let spectralPixels = 0;
-      for (let index = 0; index < spectral.data.length; index += 4) {
-        const [r, g, b] = spectral.data.subarray(index, index + 3);
-        if (Math.max(r, g, b) - Math.min(r, g, b) > 12) spectralPixels++;
-      }
-      if (spectralPixels < 40 * pixelRatio ** 2) throw new Error(`Glass (${pixelRatio}×): Lens spectrum did not separate the channels`);
-      assertPixel('Lens dispersion colored the flat center', spectral, 80, 90,
-        ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 1);
+      const oldPaint: LiquidGlassPaint = { type: 'liquid-glass', color: glass.color,
+        bevelWidth: 0.275, refraction: 57.75, magnification: 1, dispersion: 0, blur: 0, specular: 0 };
+      assertSame('old scene fields did not resolve to the same lens optics',
+        await capture([...edgeBackdrop, { ...card, fill: oldPaint }]), inward);
 
       // Frost must filter each dispersed channel. Sampling sharp red/blue after
       // blurring green produces visibly sharper colored contours at the rim.
       const fineStripes = Array.from({ length: 120 }, (_, index) => rectangle(`fine-${index}`, index * 2, 0, 2, 180,
         index % 2 ? solid(0.9, 0.9, 0.9) : solid(0.1, 0.1, 0.1)));
       const sharp = await capture([...fineStripes, { ...card, fill: dispersedPaint }]);
-      const frosted = await capture([...fineStripes, { ...card, fill: { ...dispersedPaint, blur: 3.1 } }]);
+      const frosted = await capture([...fineStripes, { ...card, fill: { ...dispersedPaint, lens: { ...dispersedPaint.lens, frost: 3.1 } } }]);
       for (let channel = 0; channel < 3; channel++) {
         let sharpContrast = 0, frostContrast = 0;
         for (let y = 24 * pixelRatio; y < 38 * pixelRatio; y++) {
@@ -171,8 +169,8 @@ export async function verifyGlassRendering(): Promise<void> {
       // Detached bright peaks to either side look like copies of the lettering.
       const black = rectangle('black', 0, 0, 240, 180, solid(0, 0, 0));
       const stem = rectangle('stem', 119.5, 0, 1, 180, solid(1, 1, 1));
-      for (const [kind, blur] of [['fill', 5], ['fill', 12], ['stroke', 5]] as const) {
-        const paint = { ...clearPaint, refraction: 0, blur };
+      for (const [kind, frost] of [['fill', 5], ['fill', 12], ['stroke', 5]] as const) {
+        const paint = { ...clearPaint, lens: { ...clearPaint.lens, bend: 0, frost } };
         const lens = kind === 'fill' ? { ...card, fill: paint } : { ...card, fill: undefined, stroke: { width: 16, paint } };
         // Put the center of the image in the fill or the middle of the top stroke.
         const camera = { zoom: 2, x: -120, y: kind === 'fill' ? -90 : 34 };
@@ -183,26 +181,26 @@ export async function verifyGlassRendering(): Promise<void> {
         const row = 4 * (90 * pixelRatio * image.width + 120 * pixelRatio);
         const intensity = (offset: number) => image.data[row + 4 * offset];
         if (intensity(0) < 4 || intensity(0) > 120) {
-          throw new Error(`Glass ${kind} (${pixelRatio}×, blur ${blur}): frosted glyph stem disappeared or remained sharp`);
+          throw new Error(`Glass ${kind} (${pixelRatio}×, frost ${frost}): frosted glyph stem disappeared or remained sharp`);
         }
         for (const direction of [-1, 1]) {
           let dimmest = intensity(0);
-          for (let offset = 1; offset <= 2 * blur * camera.zoom * pixelRatio; offset++) {
+          for (let offset = 1; offset <= 2 * frost * camera.zoom * pixelRatio; offset++) {
             const light = intensity(direction * offset);
             if (light > dimmest + 4) {
-              throw new Error(`Glass ${kind} (${pixelRatio}×, blur ${blur}): ghost stem ${direction * offset}px from center (${dimmest} to ${light})`);
+              throw new Error(`Glass ${kind} (${pixelRatio}×, frost ${frost}): ghost stem ${direction * offset}px from center (${dimmest} to ${light})`);
             }
             dimmest = Math.min(dimmest, light);
           }
         }
       }
 
-      // The rolled rim compresses two pairs of bright letter strokes. Compare
+      // An outward bend compresses two pairs of bright letter strokes. Compare
       // with area-averaged pixels from a 4× zoom into the same optical mapping.
-      const stems = [69, 72, 76, 79, 98, 101].map((x, i) =>
+      const stems = [69, 72, 76, 79, 113, 116].map((x, i) =>
         rectangle(`letter-stem-${i}`, x, 45, 1.25, 70, solid(1, 1, 1)));
       const letterLens = { ...card, x: 80, y: 42, width: 125, height: 76, cornerRadius: 15,
-        fill: { ...clearPaint, refraction: 14, bevelWidth: 0.08 } };
+        fill: { ...clearPaint, lens: { ...clearPaint.lens, bend: -1, depth: 0.74 } } };
       const captureRim = (zoom: number) => capture([black, ...stems, letterLens],
         { zoom, x: 155 - letterLens.x * zoom, y: 90 - 80 * zoom });
       const rimPixel = (image: ImageData, x: number, y: number) =>
@@ -227,7 +225,7 @@ export async function verifyGlassRendering(): Promise<void> {
         }
         // The third pair is on the flat portion and should stay crisp and distinct.
         let strokes = 0, bright = false;
-        for (let x = 16 * scale; x < 24 * scale; x++) {
+        for (let x = 31 * scale; x < 39 * scale; x++) {
           const value = rimPixel(image, x, 0);
           if (value >= 200 && !bright) { strokes++; bright = true; }
           if (value <= 40) bright = false;

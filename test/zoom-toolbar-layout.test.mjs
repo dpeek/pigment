@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MAX_ZOOM, MIN_ZOOM } from '../src/core/camera.ts';
 import { appToolbarFrame, layoutScreenNavigation } from '../src/app-layout.ts';
 import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
-import { layoutEditorPanels } from '../src/editor/panel-layout.ts';
+import { layoutEditorSidebar } from '../src/editor/panel-layout.ts';
 import { layoutEditorTopChrome, resolveZoomToolbarSize } from '../src/editor/top-chrome-layout.ts';
 import { layoutZoomToolbar } from '../src/editor/zoom-toolbar-layout.ts';
 import { pickActionToolbarButton } from '../src/ui/action-toolbar-layout.ts';
@@ -93,18 +93,20 @@ test('zoom and accordion bounds stay clear of navigation and bottom actions at l
       for (const [width, height] of [[1280, 720], [704, 805], [556, 400], [390, 720], [260, 568], [180, 240],
         [1280, 100], [320, 80], [12, 20], [0, 0]]) {
         const { toolbarFrame } = layoutEditorTopChrome(width, height);
-        const { panels: bottomTools, panelViewport } = layoutToolbar(width, height);
+        const chrome = layoutToolbar(width, height);
+        const { panels: bottomTools, layersViewport, panelViewport } = chrome;
         const navigation = layoutScreenNavigation(width, height, toolbarFrame).bounds;
         for (const count of [0, 100]) {
-          const { layers, detail } = layoutEditorPanels(width, height, count);
-          for (const panel of [layers, detail]) {
+          const { panel: layers } = layoutEditorSidebar(chrome, 'left', count * 34, 1);
+          const { panel: detail } = layoutEditorSidebar(chrome, 'right', 436, 1);
+          for (const [panel, viewport] of [[layers, layersViewport], [detail, panelViewport]]) {
             assert.ok(Object.values(panel).every(Number.isFinite));
             assert.ok(panel.width >= 0 && panel.height >= 0);
-            assert.ok(panel.x >= panelViewport.x && panel.y >= panelViewport.y);
-            assert.ok(panel.x + panel.width <= panelViewport.x + panelViewport.width + 1e-9);
-            assert.ok(panel.y + panel.height <= panelViewport.y + panelViewport.height + 1e-9);
+            assert.ok(panel.x >= viewport.x && panel.y >= viewport.y);
+            assert.ok(panel.x + panel.width <= viewport.x + viewport.width + 1e-9);
+            assert.ok(panel.y + panel.height <= viewport.y + viewport.height + 1e-9);
           }
-          assert.ok(layers.y + layers.height <= detail.y);
+          assert.equal(overlaps(layers, detail), false);
         }
         for (const zoom of [MIN_ZOOM, 1, MAX_ZOOM]) {
           const current = layoutZoomToolbar(width, height, zoom);

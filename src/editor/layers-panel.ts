@@ -259,7 +259,7 @@ export function createLayersPanel(surface: SVGSVGElement,
   semanticList.setAttribute('aria-multiselectable', 'true');
 
   function layout() {
-    const result = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, accordion.expansion, toolbarLayout?.().panelViewport);
+    const result = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, accordion.expansion, toolbarLayout?.());
     offset = result.scroll.offset;
     return result;
   }
@@ -280,7 +280,7 @@ export function createLayersPanel(surface: SVGSVGElement,
     const index = nodes.findIndex((node) => node.id === id);
     if (index < 0) return;
     // Selection can change on the canvas while the tree is closed. Reveal it at the expanded height.
-    const { scroll } = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, 1, toolbarLayout?.().panelViewport);
+    const { scroll } = layoutLayers(surface.clientWidth, surface.clientHeight, nodes.length, offset, 1, toolbarLayout?.());
     offset = clampScrollOffset(
       scrollToReveal(offset, index * LAYER_ROW_STRIDE, LAYER_ROW_HEIGHT, scroll.viewport.height),
       scroll.contentHeight, scroll.viewport.height,
@@ -481,8 +481,6 @@ export function createLayersPanel(surface: SVGSVGElement,
   return {
     trigger: accordion.trigger,
     get expanded(): boolean { return accordion.expanded; },
-    get expansion(): number { return accordion.expansion; },
-    get visibleRowCount(): number { return nodes.length; },
     get isDragging(): boolean { return drag !== undefined; },
     cancelDrag(): boolean {
       const wasDragging = drag !== undefined;

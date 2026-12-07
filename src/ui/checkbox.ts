@@ -4,7 +4,7 @@ import { themeColor } from '../theme.ts';
 import type { UiLayer, UiRect } from '../ui.ts';
 import { focusOutline } from './focus-ring.ts';
 import type { InteractionFills } from './interaction-fill.ts';
-import { fitLabel, measureText } from './text.ts';
+import { layoutLabel, measureText, type ShapeLabel } from './text.ts';
 import { fontForRole } from './typography.ts';
 
 type CheckboxProps = {
@@ -13,6 +13,7 @@ type CheckboxProps = {
   label?: string;
   labelPosition?: 'left' | 'right';
   motion?: InteractionFills;
+  shapeLabel?: ShapeLabel;
 };
 
 type CheckboxState = {
@@ -36,7 +37,7 @@ export function createCheckboxInput(id: string, label: string | HTMLLabelElement
 }
 
 /** An unlabeled indicator is centered in its hit area. A label shares that hit area. */
-export function renderCheckbox({ id, bounds, label, labelPosition = 'right', motion }: CheckboxProps, state: CheckboxState): UiLayer {
+export function renderCheckbox({ id, bounds, label, labelPosition = 'right', motion, shapeLabel }: CheckboxProps, state: CheckboxState): UiLayer {
   const size = Math.min(20, bounds.width, bounds.height);
   if (size <= 0) return { rectangles: [], icons: [], labels: [] };
   const inset = Math.min(4, (bounds.width - size) / 2);
@@ -60,8 +61,8 @@ export function renderCheckbox({ id, bounds, label, labelPosition = 'right', mot
 
   const gap = 8;
   const font = fontForRole('label', 12);
-  const fitted = fitLabel(label, bounds.width - 2 * inset - size - gap, font);
-  const labelX = labelPosition === 'left' ? box.x - gap - measureText(fitted, font) : box.x + size + gap;
-  return { rectangles, icons, labels: fitted ? [{ text: fitted, font, x: labelX,
-    y: bounds.y + bounds.height / 2, color: foreground }] : [] };
+  const fitted = layoutLabel({ text: label, font, x: box.x + size + gap, y: bounds.y + bounds.height / 2, color: foreground },
+    shapeLabel, bounds.width - 2 * inset - size - gap);
+  if (fitted.text && labelPosition === 'left') fitted.x = box.x - gap - (fitted.glyphRun?.advance ?? measureText(fitted.text, font));
+  return { rectangles, icons, labels: fitted.text ? [fitted] : [] };
 }

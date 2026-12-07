@@ -7,7 +7,7 @@ import { layoutThemeToolbar } from '../src/ui/theme-toolbar-layout.ts';
 import { resetMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { resetTypography, updateTypography } from '../src/ui/typography.ts';
 import { layoutActionToolbarInBounds, pickActionToolbarButton } from '../src/ui/action-toolbar-layout.ts';
-import { editorPanelViewport, EDITOR_PANEL_GAP } from '../src/editor/panel-layout.ts';
+import { EDITOR_PANEL_GAP } from '../src/editor/panel-layout.ts';
 import { layoutZoomToolbar } from '../src/editor/zoom-toolbar-layout.ts';
 import { layoutEditorTopChrome } from '../src/editor/top-chrome-layout.ts';
 import { layoutIconEditor } from '../src/screens/icon-editor-layout.ts';
@@ -156,11 +156,13 @@ test('floating editor panels clear the action toolbars at live sizes and leave t
         assert.deepEqual(appWorkspaceBounds(width, height), { x: 0, y: 0, width, height });
         const zoom = layoutZoomToolbar(width, height).panel;
         for (const availability of [{}, allActions]) {
-          const region = editorPanelViewport(width, height, availability);
           const toolbar = layoutToolbar(width, height, availability);
-          assert.deepEqual(region, toolbar.panelViewport);
+          const { panelViewport: region, layersViewport } = toolbar;
           assert.equal(region.x + region.width, width - margin);
-          assert.equal(region.width, Math.min(276, width - margin * 2));
+          assert.ok(region.width <= 276);
+          assert.equal(layersViewport.x, margin);
+          assert.ok(layersViewport.y >= navigation.y + navigation.height);
+          assert.ok(layersViewport.y + layersViewport.height <= toolbar.panels[0].y);
           if (region.x < navigation.x + navigation.width + EDITOR_PANEL_GAP) {
             assert.ok(region.y >= navigation.y + navigation.height);
           } else assert.ok(region.y >= margin);
@@ -192,7 +194,7 @@ test('editor, icon, and component toolbars use their shared frame corners withou
         const icon = layoutIconEditor(width, height, { x: 0, y: 0, width: 24, height: 24 }, true);
         const components = layoutComponentWorkspace(width, height);
         const cases = [
-          { frame: editor.toolbarFrame, panels: [toolbar.panelViewport], bottom: toolbar.panels,
+          { frame: editor.toolbarFrame, panels: [toolbar.layersViewport, toolbar.panelViewport], bottom: toolbar.panels,
             navigation: editor.navigation, topRight: layoutZoomToolbar(width, height).panel },
           { frame: icon.toolbarFrame, panels: [icon.previewPanel.panel, icon.appearancePanel.panel], bottom: icon.toolbar.panels,
             navigation: icon.navigation, topRight: icon.zoomToolbar.panel },

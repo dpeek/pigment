@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { layoutProperties, layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
 import { fieldFitsClip, containsFieldPoint, scrubNumericValue } from '../src/ui/numeric-field-layout.ts';
 import { layoutLayers } from '../src/editor/layers-layout.ts';
-import { editorPanelViewport, EDITOR_PANEL_GAP } from '../src/editor/panel-layout.ts';
+import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
 import { snapshotMetrics, restoreMetrics, updateMetric } from '../src/ui/metrics.ts';
 import { insetAccordionPanel } from '../src/ui/accordion-layout.ts';
 
 test('frame geometry and Clip content precede Fill, Stroke and Drop shadow on desktop and mobile', () => {
   for (const [width, height] of [[1280, 800], [320, 568]]) {
-    const result = layoutPropertiesPanel(width, height, 0, 5, 'frame');
+    const result = layoutPropertiesPanel(width, height, 0, 'frame');
     assert.deepEqual(result.fields.map(({ property }) => property), ['x', 'y', 'width', 'height', 'rotation', 'cornerRadius']);
     const { fill, stroke, shadow } = result.appearance.sections;
     assert.deepEqual(result.sizing, []);
@@ -20,16 +20,18 @@ test('frame geometry and Clip content precede Fill, Stroke and Drop shadow on de
     assert.equal(rotation.x + rotation.width + 8, radius.x);
     assert.ok(fieldFitsClip(rotation, result.clip) && fieldFitsClip(radius, result.clip));
     assert.equal(radius.y + radius.height + 8, result.clipContent.y);
-    assert.equal(result.clipContent.y + result.clipContent.height + 8, fill.bounds.y);
+    assert.equal(result.clipContent.y + result.clipContent.height + 8, result.layoutTitle.y);
+    assert.deepEqual(result.layoutChoices.map(({ choice }) => choice), ['free', 'row', 'column']);
+    assert.ok(result.layoutChoices.every(({ bounds }) => bounds.y + bounds.height <= fill.bounds.y));
     assert.equal(fill.bounds.y + fill.bounds.height + 8, stroke.bounds.y);
     assert.equal(stroke.bounds.y + stroke.bounds.height + 8, shadow.bounds.y);
-    const bottom = layoutPropertiesPanel(width, height, result.scroll.maximum, 5, 'frame');
+    const bottom = layoutPropertiesPanel(width, height, result.scroll.maximum, 'frame');
     assert.ok(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip));
   }
 });
 
 test('collapsed Properties occupies only the trigger and releases every control and scroll target', () => {
-  const current = layoutPropertiesPanel(1280, 300, 100, 4, 'text', false);
+  const current = layoutPropertiesPanel(1280, 300, 100, 'text', false);
   assert.deepEqual(insetAccordionPanel(current.panel), current.header);
   assert.equal(current.clip.height, 0);
   assert.equal(current.scroll.maximum, 0);
@@ -39,13 +41,14 @@ test('collapsed Properties occupies only the trigger and releases every control 
   assert.deepEqual(current.appearance.sections, {});
 });
 
-test('Properties spans the full trigger width and moves up when Layers collapses', (t) => {
+test('Properties spans its trigger width and has its own toolbar clearance', (t) => {
   const metrics = snapshotMetrics();
   t.after(() => restoreMetrics(metrics));
   updateMetric('controlPaddingXEm', 1.4);
-  const top = layoutPropertiesPanel(1280, 900, 0, 3, 'rect', true, false);
-  const layers = layoutLayers(1280, 900, 3, 0, false);
-  assert.equal(top.panel.y, layers.panel.y + layers.panel.height + EDITOR_PANEL_GAP);
+  const top = layoutPropertiesPanel(1280, 900, 0, 'rect');
+  const { layersViewport, panelViewport } = layoutToolbar(1280, 900);
+  assert.equal(top.panel.y, panelViewport.y);
+  assert.ok(top.panel.x > layersViewport.x + layersViewport.width);
   assert.equal(top.header.y, top.panel.y + 2);
   assert.equal(top.fields[0].row.x, top.header.x);
   assert.equal(top.fields[1].row.x + top.fields[1].row.width, top.header.x + top.header.width);
@@ -54,7 +57,7 @@ test('Properties spans the full trigger width and moves up when Layers collapses
 test('vertical padding on the icon selector moves the property fields below it', (t) => {
   const metrics = snapshotMetrics();
   t.after(() => restoreMetrics(metrics));
-  const inspector = () => layoutPropertiesPanel(1280, 800, 0, 3, 'icon');
+  const inspector = () => layoutPropertiesPanel(1280, 800, 0, 'icon');
   const before = inspector();
   updateMetric('controlPaddingYEm', 1.5);
   const after = inspector();
@@ -64,17 +67,18 @@ test('vertical padding on the icon selector moves the property fields below it',
 });
 
 test('text family and weight sit together above type size and scroll into a short inspector', () => {
-  const top = layoutPropertiesPanel(700, 360, 0, 3, 'text');
-  const current = layoutPropertiesPanel(700, 360, top.fontSelector.y - top.clip.y, 3, 'text');
+  const top = layoutPropertiesPanel(700, 360, 0, 'text');
+  const current = layoutPropertiesPanel(700, 360, top.fontSelector.y - top.clip.y, 'text');
   const weight = current.fields.find((field) => field.property === 'fontWeight');
   const size = current.fields.find((field) => field.property === 'fontSize');
   assert.ok(current.scroll.offset > 0);
   assert.ok(fieldFitsClip(current.fontSelector, current.clip));
   assert.equal(weight.row.y, current.fontSelector.y + current.fontSelector.height + 8);
   assert.equal(size.row.y, weight.row.y + weight.row.height + 8);
-  assert.ok(weight.label.width >= 48 && weight.value.width > 0);
+  assert.equal(weight.label.width, size.label.width);
+  assert.ok(weight.value.width > 0);
   for (const type of ['rect', 'frame', 'icon']) {
-    const other = layoutPropertiesPanel(700, 360, 0, 3, type);
+    const other = layoutPropertiesPanel(700, 360, 0, type);
     assert.equal(other.fontSelector, undefined);
     assert.ok(!other.fields.some((field) => field.property === 'fontWeight'));
   }
@@ -142,7 +146,7 @@ test('scrolling a short properties panel reaches the stroke and shadow fields wi
 
 test('geometry, paints and drop shadow fit the content-sized inspector', () => {
   const result = layoutPropertiesPanel(1280, 900);
-  assert.deepEqual(result.panel, { x: 988, y: 218, width: 276, height: 476 });
+  assert.deepEqual(result.panel, { x: 988, y: 70, width: 276, height: 476 });
   assert.equal(result.scroll.contentHeight, 436);
   assert.deepEqual(result.fields.map((field) => field.row.y - result.panel.y), [38, 38, 78, 78, 118, 118]);
   assert.deepEqual(result.fields.map((field) => field.row.width), [132, 132, 132, 132, 132, 132]);
@@ -166,9 +170,9 @@ test('the floating inspector uses the height between the toolbars and scrolls wh
   const top = layoutPropertiesPanel(1280, 900);
   assert.equal(top.scroll.maximum, 0);
   assert.equal(fieldFitsClip(top.appearance.sections.shadow.blur.row, top.clip), true);
-  const constrained = layoutPropertiesPanel(1280, 720);
-  const bottom = layoutPropertiesPanel(1280, 720, 1e6);
-  assert.deepEqual(constrained.panel, { x: 988, y: 218, width: 276, height: 432 });
+  const constrained = layoutPropertiesPanel(1280, 480);
+  const bottom = layoutPropertiesPanel(1280, 480, 1e6);
+  assert.deepEqual(constrained.panel, layoutToolbar(1280, 480).panelViewport);
   assert.equal(fieldFitsClip(constrained.appearance.sections.shadow.blur.row, constrained.clip), false);
   assert.ok(constrained.scroll.maximum > 0);
   assert.equal(bottom.scroll.offset, constrained.scroll.maximum);
@@ -176,9 +180,12 @@ test('the floating inspector uses the height between the toolbars and scrolls wh
   assert.equal(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip), true);
   const blur = bottom.appearance.sections.shadow.blur.row;
   assert.equal(blur.y + blur.height, bottom.panel.y + bottom.panel.height - 2);
+  const fitsAt = 900 - (layoutToolbar(1280, 900).panelViewport.height - top.panel.height);
+  assert.equal(layoutPropertiesPanel(1280, fitsAt).scroll.track, undefined);
+  assert.equal(layoutPropertiesPanel(1280, fitsAt - 1).scroll.maximum, 1);
 });
 
-test('properties remain below changing layers and scroll through every field after navigation clearance', () => {
+test('properties remain separate from Layers and scroll through every field after navigation clearance', () => {
   const controls = (result) => {
     const { fill, stroke, shadow } = result.appearance.sections;
     return [...result.fields.map(({ row }) => row), fill.toggle, fill.input, fill.opacity.row,
@@ -186,24 +193,23 @@ test('properties remain below changing layers and scroll through every field aft
       shadow.toggle, shadow.input, shadow.opacity.row, shadow.offsetX.row, shadow.offsetY.row, shadow.blur.row];
   };
   for (const width of [320, 1280]) {
-    for (const count of [0, 1, 3, 100]) {
-      for (const availableHeight of [200, 300, 720]) {
-        const height = availableHeight + 2000 - editorPanelViewport(width, 2000).height;
-        const layers = layoutLayers(width, height, count, 0);
-        const top = layoutPropertiesPanel(width, height, 0, count);
-        const bottom = layoutPropertiesPanel(width, height, 1e6, count);
-        const viewport = editorPanelViewport(width, height);
-        assert.equal(layers.panel.y, viewport.y);
-        assert.equal(top.panel.y, layers.panel.y + layers.panel.height + EDITOR_PANEL_GAP);
-        assert.equal(fieldFitsClip(top.fields[0].row, top.clip), true);
-        assert.equal(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip), true);
-        assert.ok(bottom.panel.y + bottom.panel.height <= viewport.y + viewport.height);
-        controls(top).forEach((control, index) => {
-          const revealed = layoutPropertiesPanel(width, height, control.y - top.clip.y, count);
-          assert.equal(fieldFitsClip(controls(revealed)[index], revealed.clip), true,
-            `control ${index} remains usable at ${width}×${height} with ${count} layers`);
-        });
-      }
+    for (const height of [300, 480, 880]) {
+      const layers = layoutLayers(width, height, 100, 0);
+      const top = layoutPropertiesPanel(width, height);
+      const bottom = layoutPropertiesPanel(width, height, 1e6);
+      const chrome = layoutToolbar(width, height);
+      const { panelViewport } = chrome;
+      assert.ok(layers.panel.x + layers.panel.width < top.panel.x);
+      assert.equal(top.panel.y, panelViewport.y);
+      assert.equal(top.scroll.maximum > 0, top.scroll.contentHeight > top.scroll.viewport.height);
+      assert.equal(fieldFitsClip(top.fields[0].row, top.clip), true);
+      assert.equal(fieldFitsClip(bottom.appearance.sections.shadow.blur.row, bottom.clip), true);
+      assert.ok(bottom.panel.y + bottom.panel.height <= panelViewport.y + panelViewport.height);
+      controls(top).forEach((control, index) => {
+        const revealed = layoutPropertiesPanel(width, height, control.y - top.clip.y);
+        assert.equal(fieldFitsClip(controls(revealed)[index], revealed.clip), true,
+          `control ${index} remains usable at ${width}×${height}`);
+      });
     }
   }
 });

@@ -9,6 +9,7 @@ import { screenToWorld } from '../src/core/camera.ts';
 import { themeColor } from '../src/theme.ts';
 import { layerRowBounds, layoutLayers } from '../src/editor/layers-layout.ts';
 import { layoutPropertiesPanel } from '../src/editor/properties-layout.ts';
+import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
 import { getNodeProperty } from '../src/editor/properties.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
 import { findNode, resolveScene } from '../src/editor/scene-tree.ts';
@@ -222,7 +223,7 @@ test('Layers and Properties disclosures independently reflow their content and p
   assert.equal(layerContent.hidden, true);
   assert.equal(document.activeElement, layers);
   assert.equal(overlayRect('ui-layer-a'), undefined);
-  assert.ok(overlayRect('ui-properties-panel').y < expandedY);
+  assert.equal(overlayRect('ui-properties-panel').y, expandedY);
   assert.equal(width.hidden, false);
   assert.equal(surface.dataset.selectedId, 'a');
   assert.equal(element('editor-undo').disabled, true);
@@ -250,13 +251,13 @@ test('Layers and Properties disclosures independently reflow their content and p
   assert.equal(findNode(editor.scene, 'b').width, 150);
 });
 
-test('collapsing Layers makes space for Arrange while multiple layers are selected', (t) => {
+test('Arrange holds its position when Layers collapses', (t) => {
   const { select, surface, element, overlayRect } = dragFixture(t, 'ab');
   select('a'); select('b', true);
   const expandedY = overlayRect('ui-arrangement-panel').y;
   const layers = element('editor-layers-trigger');
   emit(layers, 'click');
-  assert.ok(overlayRect('ui-arrangement-panel').y < expandedY);
+  assert.equal(overlayRect('ui-arrangement-panel').y, expandedY);
   assert.equal(element('editor-properties').hidden, true);
   assert.equal(overlayRect('ui-properties-panel'), undefined);
   assert.equal(surface.dataset.selectedCount, '2');
@@ -277,7 +278,7 @@ test('phone inspector triggers stay fixed while their labelled popovers switch a
     const bounds = rail[name];
     assert.equal(trigger(name).attributes.get('aria-expanded'), 'false');
     assert.equal(bounds.width, bounds.height);
-    assert.equal(bounds.x + bounds.width, 382);
+    assert.equal(name === 'layers' ? bounds.x : bounds.x + bounds.width, name === 'layers' ? 8 : 382);
     assert.equal(parseFloat(trigger(name).style.left), bounds.x + 2);
     assert.equal(parseFloat(trigger(name).style.width), bounds.width - 4);
   }
@@ -316,6 +317,7 @@ test('phone inspector triggers stay fixed while their labelled popovers switch a
   assert.equal(popover('properties'), undefined);
   assert.equal(trigger('properties').attributes.get('aria-expanded'), 'false');
   assert.ok(popover('layers'));
+  assert.ok(popover('layers').x >= rail.layers.x + rail.layers.width + 8);
   for (const row of element('editor-layers').children) emit(row, 'click', { metaKey: true });
   assert.equal(surface.dataset.selectedCount, '2');
   assert.deepEqual(box(panel('arrangement')), rail.properties);
@@ -328,7 +330,7 @@ test('phone inspector triggers stay fixed while their labelled popovers switch a
   assert.equal(popover('arrangement'), undefined);
   emit(trigger('arrangement'), 'click');
   surface.clientWidth = 560;
-  assert.equal(panel('layers').width, 276);
+  assert.equal(panel('layers').width, layoutToolbar(560, surface.clientHeight).layersViewport.width);
   assert.equal(trigger('layers').attributes.get('aria-expanded'), 'true');
   surface.clientWidth = 559;
   assert.equal(panel('layers').width, panel('layers').height);
@@ -400,7 +402,9 @@ test('phone inspector popovers clear the selection and history tools as the righ
   function checkClearance(name) {
     const column = rightColumn(), popup = rect(`editor-${name}-trigger-popover`);
     assert.equal(popup.width, 276);
-    assert.ok(popup.y + popup.height + 8 <= column.y);
+    assert.ok(popup.x + popup.width + 8 <= column.x);
+    const modes = rect('ui-toolbar');
+    assert.ok(popup.y + popup.height + 8 <= modes.y);
     assert.equal(column.y + column.height, initial.y + initial.height);
   }
   checkClearance('layers');
@@ -662,7 +666,7 @@ test('an empty document previews gradient-stop and solid background edits as one
   assert.deepEqual(editor.scene.background, solid);
 });
 
-test('Layers moves the detail header, its native hit area, and Arrange with the visible tree', (t) => {
+test('Layers animates independently of the detail heading, native hit area, and Arrange', (t) => {
   let now = 0;
   const motion = createMotion(() => {}, () => now);
   const { select, element, overlayRect } = dragFixture(t, 'abcdef', false, motion);
@@ -677,8 +681,8 @@ test('Layers moves the detail header, its native hit area, and Arrange with the 
   const mid = panel().height;
   assert.ok(mid > closed && mid < open);
   const next = overlayRect('ui-properties-panel').y;
-  assert.equal(next, top - (open - mid));
-  assert.equal(properties.style.top, `${next + 2}px`);
+  assert.equal(next, top);
+  assert.equal(properties.style.top, `${top + 2}px`);
   assert.ok(overlayRect('ui-layer-f'));
   assert.equal(overlayRect('ui-layer-a'), undefined, 'fully concealed rows leave the paint list');
   emit(layers, 'click');
@@ -688,7 +692,7 @@ test('Layers moves the detail header, its native hit area, and Arrange with the 
   select('b', true);
   emit(layers, 'click');
   motion.sample(now += 30);
-  assert.equal(overlayRect('ui-arrangement-panel').y, next);
+  assert.equal(overlayRect('ui-arrangement-panel').y, top);
 });
 
 test('Properties clips full-size fields through collapse and gates pointer hits during the reveal', (t) => {
@@ -763,7 +767,7 @@ test('each floating accordion has one rounded surface and its selection mask fol
       for (const key of ['rx', 'ry']) assert.equal(masked[0].attributes.get(key), String(panel.cornerRadius));
     }
     const layers = overlayRect('ui-layers-panel'), properties = overlayRect('ui-properties-panel');
-    const gap = { x: layers.x + 20, y: (layers.y + layers.height + properties.y) / 2 };
+    const gap = { x: (layers.x + layers.width + properties.x) / 2, y: layers.y + 20 };
     assert.equal(occluders.children.some((node) => {
       const number = (key) => Number(node.attributes.get(key));
       return gap.x >= number('x') && gap.x < number('x') + number('width')
@@ -1350,7 +1354,8 @@ test('Arrange keeps fixed inspector icons centered with room inside narrow contr
 });
 
 test('pointer ordering uses available selection toolbar actions and updates canvas picking', (t) => {
-  const { editor, surface, element, pointer, key } = setup(t, orderingShapes('abc'));
+  const shapes = orderingShapes('abc').map((node) => ({ ...node, x: node.x + 300 }));
+  const { editor, surface, element, pointer, key } = setup(t, shapes);
   const commands = ['send-to-back', 'send-backward', 'bring-forward', 'bring-to-front'];
   const overlayRect = (id) => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === id);
   function available(action, expected) {
@@ -1384,7 +1389,7 @@ test('pointer ordering uses available selection toolbar actions and updates canv
   available('bring-forward', true);
   available('bring-to-front', true);
   assert.deepEqual(editor.camera, camera);
-  pointer('pointerdown', 200, 160); pointer('pointerup', 200, 160);
+  pointer('pointerdown', 500, 160); pointer('pointerup', 500, 160);
   assert.equal(surface.dataset.selectedId, 'b', 'canvas picking follows the reordered painter stack');
   key('keydown', 'z', { ctrlKey: true });
   assert.deepEqual(editor.scene.children.map((node) => node.id), ['a', 'b', 'c']);
@@ -1532,7 +1537,7 @@ test('the custom icon menu owns pointer and wheel input, cancels locally, and cl
   const chooser = element('editor-icon-source');
   const icon = structuredClone(editor.scene.children.at(-1));
   const camera = { ...editor.camera };
-  const field = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 2, 'icon').iconSelector;
+  const field = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 'icon').iconSelector;
   pointer('pointerdown', field.x + field.width / 2, field.y + field.height / 2);
   pointer('pointerup', field.x + field.width / 2, field.y + field.height / 2);
   assert.equal(chooser.attributes.get('aria-expanded'), 'true');
@@ -1581,7 +1586,7 @@ test('numeric scrubs keep capture and their final sample when crossing the icon 
   const { editor, surface, element, key, pointer } = setup(t);
   key('keydown', 'i'); pointer('pointerdown', 350, 200); pointer('pointerup', 350, 200);
   const initial = structuredClone(editor.scene.children.at(-1));
-  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 2, 'icon');
+  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 'icon');
   const selectorY = layout.iconSelector.y + layout.iconSelector.height / 2;
   const position = layout.fields.find((field) => field.property === 'x').label;
   const startX = position.x + position.width / 2, startY = position.y + position.height / 2;
@@ -2048,7 +2053,7 @@ test('floating panel surfaces keep selection, drawing and camera gestures out of
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
   assert.equal(surface.dataset.selectedId, 'shape');
   const layers = layoutLayers(1280, 720, 1, 0).panel;
-  const properties = layoutPropertiesPanel(1280, 720, 0, 1).panel;
+  const properties = layoutPropertiesPanel(1280, 720).panel;
   const positions = [[layers.x + 20, layers.y + layers.height - 2],
     [properties.x + 20, properties.y + properties.height - 2]];
   for (const [x, y] of positions) {
@@ -2074,7 +2079,7 @@ test('the gap and exterior insets of floating panels remain usable canvas', (t) 
   const { editor, surface, pointer, key, wheel, select, overlayRect } = dragFixture(t, 'a');
   select('a');
   const layers = overlayRect('ui-layers-panel'), properties = overlayRect('ui-properties-panel');
-  const gap = [layers.x + 20, (layers.y + layers.height + properties.y) / 2];
+  const gap = [(layers.x + layers.width + properties.x) / 2, layers.y + 20];
   pointer('pointerdown', ...gap); pointer('pointerup', ...gap);
   assert.equal(surface.dataset.selectedCount, '0', 'the space between panels accepts canvas selection');
   select('a');
@@ -2093,8 +2098,8 @@ test('the gap and exterior insets of floating panels remain usable canvas', (t) 
 
   const count = editor.scene.children.length;
   key('keydown', 'r');
-  pointer('pointerdown', layers.x - 4, 200);
-  pointer('pointermove', layers.x - 44, 160); pointer('pointerup', layers.x - 44, 160);
+  pointer('pointerdown', layers.x - 3, 200);
+  pointer('pointermove', layers.x - 12, 160); pointer('pointerup', layers.x - 12, 160);
   assert.equal(editor.scene.children.length, count + 1, 'the inset beside the floating stack accepts drawing');
   assert.equal(surface.captures.size, 0);
 });
@@ -2103,7 +2108,7 @@ test('focusing Properties controls reveals clipped geometry and appearance rows 
   const { editor, surface, element, select, overlayRect } = dragFixture(t, 'a');
   surface.clientHeight = 350;
   select('a');
-  const { clip } = layoutPropertiesPanel(1280, 350, 0, 1);
+  const { clip } = layoutPropertiesPanel(1280, 350);
   function focusRow(id) {
     const control = element(id);
     assert.ok(!control.hidden && !control.disabled);
@@ -2135,7 +2140,7 @@ test('floating native fields and layer selection use the same live stack bounds'
   const { editor, surface, element, pointer, key } = setup(t);
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
   for (let count = 1; count <= 4; count++) {
-    const layout = layoutPropertiesPanel(1280, 720, 0, count);
+    const layout = layoutPropertiesPanel(1280, 720);
     const width = layout.fields.find((field) => field.property === 'width');
     const input = element('editor-property-width');
     assert.equal(input.style['--numeric-top'], `${width.value.y}px`);
@@ -2281,7 +2286,8 @@ test('a selected text layer exposes its own family choices and editable variable
   assert.equal(family.attributes.get('aria-label'), 'Font family');
   assert.equal(family.value, 'katagami-sans');
   assert.equal(weight.value, '400');
-  assert.equal(element('editor-property-fontFamily-listbox').children.length, 6);
+  assert.deepEqual(element('editor-property-fontFamily-listbox').children.map(({ textContent }) => textContent),
+    ['Katagami Sans', 'Katagami Serif', 'Katagami Mono']);
   surface.clientHeight = 410; void editor.overlay;
   family.focus(); emit(family, 'click'); key('keydown', 'ArrowDown');
   key('keydown', 'Escape');
@@ -2297,7 +2303,7 @@ test('a selected text layer exposes its own family choices and editable variable
   assert.equal(weight.attributes.get('aria-invalid'), 'true');
   emit(weight, 'keydown', { key: 'Escape' }); assert.equal(weight.value, '400');
   weight.focus(); weight.value = '583.25'; emit(weight, 'input'); emit(weight, 'keydown', { key: 'Enter' });
-  assert.equal(weight.value, '583.25'); assert.equal(selected().fontWeight, 583.25);
+  assert.equal(weight.value, '583'); assert.equal(selected().fontWeight, 583.25);
   const layer = element('editor-layers').children.find((entry) => entry.dataset.layerId === 'shape');
   emit(layer, 'click'); assert.equal(family.hidden, true); assert.equal(weight.hidden, true);
 });
@@ -2342,7 +2348,7 @@ test('line height previews, scrubs, and returns to automatic spacing through the
   assert.equal(layer().lineHeight, undefined);
   assert.equal(layer().height, 36 * 0.7 + 2 * (36 * 1.2));
 
-  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 2, 'text');
+  const layout = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 'text');
   const { label } = layout.fields.find(({ property }) => property === 'lineHeight');
   const x = label.x + label.width / 2, y = label.y + label.height / 2;
   pointer('pointerdown', x, y); pointer('pointermove', x + 5, y); pointer('pointerup', x + 8, y);
@@ -2372,25 +2378,25 @@ test('line height previews, scrubs, and returns to automatic spacing through the
 test('picking and dragging zoomed text respects a rectangle above it', (t) => {
   const { editor, key, pointer, surface, wheel } = setup(t);
   key('keydown', 't');
-  pointer('pointerdown', 150, 130); pointer('pointerup', 150, 130);
+  pointer('pointerdown', 450, 130); pointer('pointerup', 450, 130);
   const input = document.activeElement;
   input.value = 'Layer order'; emit(input, 'input'); emit(input, 'keydown', { key: 'Enter', ctrlKey: true });
   const textId = editor.scene.children.at(-1).id;
   key('keydown', 'r');
-  pointer('pointerdown', 215, 110); pointer('pointerup', 300, 195);
+  pointer('pointerdown', 515, 110); pointer('pointerup', 600, 195);
   const topId = editor.scene.children.at(-1).id;
   key('keydown', 'Escape');
-  wheel(150, 130, { ctrlKey: true, deltaY: -220 });
+  wheel(450, 130, { ctrlKey: true, deltaY: -220 });
   const position = (x, y) => [editor.camera.x + x * editor.camera.zoom, editor.camera.y + y * editor.camera.zoom];
-  pointer('pointerdown', ...position(240, 145)); pointer('pointerup', ...position(240, 145));
+  pointer('pointerdown', ...position(540, 145)); pointer('pointerup', ...position(540, 145));
   assert.equal(surface.dataset.selectedId, topId);
   key('keydown', 'Escape');
   const text = editor.scene.children[1];
   const middleY = text.y + text.height / 2;
-  pointer('pointerdown', ...position(170, middleY)); pointer('pointerup', ...position(170, middleY));
+  pointer('pointerdown', ...position(470, middleY)); pointer('pointerup', ...position(470, middleY));
   assert.equal(surface.dataset.selectedId, textId);
-  pointer('pointerdown', ...position(170, middleY));
-  pointer('pointerup', ...position(195, middleY + 20), { altKey: true });
+  pointer('pointerdown', ...position(470, middleY));
+  pointer('pointerup', ...position(495, middleY + 20), { altKey: true });
   const transform = editor.scene.children[1].transform;
   assert.ok(Math.abs(transform.tx - 25) < 1e-9 && Math.abs(transform.ty - 20) < 1e-9);
   key('keydown', 'z', { metaKey: true });
@@ -2457,7 +2463,7 @@ test('handles, sizing buttons and dimension fields share text box modes and undo
   assert.deepEqual([last().sizing, last().width, last().height], ['auto-height', 100, original.height]);
   assert.equal(element('editor-text-sizing-auto-height').checked, true);
   const choose = (mode) => {
-    const { bounds } = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 2, 'text').sizing.find((item) => item.mode === mode);
+    const { bounds } = layoutPropertiesPanel(surface.clientWidth, surface.clientHeight, 0, 'text').sizing.find((item) => item.mode === mode);
     const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
     pointer('pointerdown', x, y); pointer('pointerup', x, y);
   };
@@ -2573,6 +2579,69 @@ test('a frame remembers its radius and records one history step for each checkbo
   select('a');
   assert.equal(clip.hidden, true);
   assert.equal(clip.disabled, true);
+});
+
+test('frame layout choices, gap edits and child sizing reflow the canvas and undo together with their geometry', (t) => {
+  const first = { type: 'rect', id: 'first-stack-child', x: 12, y: 15, width: 20, height: 10 };
+  const last = { ...first, id: 'last-stack-child', x: 50 };
+  const frame = { type: 'frame', id: 'test-stack', x: 100, y: 100, width: 120, height: 80, children: [first, last] };
+  const { editor, element, key } = setup(t, [frame]);
+  const root = () => editor.scene.children[0];
+  const select = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
+  const choose = (choice) => {
+    const radio = element(`editor-layout-${choice}`);
+    assert.equal(radio.disabled, false, choice);
+    radio.checked = true;
+    emit(radio, 'change');
+  };
+  const edit = (property, value) => {
+    const field = element(`editor-property-${property}`);
+    assert.equal(field.disabled, false, property);
+    field.focus(); field.value = String(value); emit(field, 'input'); emit(field, 'keydown', { key: 'Enter' });
+  };
+  const origins = () => root().children.map((child) => getRectCorners(child).nw);
+
+  select(frame.id);
+  choose('row');
+  edit('gap', 5);
+  edit('paddingX', 5);
+  choose('center');
+  assert.deepEqual(origins(), [{ x: 105, y: 135 }, { x: 130, y: 135 }]);
+
+  select(first.id);
+  assert.equal(element('editor-property-x').disabled, true);
+  const fill = element('editor-layout-fill');
+  fill.checked = true;
+  emit(fill, 'change');
+  assert.equal(root().children[0].width, 85);
+  assert.equal(origins()[1].x, 195);
+  assert.equal(element('editor-property-width').disabled, true);
+  assert.equal(element('editor-property-height').disabled, false);
+  key('keydown', 'ArrowRight');
+  assert.equal(origins()[0].x, 105);
+
+  select(frame.id);
+  edit('width', 100);
+  assert.equal(root().children[0].width, 65);
+  assert.equal(origins()[1].x, 175);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(root().width, 120);
+  assert.equal(root().children[0].width, 85);
+
+  choose('column');
+  assert.equal(root().children[0].height, 65);
+  assert.equal(origins()[1].y, 170);
+  const stacked = origins();
+  choose('free');
+  assert.deepEqual(origins(), stacked);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(root().layout.direction, 'column');
+  assert.deepEqual(origins(), stacked);
+
+  select(first.id);
+  key('keydown', ']', { metaKey: true });
+  assert.deepEqual(root().children.map(({ id }) => id), [last.id, first.id]);
+  assert.deepEqual(origins().map(({ y }) => y), [100, 115]);
 });
 
 test('frame stroke and shadow edits round trip in history independently of children', (t) => {
@@ -3041,10 +3110,11 @@ test('F2 reveals a selected child inside a collapsed frame and positions the inp
   assert.ok(parseFloat(input.style.top) >= current.y);
   assert.ok(parseFloat(input.style.top) + parseFloat(input.style.height) <= current.y + current.height);
   assert.ok(parseFloat(input.style.left) + parseFloat(input.style.width) <= current.x + current.width);
-  const top = input.style.top;
-  surface.clientWidth = 960;
+  const { top, left, width } = input.style;
+  surface.clientWidth = 620;
   void editor.overlay;
-  assert.ok(parseFloat(input.style.left) < current.x, 'resize follows the sidebar position');
+  assert.equal(input.style.left, left, 'the position stays anchored on the left');
+  assert.ok(parseFloat(input.style.width) < parseFloat(width), 'the field follows the narrower panel');
   assert.equal(input.style.top, top);
   renameKey(input, 'Escape');
 });

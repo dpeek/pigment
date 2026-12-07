@@ -6,7 +6,7 @@ import { metricsRevision } from '../ui/metrics.ts';
 import { scrollToReveal } from '../ui/scroll-container.ts';
 import { measureSelectWidth } from '../ui/select.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
-import { measureText } from '../ui/text.ts';
+import { measureText, uiLabelMetricsRevision } from '../ui/text.ts';
 import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { createSelectPreviewFields, SELECT_PREVIEW_OPTIONS } from './select-preview-fields.ts';
@@ -56,7 +56,7 @@ export function createSelectPreview(surface: HTMLElement, viewportBounds: () => 
 
   function currentLayout() {
     const viewport = container.viewport(viewportBounds());
-    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision].join(',');
+    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision, uiLabelMetricsRevision].join(',');
     const x = scroller.scrollLeft, y = scroller.scrollTop;
     const key = [viewport.x, viewport.y, viewport.width, viewport.height, x, y, revision, active].join(',');
     if (matrix && lastKey === key) return matrix;

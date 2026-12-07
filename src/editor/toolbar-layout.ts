@@ -2,7 +2,9 @@ import type { Point, Rect } from '../core/geometry.ts';
 import type { IconId } from '../icons/index.ts';
 import { pickActionToolbarButton } from '../ui/action-toolbar-layout.ts';
 import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } from '../ui/action-toolbar-layout.ts';
-import { layoutEditorActionToolbars } from './top-chrome-layout.ts';
+import { isCompactAccordionViewport, accordionHeaderHeight, ACCORDION_PANEL_INSET } from '../ui/accordion-layout.ts';
+import { inspectorLabelStyle } from '../ui/typography.ts';
+import { EDITOR_PANEL_GAP, layoutEditorActionToolbars } from './top-chrome-layout.ts';
 import { isOrderingAction, LAYER_ORDER_ACTIONS, LAYER_ORDER_LABELS, layerOrderShortcut } from './ordering.ts';
 import type { OrderingAction } from './ordering.ts';
 export { containsPoint } from '../ui/action-toolbar-layout.ts';
@@ -12,9 +14,13 @@ export type EditorTool = keyof typeof TOOL_SHORTCUTS;
 const TOOLS = Object.keys(TOOL_SHORTCUTS) as EditorTool[];
 export type ToolbarAction = EditorTool | OrderingAction | 'frameSelection' | 'unframeSelection' | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
-export type ToolbarLayout = Omit<ActionToolbarLayout<ToolbarAction>, 'buttons' | 'panels'> & {
-  buttons: ToolbarButton[];
+export type EditorSidebarBounds = {
+  layersViewport: Rect;
   panelViewport: Rect;
+  popoverViewport?: Rect;
+};
+export type ToolbarLayout = Omit<ActionToolbarLayout<ToolbarAction>, 'buttons' | 'panels'> & EditorSidebarBounds & {
+  buttons: ToolbarButton[];
   panels: readonly [ActionToolbarLayout<ToolbarAction>['panel'], ActionToolbarLayout<ToolbarAction>['panel']];
 };
 export type ToolbarAvailability = {
@@ -48,8 +54,32 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
     ...(ordering.length ? [{ actions: ordering, gapBefore: selection.length ? 8 : 0 }] : []),
     { actions: history, gapBefore: selection.length || ordering.length ? 8 : 0 },
   ];
-  const { toolbar, panelViewport } = layoutEditorActionToolbars(viewportWidth, viewportHeight, [{ actions: TOOLS, gapBefore: 0 }], actions);
-  return { ...toolbar, panelViewport, buttons: toolbar.buttons.map((button) => ({
+  const { toolbar, panelViewport: right, navigation, toolbarFrame, zoomBounds } = layoutEditorActionToolbars(
+    viewportWidth, viewportHeight, [{ actions: TOOLS, gapBefore: 0 }], actions);
+  const [modes, actionPanel] = toolbar.panels;
+  const gap = EDITOR_PANEL_GAP;
+  const compact = isCompactAccordionViewport(viewportWidth);
+  const header = accordionHeaderHeight(inspectorLabelStyle) + 2 * ACCORDION_PANEL_INSET;
+  // Leave room to work on the canvas between two expanded panels on tablets.
+  const panelWidth = compact ? Math.min(header, toolbarFrame.width / 2)
+    : Math.min(right.width, Math.max(0, (toolbarFrame.width - 160) / 2));
+  const outerRight = right.x + right.width;
+  const panelViewport = { ...right, x: outerRight - panelWidth, width: panelWidth };
+  const zoomClearance = compact && zoomBounds.x < toolbarFrame.x + panelWidth + gap ? right.y : 0;
+  const y = Math.min(modes.y, Math.max(navigation.y + navigation.height + gap, zoomClearance));
+  const bottom = Math.max(y, modes.y - gap);
+  const layersViewport = { x: toolbarFrame.x, y, width: panelWidth, height: bottom - y };
+  let popoverViewport: Rect | undefined;
+  if (compact) {
+    // The two icon triggers and vertical actions stay reachable beside either popover.
+    const leftInset = Math.min(header, layersViewport.width, layersViewport.height);
+    const rightInset = Math.max(Math.min(header, panelViewport.width, panelViewport.height), actionPanel.width);
+    const x = layersViewport.x + leftInset + gap;
+    const top = Math.max(layersViewport.y, panelViewport.y);
+    const end = outerRight - rightInset - gap;
+    popoverViewport = { x: Math.min(x, outerRight), y: top, width: Math.max(0, end - x), height: Math.max(0, bottom - top) };
+  }
+  return { ...toolbar, layersViewport, panelViewport, popoverViewport, buttons: toolbar.buttons.map((button) => ({
     ...button, icon: toolbarIcon(button.action), label: LABELS[button.action],
   })) };
 }

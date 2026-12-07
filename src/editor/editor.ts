@@ -7,8 +7,10 @@ import type { Motion } from '../core/motion';
 import { createZoomMotion, nextZoomLevel } from '../core/zoom-motion.ts';
 import { createPinchZoom } from '../ui/pinch-zoom';
 import type { FrameClock } from '../core/frame-clock';
-import type { Scene, SceneNode, TextNode, TextSizing } from '../scene';
-import { isBoxNode } from '../scene';
+import type { FrameLayout, FrameLayoutMode, Scene, SceneNode, TextNode, TextSizing } from '../scene';
+import { FRAME_LAYOUT_MODES, STACK_ALIGNMENTS, isBoxNode } from '../scene';
+import { reflowScene, stackChildGeometry } from '../frame-layout';
+import type { StackChildGeometry } from '../frame-layout';
 import type { IconId } from '../icons';
 import { isFontFamily, normalizeFontWeight, resolveFontFamily } from '../font';
 import type { FontFamilyId } from '../font';
@@ -25,7 +27,7 @@ import { createIconNode, createRectNode, createTextNode, duplicateNode, getDrawB
 import { createEditorView } from './view';
 import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
-import { getNodeProperty, isValidPropertyValue, setNodeProperty } from './properties';
+import { getNodeProperty, isFrameLayoutProperty, isStackPropertyLocked, isValidPropertyValue, setNodeProperty } from './properties';
 import type { NodeProperty, PropertyValue } from './properties';
 import { isPaintEnabled, isValidAppearanceChange, setAppearance, setBackgroundPaint } from './appearance';
 import type { AppearanceChange } from './appearance';
@@ -97,7 +99,8 @@ function refreshNodeBounds(node: SceneNode): SceneNode {
 export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, options: EditorOptions = {}): Editor {
   const initial = structuredClone(initialScene);
   initial.children = mapNodes(initial.children, (node) => node.type === 'text' ? sizeTextNode(node) : node);
-  let scene = structuredClone(initial);
+  let scene = reflowScene(structuredClone(initial));
+  let laidOutScene = scene;
   let selectedIds: string[] = [];
   // A first touch may select a different layer before a second touch starts zooming.
   let selectionBeforeTouch = selectedIds;
@@ -129,6 +132,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, importFillImage, endPropertyEdit,
     beginBackgroundEdit, previewBackgroundEdit,
     previewText, endTextEdit, setTextSizing, setFrameClipContent, setFontFamily, setIcon,
+    setFrameLayoutMode, setFrameLayoutAlignment, setStackFill,
   }, options);
   const { surface } = view;
 
@@ -147,6 +151,21 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
 
   function selectedNodes(): SceneNode[] {
     return selectionRoots(scene, selectedIds).map((entry) => entry.world);
+  }
+
+  function parentStack(parentId: string | null | undefined): FrameLayout | undefined {
+    const parent = parentId ? findNode(scene, parentId) : undefined;
+    return parent?.type === 'frame' ? parent.layout : undefined;
+  }
+
+  function movableSelection(): SceneNode[] {
+    return selectionRoots(scene, selectedIds).filter(({ parentId }) => !parentStack(parentId)).map(({ world }) => world);
+  }
+
+  function stackGeometry(id: string): StackChildGeometry | undefined {
+    const entry = resolveScene(scene).find(({ node }) => node.id === id);
+    const stack = parentStack(entry?.parentId);
+    return stack && entry ? stackChildGeometry(entry.node, stack) : undefined;
   }
 
   function syncScope(): void {
@@ -197,8 +216,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     }
     const node = selectedNode();
     const worldHover = hoverPoint ? screenToWorld(camera, hoverPoint) : null;
-    const handle = node && worldHover ? pickCornerHandle(node, worldHover, camera.zoom) : undefined;
-    const edge = !handle && node && worldHover ? pickResizeEdge(node, worldHover, camera.zoom) : undefined;
+    const stack = node && stackGeometry(node.id);
+    const hasHandles = node && !stack?.fillDimension && !stack?.stretchDimension;
+    const handle = hasHandles && worldHover ? pickCornerHandle(node, worldHover, camera.zoom) : undefined;
+    const edge = !handle && hasHandles && worldHover ? pickResizeEdge(node, worldHover, camera.zoom) : undefined;
     if (gesture) {
       surface.style.cursor = gesture.kind === 'rotate' ? 'var(--rotation-cursor)'
         : gesture.kind === 'resize' ? resizeCursor(node ?? gesture.original, gesture.edge ?? gesture.corner!) : 'grabbing';
@@ -209,19 +230,23 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     } else if (textEdit && document.activeElement?.matches('textarea:hover')) {
       surface.style.cursor = 'text';
     } else {
-      surface.style.cursor = worldHover && pickCanvasNode(worldHover) ? 'move' : 'default';
+      const hovered = worldHover && pickCanvasNode(worldHover);
+      surface.style.cursor = hovered && !stackGeometry(hovered.id) ? 'move' : 'default';
     }
   }
 
   function publish(invalidate = true): void {
+    if (scene !== laidOutScene) scene = laidOutScene = reflowScene(scene);
     if (scopeId && findNode(scene, scopeId)?.type !== 'frame') scopeId = null;
     const siblings = siblingSelection(scene, selectedIds);
+    const roots = selectionRoots(scene, selectedIds);
     view.update(scene, selectedIds, {
       active,
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
       hasSelection: selectedIds.length > 0,
-      selectionCount: selectedNodes().length,
+      selectionCount: roots.length,
+      arrangementLocked: roots.length > 1 && roots.some(({ parentId }) => !!parentStack(parentId)),
       ordering: getOrderingAvailability(siblings?.nodes ?? [], siblings?.selected.map((entry) => entry.node.id) ?? []),
       canFrameSelection: canFrameSelection(scene, selectedIds),
       canUnframeSelection: canUnframeSelection(scene, selectedIds),
@@ -292,7 +317,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
         || original.fontFamily !== current.fontFamily || original.fontWeight !== current.fontWeight
         || (original.sizing ?? 'auto-width') !== (current.sizing ?? 'auto-width');
     }
-    return (original.type === 'frame' && current.type === 'frame' && !!original.clipContent !== !!current.clipContent)
+    return (original.type === 'frame' && current.type === 'frame'
+      && (!!original.clipContent !== !!current.clipContent || JSON.stringify(original.layout) !== JSON.stringify(current.layout)))
+      || (isBoxNode(original) && isBoxNode(current) && !!original.layoutFill !== !!current.layoutFill)
       || Math.abs((original.cornerRadius ?? 0) - (current.cornerRadius ?? 0)) > 1e-9
       || JSON.stringify(original.stroke) !== JSON.stringify(current.stroke)
       || JSON.stringify(original.dropShadow) !== JSON.stringify(current.dropShadow)
@@ -352,6 +379,42 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (node?.type !== 'frame' || (node.clipContent ?? false) === enabled) return;
     record(snapshot());
     replaceNode({ ...node, clipContent: enabled });
+    publish();
+  }
+
+  function setFrameLayoutMode(mode: FrameLayoutMode): void {
+    if (!active || tool !== 'select' || gesture || pan || marquee || !FRAME_LAYOUT_MODES.includes(mode)) return;
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (node?.type !== 'frame' || (node.layout?.direction ?? 'free') === mode) return;
+    record(snapshot());
+    const next = { ...node };
+    if (mode === 'free') delete next.layout;
+    else next.layout = { gap: 8, ...node.layout, direction: mode };
+    replaceNode(next);
+    publish();
+  }
+
+  function setFrameLayoutAlignment(align: NonNullable<FrameLayout['align']>): void {
+    if (!active || tool !== 'select' || gesture || pan || marquee || !STACK_ALIGNMENTS.includes(align)) return;
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (node?.type !== 'frame' || !node.layout || (node.layout.align ?? 'start') === align) return;
+    record(snapshot());
+    replaceNode({ ...node, layout: { ...node.layout, align } });
+    publish();
+  }
+
+  function setStackFill(enabled: boolean): void {
+    if (!active || tool !== 'select' || gesture || pan || marquee) return;
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (!isBoxNode(node) || !stackGeometry(node.id) || !!node.layoutFill === enabled) return;
+    record(snapshot());
+    const next = { ...node };
+    if (enabled) next.layoutFill = true;
+    else delete next.layoutFill;
+    replaceNode(next);
     publish();
   }
 
@@ -437,7 +500,9 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (gesture || pan || marquee) return false;
     endPropertyEdit(true);
     const node = selectedNode();
-    if (!node || (property === 'fontWeight' && node.type !== 'text')) return false;
+    if (!node || (property === 'fontWeight' && node.type !== 'text')
+      || (isFrameLayoutProperty(property) && (node.type !== 'frame' || !node.layout))
+      || isStackPropertyLocked(stackGeometry(node.id), property)) return false;
     stopZoom();
     propertyEdit = {
       id: nextPropertyEditId++, kind: 'geometry', property,
@@ -668,6 +733,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (gesture || pan || marquee || tool !== 'select') return;
     endPropertyEdit(true);
     const nodes = selectedNodes();
+    if (movableSelection().length !== nodes.length) return;
     const arranged = arrangeNodes(nodes, action);
     if (!arranged.some((node, index) => nodeChanged(nodes[index], node))) return;
     record(snapshot());
@@ -1079,8 +1145,10 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     }
     let node = selectedNode();
     // Existing transform handles keep Shift's resize/rotation constraints.
-    const handle = node ? pickCornerHandle(node, point, camera.zoom) : undefined;
-    const edge = !handle && node ? pickResizeEdge(node, point, camera.zoom) : undefined;
+    const stack = node && stackGeometry(node.id);
+    const handleNode = node && !stack?.fillDimension && !stack?.stretchDimension ? node : undefined;
+    const handle = handleNode ? pickCornerHandle(handleNode, point, camera.zoom) : undefined;
+    const edge = !handle && handleNode ? pickResizeEdge(handleNode, point, camera.zoom) : undefined;
     let kind: Gesture['kind'] = 'move';
     let corner: Corner | undefined;
     let grabOffset = { x: 0, y: 0 };
@@ -1117,7 +1185,8 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       } else if (!selectedIds.includes(node.id)) selectedIds = [node.id];
     }
     if (node) {
-      const originals = structuredClone(kind === 'move' ? selectedNodes() : [node]);
+      const originals = structuredClone(kind === 'move' ? movableSelection() : [node]);
+      if (!originals.length || (kind === 'move' && stackGeometry(node.id))) { publish(); return; }
       gesture = {
         kind, pointerId: event.pointerId, start: point,
         original: structuredClone(node),
@@ -1351,7 +1420,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       beginTextEdit(node);
       return;
     }
-    const nodes = selectedNodes();
+    const nodes = movableSelection();
     if (!nodes.length) return;
     const steps: Record<string, Point> = {
       ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },

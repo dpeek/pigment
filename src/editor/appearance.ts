@@ -79,7 +79,6 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
     case 'enabled': return typeof change.enabled === 'boolean';
     case 'color': return validPaintChange(change) && (change.target !== 'shadow' || change.stop === 0);
     case 'paintMode': return validPaintChange(change) && ['fill', 'stroke'].includes(change.target);
-    case 'glassProfile':
     case 'glassSetting': return ['fill', 'stroke'].includes(change.target) && isValidGlassPaintChange(change);
     case 'imageSource': return change.target === 'fill' && typeof change.assetId === 'string' && change.assetId.trim().length > 0;
     case 'imageFit': return change.target === 'fill' && (change.fit === 'cover' || change.fit === 'contain');
@@ -99,15 +98,14 @@ function replacePaint(node: BoxNode, target: PaintTarget, paint: Paint): BoxNode
     : { ...node, stroke: { ...node.stroke!, paint } };
 }
 
-function editPaint(paint: Paint, change: PaintPickerChange, alternate: RectFill | undefined, size: Pick<Rect, 'width' | 'height'>, allowLens = false): Paint {
-  if (change.kind === 'glassProfile' || change.kind === 'glassSetting') {
-    return allowLens && paint.type === 'liquid-glass' ? editGlassPaint(paint, change) : paint;
+function editPaint(paint: Paint, change: PaintPickerChange, alternate: RectFill | undefined, size: Pick<Rect, 'width' | 'height'>): Paint {
+  if (change.kind === 'glassSetting') {
+    return paint.type === 'liquid-glass' ? editGlassPaint(paint, change, Math.min(size.width, size.height)) : paint;
   }
   if (change.kind === 'paintMode') {
     if (paint.type === change.mode) return paint;
     if (alternate?.type === change.mode) return alternate;
     const color = paint.type === 'linear-gradient' ? paint.colors[0] : paint.color;
-    if (change.mode === 'liquid-glass' && allowLens) return { type: 'liquid-glass', profile: 'lens', color: { ...color } };
     if (change.mode !== 'linear-gradient') return { type: change.mode, color: { ...color } };
     return {
       type: 'linear-gradient', start: { x: 0, y: size.height / 2 }, end: { x: size.width, y: size.height / 2 },
@@ -209,12 +207,12 @@ export function setAppearance(node: SceneNode, change: AppearanceChange): SceneN
     if (change.kind !== 'paintMode') return node;
     const color = { ...defaultColor('fill'), a: paint.opacity ?? 1 };
     const fill = node.fillAlternate?.type === change.mode ? node.fillAlternate
-      : editPaint({ type: 'solid', color }, change, undefined, node, true);
+      : editPaint({ type: 'solid', color }, change, undefined, node);
     return { ...node, fill, fillAlternate: paint };
   }
-  if (change.kind === 'paintMode' || change.kind === 'color' || change.kind === 'glassProfile' || change.kind === 'glassSetting') {
+  if (change.kind === 'paintMode' || change.kind === 'color' || change.kind === 'glassSetting') {
     const alternate = change.target === 'fill' ? node.fillAlternate : node.strokeAlternate;
-    const replacement = editPaint(paint, change, alternate, node, true);
+    const replacement = editPaint(paint, change, alternate, node);
     if (replacement === paint) return node;
     const changed = replacePaint(node, change.target, replacement);
     if (change.kind !== 'paintMode') return changed;

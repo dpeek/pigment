@@ -23,8 +23,7 @@ const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
 /** Contextual arrangement controls share the editor's GPU visuals and native semantics. */
 export function createArrangementPanel(
-  surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>, layerCount: () => number = () => 3,
-  layersExpansion: () => number | boolean = () => 1, motion?: Motion, toolbarLayout?: () => ToolbarLayout,
+  surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>, motion?: Motion, toolbarLayout?: () => ToolbarLayout,
 ) {
   const fills = createInteractionFills(motion);
   const events = new AbortController();
@@ -60,12 +59,11 @@ export function createArrangementPanel(
 
   function visible(): boolean { return state?.active !== false && (state?.selectionCount ?? 0) >= 2; }
   function enabled(action: ArrangementAction): boolean {
-    return visible() && accordion.expanded && state?.gesture === null && state.tool === 'select'
+    return visible() && accordion.expanded && state?.gesture === null && state.tool === 'select' && !state.arrangementLocked
       && (!action.startsWith('distribute-') || state.selectionCount >= 3);
   }
   function layout() {
-    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, layerCount(), layersExpansion(), accordion.expansion,
-      toolbarLayout?.().panelViewport);
+    const current = layoutArrangementPanel(surface.clientWidth, surface.clientHeight, offset, accordion.expansion, toolbarLayout?.());
     offset = current.scroll.offset;
     accordion.update(visible() ? current.header : undefined, undefined, undefined, current.panel, current.popover);
     return current;

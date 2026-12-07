@@ -3,7 +3,9 @@ import { appContentBounds } from '../app-layout';
 import { worldToScreen } from '../core/camera';
 import type { Camera } from '../core/camera';
 import type { SnapGuide } from '../core/snapping';
-import type { Scene, SceneNode, TextSizing } from '../scene';
+import type { FrameLayout, FrameLayoutMode, Scene, SceneNode, TextSizing } from '../scene';
+import { stackChildGeometry } from '../frame-layout';
+import type { StackChildGeometry } from '../frame-layout';
 import type { IconId } from '../icons';
 import type { FontFamilyId } from '../font';
 import { uiLayers } from '../ui';
@@ -24,7 +26,7 @@ import { getSelectionBounds } from './selection';
 import { createArrangementPanel } from './arrangement-panel';
 import type { ArrangementAction } from './arrangement';
 import type { OrderingAction } from './ordering';
-import { selectionRoots } from './scene-tree';
+import { findNode, selectionRoots } from './scene-tree';
 
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
@@ -49,6 +51,9 @@ export type EditorActions = {
   endTextEdit(commit: boolean): void;
   setTextSizing(sizing: TextSizing): void;
   setFrameClipContent(enabled: boolean): void;
+  setFrameLayoutMode(mode: FrameLayoutMode): void;
+  setFrameLayoutAlignment(align: NonNullable<FrameLayout['align']>): void;
+  setStackFill(enabled: boolean): void;
   setFontFamily(family: FontFamilyId): void;
   setIcon(iconId: IconId): void;
   beginPropertyEdit(property: NodeProperty): boolean;
@@ -67,6 +72,7 @@ export type EditorViewState = {
   canRedo: boolean;
   hasSelection: boolean;
   selectionCount: number;
+  arrangementLocked?: boolean;
   canFrameSelection?: boolean;
   canUnframeSelection?: boolean;
   ordering?: Partial<Record<OrderingAction, boolean>>;
@@ -119,15 +125,14 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     if (toolbarState) toolbar.update(toolbarState, dragging);
     zoomToolbar.update(zoom, dragging || toolbarState?.gesture !== null);
   }, toolbar.layout);
-  const layerCount = () => layers.visibleRowCount;
-  const layersExpansion = () => layers.expansion;
-  const properties = createPropertiesInspector(surface, actions, layerCount, layersExpansion, options.motion, toolbar.layout);
-  const arrangement = createArrangementPanel(surface, actions, layerCount, layersExpansion, options.motion, toolbar.layout);
+  const properties = createPropertiesInspector(surface, actions, options.motion, toolbar.layout);
+  const arrangement = createArrangementPanel(surface, actions, options.motion, toolbar.layout);
   const controls = [toolbar, zoomToolbar, properties, arrangement, layers];
   const events = new AbortController();
   const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
   let propertyTarget: Scene | SceneNode | undefined;
+  let propertyStack: StackChildGeometry | undefined;
   let textInput: ReturnType<typeof openTextInput> | undefined;
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
@@ -140,7 +145,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     };
   }
   function updateProperties(): void {
-    properties.update(active ? propertyTarget : undefined, propertyDisabled, propertyEditId);
+    properties.update(active ? propertyTarget : undefined, propertyDisabled, propertyEditId, propertyStack);
   }
   // Native accordion buttons sit above the SVG surface. Cut the open GPU popup out of
   // their hit regions so covered options and any exposed part of a header both work.
@@ -155,7 +160,6 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       previousClip = clip;
     }
   }
-  layers.trigger.addEventListener('click', updateProperties, { signal: events.signal });
   for (const panel of [layers, properties, arrangement]) {
     panel.trigger.addEventListener('wheel', (event) => {
       if (!pointerOwner && !event.ctrlKey && !event.metaKey) panel.handleWheel(event);
@@ -361,6 +365,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       updateSnapGuides(state, camera);
 
       propertyTarget = nodes.length === 0 ? scene : node;
+      const parentId = node ? selectedEntries[0].parentId : null;
+      const parent = parentId ? findNode(scene, parentId) : undefined;
+      propertyStack = parent?.type === 'frame' && parent.layout
+        ? stackChildGeometry(selectedEntries[0].node, parent.layout) : undefined;
       propertyDisabled = !active || state.gesture !== null || (nodes.length > 0 && state.tool !== 'select');
       propertyEditId = state.propertyEditId;
       updateProperties();
@@ -400,9 +408,9 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       if (sharedBounds) positionRect(sharedOutline, sharedBounds, camera);
       marquee.setAttribute('visibility', state.marquee ? 'visible' : 'hidden');
       if (state.marquee) positionRect(marquee, state.marquee, camera);
-      for (const handle of handles.values()) {
-        handle.setAttribute('visibility', node && state.tool === 'select' && state.gesture !== 'marquee' ? 'visible' : 'hidden');
-      }
+      const showHandles = node && state.tool === 'select' && state.gesture !== 'marquee'
+        && !propertyStack?.fillDimension && !propertyStack?.stretchDimension;
+      for (const handle of handles.values()) handle.setAttribute('visibility', showHandles ? 'visible' : 'hidden');
       if (!node) {
         delete surface.dataset.width;
         delete surface.dataset.height;
@@ -423,7 +431,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
         const handle = handles.get(edge)!;
         move(handle, worldToScreen(camera, edgeCenters[edge]));
         // On small shapes, don't draw a midpoint control inside a corner's hit region.
-        handle.setAttribute('visibility', state.tool === 'select' && state.gesture !== 'marquee'
+        handle.setAttribute('visibility', showHandles
           && pickResizeEdge(node, edgeCenters[edge], camera.zoom) === edge ? 'visible' : 'hidden');
       }
 

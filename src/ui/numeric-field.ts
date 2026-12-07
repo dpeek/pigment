@@ -9,7 +9,7 @@ import { containsFieldPoint, fieldFitsClip, scrubNumericValue } from './numeric-
 import type { NumericFieldLayout } from './numeric-field-layout';
 import { themeColor } from '../theme.ts';
 import { measureFontBox } from '../text-metrics.ts';
-import { measureText } from './text.ts';
+import { layoutLabel, measureText, type ShapeLabel } from './text.ts';
 import { uiMetrics } from './metrics.ts';
 
 const WHITE = themeColor('text');
@@ -27,6 +27,9 @@ export type NumericFieldOptions<DraftValue extends number | string = number> = {
   accessibleLabel: string;
   semanticParent?: HTMLElement;
   motion?: Motion;
+  labelShaper?: () => ShapeLabel | undefined;
+  /** Use the focused native input for editing while drawing its draft and selection in the overlay. */
+  renderDraft?: boolean;
   /** A scrollable host can reveal an offscreen input before keyboard editing starts. */
   revealOnFocus?(row: Rect): void;
   hint?: string;
@@ -49,8 +52,9 @@ type NumericFieldDrawing = Pick<NumericFieldOptions, 'id' | 'label' | 'icon' | '
   layout: NumericFieldLayout;
   viewport?: Rect;
   fills?: InteractionFills;
-  /** Omit while the native input owns the value, selection and caret. */
+  shapeLabel?: ShapeLabel;
   valueText?: string;
+  draft?: { start: number; end: number; scrollLeft: number };
 };
 
 type NumericFieldState = {
@@ -64,7 +68,7 @@ type NumericFieldState = {
 
 /** Draws both live fields and pinned examples without creating an input or taking focus. */
 export function renderNumericField(
-  { id, label, icon, cornerRadius, layout, valueText, fills, viewport }: NumericFieldDrawing, state: NumericFieldState = {},
+  { id, label, icon, cornerRadius, layout, valueText, draft, fills, viewport, shapeLabel }: NumericFieldDrawing, state: NumericFieldState = {},
 ): UiOverlay {
   const labels: TextLabel[] = [], icons: UiIcon[] = [];
   const { row } = layout;
@@ -77,20 +81,31 @@ export function renderNumericField(
     icons.push({ source: iconCatalog[icon], x: layout.label.x + (layout.label.width - size) / 2,
       y: layout.label.y + (layout.label.height - size) / 2, width: size, height: size, color: labelColor });
   } else if (label) {
-    labels.push({ text: label, font: fontForRole('label', 13), x: layout.label.x + layout.label.width / 2,
-      y: cy, align: 'center', color: labelColor });
+    labels.push(layoutLabel({ text: label, font: fontForRole('label', 13), x: layout.label.x + layout.label.width / 2,
+      y: cy, align: 'center', color: labelColor }, shapeLabel));
   }
 
   const layers: UiLayer[] = [];
   if (valueText !== undefined) {
-    const font = fontForRole('code', 13), x = layout.value.x + 4;
+    const font = fontForRole('code', 13), x = layout.value.x + 4 - (draft?.scrollLeft ?? 0);
     const color = state.disabled ? { ...WHITE, a: WHITE.a * 0.4 } : WHITE;
-    const valueLayer: UiLayer = { labels: [{ text: valueText, font, x, y: cy, color }],
+    const valueLabel = layoutLabel({ text: valueText, font, x, y: cy, color }, shapeLabel);
+    const valueLayer: UiLayer = { labels: [valueLabel],
       rectangles: [], icons: [], clip: layout.value };
-    if (focused) {
+    if (focused || draft) {
       const height = Math.min(layout.value.height, measureFontBox(font).lineHeight ?? 13);
-      valueLayer.rectangles = [{ type: 'rect', id: `${id}-caret`, x: x + measureText(valueText, font),
-        y: cy - height / 2, width: 1, height, fill: { type: 'solid', color } }];
+      const advanceAt = (offset: number) => {
+        if (offset === 0) return 0;
+        const prefix = valueText.slice(0, offset);
+        return shapeLabel?.(prefix, font)?.advance ?? measureText(prefix, font);
+      };
+      const start = draft?.start ?? valueText.length;
+      const end = draft?.end ?? start;
+      const left = start === valueText.length && valueLabel.glyphRun ? valueLabel.glyphRun.advance : advanceAt(start);
+      const selected = end > start;
+      valueLayer.rectangles = [{ type: 'rect', id: `${id}-${selected ? 'selection' : 'caret'}`, x: x + left,
+        y: cy - height / 2, width: selected ? advanceAt(end) - left : 1, height,
+        fill: { type: 'solid', color: selected ? { ...BLUE, a: BLUE.a * 0.36 } : color } }];
     }
     layers.push(valueLayer);
   }
@@ -126,6 +141,7 @@ export function createNumericField<DraftValue extends number | string = number>(
   input.spellcheck = false;
   input.id = options.id;
   input.className = 'gpu-number-input';
+  if (options.renderDraft) input.style.opacity = '0';
   input.setAttribute('aria-label', options.accessibleLabel);
   if (options.hint) input.setAttribute('aria-description', options.hint);
   input.hidden = true;
@@ -358,10 +374,12 @@ export function createNumericField<DraftValue extends number | string = number>(
     get overlay(): UiOverlay {
       if (!visible) return EMPTY;
       positionInput();
-      const valueText = editing ? undefined : displayValue ?? format(value) + (options.suffix ?? '');
+      const draft = editing && options.renderDraft ? { start: input.selectionStart ?? input.value.length,
+        end: input.selectionEnd ?? input.value.length, scrollLeft: input.scrollLeft } : undefined;
+      const valueText = editing ? (draft ? input.value : undefined) : displayValue ?? format(value) + (options.suffix ?? '');
       return {
         ...renderNumericField({ id: options.id, label: options.label, icon: options.icon, cornerRadius: options.cornerRadius,
-          layout, valueText, fills, viewport: clip },
+          layout, valueText, draft, fills, viewport: clip, shapeLabel: options.labelShaper?.() },
           { hover, pressed: !!pressed && (pressed.kind === 'scrub' || !!hover), disabled,
             focused: input.matches(':focus-visible'), invalid, scrubbing: pressed?.kind === 'scrub' }),
         tooltipTargets: options.hint && !disabled && !pressed ? [{

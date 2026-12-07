@@ -1,25 +1,14 @@
-import { fontFamilies, fontFamilyOptions, fontForFamily, isFontFamily } from '../font.ts';
+import { DEFAULT_TEXT_FAMILY, fontForFamily } from '../font.ts';
 import { invalidateAppearance } from '../app-invalidation.ts';
-import type { FontFamilyId, MonoFamilyId } from '../font.ts';
 
 export type TypographySettings = {
   baseSize: number;
   interval: 'standard' | 'subtle';
-  bodyFamily: FontFamilyId;
-  headingFamily: FontFamilyId | 'body';
-  monoFamily: MonoFamilyId;
 };
-
-const monoFamilies = ['katagami-mono', 'system-mono'] as const satisfies readonly MonoFamilyId[];
-export const typographyFamilyOptions = {
-  bodyFamily: fontFamilyOptions,
-  headingFamily: [{ value: 'body', label: 'Same as body' }, ...fontFamilyOptions],
-  monoFamily: monoFamilies.map((value) => ({ value, label: fontFamilies[value].label })),
-} as const;
 
 export const typographyBaseRange = { minimum: 14, maximum: 28 } as const;
 export const defaultTypographySettings: Readonly<TypographySettings> = {
-  baseSize: 14, interval: 'standard', bodyFamily: 'katagami-sans', headingFamily: 'body', monoFamily: 'katagami-mono',
+  baseSize: 14, interval: 'standard',
 };
 const values = { ...defaultTypographySettings };
 export const typographySettings: Readonly<TypographySettings> = values;
@@ -36,10 +25,8 @@ const roles = {
 
 export type TextRole = keyof typeof roles;
 
-export function resolveRoleFamily(role: TextRole): FontFamilyId {
-  if (role === 'code') return values.monoFamily;
-  if (role === 'title' && values.headingFamily !== 'body') return values.headingFamily;
-  return values.bodyFamily;
+export function resolveRoleFamily(role: TextRole) {
+  return role === 'code' ? 'katagami-mono' : DEFAULT_TEXT_FAMILY;
 }
 
 export function fontForRole(role: TextRole, size: number, weight?: number): string {
@@ -56,29 +43,17 @@ export function resolveTextStyle(role: TextRole, stepOffset = 0) {
 
 export type ControlLabelStyle = Pick<ReturnType<typeof resolveTextStyle>, 'font' | 'fontSize'>;
 
-/** Inspectors follow the body family but retain the label's default dimensions. */
-export const inspectorLabelStyle = {
-  ...resolveTextStyle('label'),
-  get font(): string { return fontForRole('label', this.fontSize, this.weight); },
-} as const;
+export const inspectorLabelStyle = resolveTextStyle('label');
 
 export function typographyRevision(): number { return revision; }
 export function snapshotTypography(): TypographySettings { return { ...values }; }
 
-type StoredTypography = Pick<TypographySettings, 'baseSize' | 'interval'> & Partial<TypographySettings>;
-
-/** Earlier snapshots contain only the base size and interval. */
-export function restoreTypography(settings: StoredTypography): void {
-  const { baseSize, interval } = settings;
-  const { bodyFamily, headingFamily, monoFamily } = { ...defaultTypographySettings, ...settings };
+export function restoreTypography({ baseSize, interval }: TypographySettings): void {
   if (!Number.isFinite(baseSize) || baseSize < typographyBaseRange.minimum || baseSize > typographyBaseRange.maximum
-    || typeof interval !== 'string' || !Object.hasOwn(ratios, interval) || !isFontFamily(bodyFamily)
-    || (headingFamily !== 'body' && !isFontFamily(headingFamily))
-    || !monoFamilies.includes(monoFamily)) throw new RangeError('Invalid typography settings.');
+    || typeof interval !== 'string' || !Object.hasOwn(ratios, interval)) throw new RangeError('Invalid typography settings.');
   const size = Math.round(baseSize);
-  if (size === values.baseSize && interval === values.interval && bodyFamily === values.bodyFamily
-    && headingFamily === values.headingFamily && monoFamily === values.monoFamily) return;
-  Object.assign(values, { baseSize: size, interval, bodyFamily, headingFamily, monoFamily });
+  if (size === values.baseSize && interval === values.interval) return;
+  Object.assign(values, { baseSize: size, interval });
   revision++;
   invalidateAppearance();
 }

@@ -17,9 +17,11 @@
     "deploy": "npm run build && npx --yes cf@1.0.0-rc.7 deploy ./dist",
     "preview": "vite preview --host 127.0.0.1"
   },
+  "dependencies": {
+    "text-shaper": "0.1.28"
+  },
   "devDependencies": {
     "@webgpu/types": "0.1.74",
-    "text-shaper": "0.1.28",
     "typescript": "7.0.2",
     "vite": "8.4.0"
   }

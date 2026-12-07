@@ -23,98 +23,78 @@ export type LiquidGlassPaint = {
   type: 'liquid-glass';
   /** RGB supplies a subtle tint; alpha is the effect opacity. */
   color: Color;
-  /** Older paints use the classic profile. Each profile retains its own settings. */
+  lens?: GlassSettings;
+  /** @deprecated Use lens. Legacy scene paints are translated to lens settings. */
   profile?: 'lens';
-  lens?: Partial<Record<GlassSetting, number>>;
-  /** Refraction distance in local CSS pixels; defaults to 12. */
+  /** @deprecated Use lens.bend. */
   refraction?: number;
-  /** Backdrop blur radius in local CSS pixels; defaults to 1.5. */
+  /** @deprecated Use lens.frost. */
   blur?: number;
-  /** Bevel width as a fraction of the shorter side; defaults to 0.18 (0.02–0.5). */
+  /** @deprecated Use lens.depth. */
   bevelWidth?: number;
-  /** Centered lens magnification; defaults to 1 (1–2). */
+  /** @deprecated Use lens.zoom. */
   magnification?: number;
-  /** RGB dispersion along the refraction vector; defaults to 0.035 (0–0.25). */
+  /** @deprecated Use lens.dispersion. */
   dispersion?: number;
-  /** White surface reflections and edge glints; defaults to 1 (0–2). */
+  /** @deprecated Use lens.rim. */
   specular?: number;
 };
 
-export const GLASS_PROFILES = ['classic', 'lens'] as const;
-export type GlassProfile = typeof GLASS_PROFILES[number];
 export const GLASS_SETTINGS = ['depth', 'bend', 'dispersion', 'zoom', 'frost', 'rim'] as const;
 export type GlassSetting = typeof GLASS_SETTINGS[number];
+type GlassSettings = Partial<Record<GlassSetting, number>>;
 
 type GlassControl = { label: string; min: number; max: number; step: number; initial: number; unit?: string };
-export const GLASS_CONTROLS: Record<GlassProfile, Record<GlassSetting, GlassControl>> = {
-  classic: {
-    depth: { label: 'Depth', min: 0.02, max: 0.5, step: 0.01, initial: 0.18 },
-    bend: { label: 'Bend', min: 0, max: 48, step: 0.5, initial: 12, unit: ' px' },
-    dispersion: { label: 'Dispersion', min: 0, max: 0.25, step: 0.005, initial: 0.035 },
-    zoom: { label: 'Zoom', min: 1, max: 2, step: 0.01, initial: 1, unit: '×' },
-    frost: { label: 'Frost', min: 0, max: 12, step: 0.1, initial: 1.5, unit: ' px' },
-    rim: { label: 'Rim', min: 0, max: 2, step: 0.05, initial: 1 },
-  },
-  lens: {
-    depth: { label: 'Depth', min: 0.05, max: 1, step: 0.01, initial: 0.55 },
-    bend: { label: 'Bend', min: -1, max: 3, step: 0.05, initial: 1.7 },
-    dispersion: { label: 'Dispersion', min: 0, max: 3, step: 0.05, initial: 1.4 },
-    zoom: { label: 'Zoom', min: 1, max: 2, step: 0.01, initial: 1.29, unit: '×' },
-    frost: { label: 'Frost', min: 0, max: 12, step: 0.5, initial: 0, unit: ' px' },
-    rim: { label: 'Rim', min: 0, max: 1, step: 0.05, initial: 0.8 },
-  },
+export const GLASS_CONTROLS: Record<GlassSetting, GlassControl> = {
+  depth: { label: 'Depth', min: 0.05, max: 1, step: 0.01, initial: 0.55 },
+  bend: { label: 'Bend', min: -1, max: 3, step: 0.05, initial: 1.7 },
+  dispersion: { label: 'Dispersion', min: 0, max: 3, step: 0.05, initial: 1.4 },
+  zoom: { label: 'Zoom', min: 1, max: 2, step: 0.01, initial: 1.29, unit: '×' },
+  frost: { label: 'Frost', min: 0, max: 12, step: 0.5, initial: 0, unit: ' px' },
+  rim: { label: 'Rim', min: 0, max: 1, step: 0.05, initial: 0.8 },
 };
 
-const CLASSIC_GLASS_KEYS = {
-  depth: 'bevelWidth', bend: 'refraction', dispersion: 'dispersion', zoom: 'magnification', frost: 'blur', rim: 'specular',
-} as const;
-
-export type GlassPaintChange = { kind: 'glassProfile'; profile: GlassProfile }
-  | { kind: 'glassSetting'; profile: GlassProfile; property: GlassSetting; value: number };
+export type GlassPaintChange = { kind: 'glassSetting'; property: GlassSetting; value: number };
 
 export function isValidGlassPaintChange(change: GlassPaintChange): boolean {
-  if (!GLASS_PROFILES.includes(change.profile)) return false;
-  if (change.kind === 'glassProfile') return true;
   if (!GLASS_SETTINGS.includes(change.property)) return false;
-  const { min, max } = GLASS_CONTROLS[change.profile][change.property];
+  const { min, max } = GLASS_CONTROLS[change.property];
   return Number.isFinite(change.value) && change.value >= min && change.value <= max;
 }
 
-export function glassProfile(paint: LiquidGlassPaint): GlassProfile {
-  return paint.profile === 'lens' ? 'lens' : 'classic';
+/** Map old scene fields into the same optics used by every glass paint. */
+export function glassSettings(paint: LiquidGlassPaint, shortSide: number): GlassSettings | undefined {
+  if (paint.lens || paint.profile === 'lens') return paint.lens;
+  const { bevelWidth, refraction, dispersion, magnification, blur, specular } = paint;
+  if ([bevelWidth, refraction, dispersion, magnification, blur, specular].every((value) => value === undefined)) return;
+  const depth = glassValue({ depth: Number.isFinite(bevelWidth) ? 2 * bevelWidth! : 0.36 }, 'depth');
+  const pixels = Number.isFinite(refraction) ? Math.max(0, refraction!) : 12;
+  return {
+    depth,
+    bend: 4 * pixels / Math.max(depth * shortSide, 1e-3),
+    dispersion: Number.isFinite(dispersion) ? 5 * dispersion! : 0.175,
+    zoom: Number.isFinite(magnification) ? magnification : 1,
+    frost: Number.isFinite(blur) ? blur : 1.5,
+    rim: Number.isFinite(specular) ? 0.5 * specular! : 0.5,
+  };
 }
 
-export function glassValue(paint: LiquidGlassPaint, property: GlassSetting): number {
-  const profile = glassProfile(paint);
-  const { min, max, initial } = GLASS_CONTROLS[profile][property];
-  const value = profile === 'lens' ? paint.lens?.[property] : paint[CLASSIC_GLASS_KEYS[property]];
+export function glassValue(settings: GlassSettings | undefined, property: GlassSetting): number {
+  const { min, max, initial } = GLASS_CONTROLS[property];
+  const value = settings?.[property];
   if (value === undefined || !Number.isFinite(value)) return initial;
-  // Scene-authored classic paints have always supported larger pixel distances.
-  const limit = profile === 'classic' && (property === 'bend' || property === 'frost') ? 1_000_000 : max;
-  return Math.max(min, Math.min(limit, value));
+  return Math.max(min, Math.min(max, value));
 }
 
-export function editGlassPaint(paint: LiquidGlassPaint, change: GlassPaintChange): LiquidGlassPaint {
-  const profile = glassProfile(paint);
-  if (change.kind === 'glassProfile') {
-    if (profile === change.profile) return paint;
-    const next = { ...paint };
-    if (change.profile === 'lens') next.profile = 'lens';
-    else delete next.profile;
-    return next;
-  }
+export function editGlassPaint(paint: LiquidGlassPaint, change: GlassPaintChange, shortSide: number): LiquidGlassPaint {
   const { property, value } = change;
-  if (profile !== change.profile || value === glassValue(paint, property)) return paint;
-  const next = { ...paint };
-  const useDefault = value === GLASS_CONTROLS[profile][property].initial;
-  if (profile === 'lens') {
-    const lens = { ...paint.lens };
-    if (useDefault) delete lens[property];
-    else lens[property] = value;
-    if (Object.keys(lens).length) next.lens = lens;
-    else delete next.lens;
-  } else if (useDefault) delete next[CLASSIC_GLASS_KEYS[property]];
-  else next[CLASSIC_GLASS_KEYS[property]] = value;
+  const settings = glassSettings(paint, shortSide);
+  if (value === glassValue(settings, property)) return paint;
+  const lens = { ...settings };
+  if (value === GLASS_CONTROLS[property].initial) delete lens[property];
+  else lens[property] = value;
+  const next: LiquidGlassPaint = { type: 'liquid-glass', color: paint.color };
+  if (Object.keys(lens).length) next.lens = lens;
   return next;
 }
 

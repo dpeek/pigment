@@ -51,7 +51,7 @@ function pointerEvent(type, point, extra = {}) {
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const center = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 
-function setup(t, items = options, initial = items[0]?.value, popupViewport, motion) {
+function setup(t, items = options, initial = items[0]?.value, popupViewport, motion, labelShaper, labelForUnlistedValue) {
   setMaxListeners(1000);
   const globals = { Element: ElementStub, window: new EventTarget(), document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
@@ -62,7 +62,7 @@ function setup(t, items = options, initial = items[0]?.value, popupViewport, mot
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, globals);
   const surface = new ElementStub('svg'), changes = [], opens = [];
-  const select = createSelect(surface, { id: 'fruit', label: 'Fruit', options: items, popupViewport, motion,
+  const select = createSelect(surface, { id: 'fruit', label: 'Fruit', options: items, popupViewport, motion, labelShaper, labelForUnlistedValue,
     placeholder: 'Choose a fruit', onChange: (value) => changes.push(value), onOpen: () => opens.push(true) });
   select.update(initial, anchor, false, 'first');
   const element = (id) => descendants(document.body).find((candidate) => candidate.id === id);
@@ -112,6 +112,30 @@ test('a select in a pane positions its open menu and hit region inside the curre
   assert.ok(above.y >= pane.y && above.y + above.height < field.y);
   assert.equal(select.hitPopup(center(below)), false);
   assert.equal(select.hitPopup(center(above)), true);
+});
+
+test('selects remeasure open menus and fit the trigger from the same outline runs when the shaper arrives', (t) => {
+  const runs = new Map();
+  const shape = (label) => {
+    if (!runs.has(label)) runs.set(label, { advance: label.length * 10, capHeight: 9, glyphs: [] });
+    return runs.get(label);
+  };
+  let ready = false;
+  const { select, open, rows } = setup(t, options, options[0].value, undefined, undefined, () => ready ? shape : undefined);
+  select.update(options[0].value, { ...anchor, width: selectFieldWidth(20, false) });
+  open();
+  const browserWidth = select.popupBounds.width;
+  ready = true;
+  assert.ok(select.popupBounds.width > browserWidth);
+  const [fitted] = select.layers[0].labels;
+  assert.equal(fitted.text, 'A…');
+  assert.equal(fitted.glyphRun, shape(fitted.text));
+  assert.equal(select.trigger.textContent, 'Apple');
+  for (const [index, layer] of rows().entries()) {
+    const [label] = layer.labels;
+    assert.equal(label.text, options[index].label);
+    assert.equal(label.glyphRun, shape(label.text));
+  }
 });
 
 test('selects support plain text values, optional icons and accessible selected state', (t) => {
@@ -527,6 +551,18 @@ test('disabling, hiding, changing value or changing owner cancels pending select
   assert.deepEqual(select.layers, []);
   assert.equal(select.hit(center(anchor)), false);
   assert.deepEqual(changes, []);
+});
+
+test('a saved unlisted value can be displayed without adding it to the choices', (t) => {
+  const { select, element, key, open, rows, changes } = setup(t, options, 'legacy', undefined, undefined, undefined,
+    () => 'Saved value');
+  assert.equal(select.trigger.textContent, 'Saved value');
+  open();
+  assert.equal(rows().length, options.length);
+  assert.ok(element('fruit-listbox').children.every((child) => child.attributes.get('aria-selected') === 'false'));
+  key('Enter');
+  assert.equal(select.trigger.textContent, 'Apple');
+  assert.deepEqual(changes, ['fruit-1']);
 });
 
 test('empty selects expose a placeholder and cannot open', (t) => {
