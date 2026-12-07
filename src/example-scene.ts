@@ -2,13 +2,12 @@ import type { Color } from './core/color.ts';
 import { samplePaint } from './core/paint.ts';
 import type { LinearGradientPaint, SolidPaint } from './core/paint.ts';
 import type { IconId } from './icons/index.ts';
-import type { FrameLayout, FrameNode, IconNode, Scene, SceneNode, TextNode } from './scene.ts';
+import type { FrameLayout, FrameNode, IconNode, RectNode, Scene, SceneNode, TextNode } from './scene.ts';
 import { reflowScene } from './frame-layout.ts';
 
-/** Document geometry stays at its authored size; the initial camera fits this rectangle. */
-export const EXAMPLE_SCENE_BOUNDS = { x: 0, y: 0, width: 336, height: 672 } as const;
 export const AFTERGLOW_COVER_ID = 'afterglow-cover';
-const { width, height } = EXAMPLE_SCENE_BOUNDS;
+const width = 336;
+const height = 672;
 
 const color = (hex: number, a = 1): Color => ({
   r: ((hex >> 16) & 255) / 255, g: ((hex >> 8) & 255) / 255, b: (hex & 255) / 255, a,
@@ -159,7 +158,20 @@ export const AFTERGLOW_COLLAPSED_FRAMES = [
   ...footer.children.map(({ id }) => id), playbackLabels.id,
 ];
 
+const glassCircle = (id: string, name: string, x: number, y: number, diameter: number): RectNode => ({
+  type: 'rect', id, name, x, y, width: diameter, height: diameter, cornerRadius: diameter / 2,
+  fill: { type: 'liquid-glass', color: color(0xffffff) },
+});
+const glassCircles = [
+  glassCircle('album-title-lens', 'Title lens', 48, 158, 160),
+  glassCircle('album-edge-lens', 'Edge lens', 266, 201, 112),
+  glassCircle('album-play-lens', 'Play lens', 128, 258, 118),
+];
+
+/** The initial camera fits the page and the glass extending onto the canvas. */
+export const EXAMPLE_SCENE_BOUNDS = { x: 0, y: 0, width: Math.max(width, ...glassCircles.map((lens) => lens.x + lens.width)), height };
+
 export const scene: Scene = reflowScene({
   background: gradient(0x151b29, 0x2b394a, 1200, 900),
-  children: [albumPage],
+  children: [albumPage, ...glassCircles],
 });

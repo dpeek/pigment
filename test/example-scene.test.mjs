@@ -79,7 +79,8 @@ test('the full-bleed cover fades below the title, artist and centered Play butto
   const entries = resolveScene({ ...scene, children: [artwork] });
   assert.equal(artwork.type, 'frame');
   const coverBounds = worldBounds(artwork.id);
-  assert.deepEqual(coverBounds, { ...EXAMPLE_SCENE_BOUNDS, height: EXAMPLE_SCENE_BOUNDS.width });
+  const page = worldBounds('album-page');
+  assert.deepEqual(coverBounds, { x: page.x, y: page.y, width: page.width, height: page.width });
   assert.deepEqual(artwork.fill, { type: 'image', assetId: AFTERGLOW_COVER_ID });
   const shade = entries.find(({ node }) => node.id === 'album-shade');
   assert.equal(artwork.children[0], shade.node, 'the fade paints directly over the frame fill');
@@ -107,6 +108,22 @@ test('the full-bleed cover fades below the title, artist and centered Play butto
   assert.ok(!findNode(scene, 'album-edition'));
   assert.ok(resolveScene(scene).every(({ node }) => node.type !== 'text'
     || !/^(prism|a little space to slow down|easier afternoons\.?)$/i.test(node.text)), 'the introductory header is removed');
+});
+
+test('editable glass circles sit above the artwork and extend across the page edge', () => {
+  const [page, title, edge, play] = scene.children;
+  assert.deepEqual([title.id, edge.id, play.id], ['album-title-lens', 'album-edge-lens', 'album-play-lens']);
+  for (const lens of [title, edge, play]) {
+    assert.equal(lens.type, 'rect');
+    assert.equal(lens.fill.type, 'liquid-glass');
+    assert.equal(lens.width, lens.height);
+    assert.equal(lens.cornerRadius, lens.width / 2);
+  }
+  assert.ok(intersectRects(title, worldBounds('album-title')));
+  assert.ok(intersectRects(play, worldBounds('album-play')));
+  assert.ok(intersectRects(play, title));
+  const outsidePage = { x: page.x + page.width + 12, y: edge.y + edge.height / 2 };
+  assert.equal(pickNode(scene.children, outsidePage)?.id, edge.id);
 });
 
 test('a two-line album note fits between the cover and first track', () => {
