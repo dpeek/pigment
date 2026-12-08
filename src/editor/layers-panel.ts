@@ -34,7 +34,7 @@ const LAYER_TYPE_ICONS = { rect: 'rectangle', text: 'text', icon: 'icons', frame
 const LAYER_TYPE_LABELS = { rect: 'Rectangle', text: 'Text', icon: 'Icon', frame: 'Frame' } as const;
 
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */
-export function createLayersPanel(surface: SVGSVGElement,
+export function createLayersPanel(surface: HTMLElement,
   actions: Pick<EditorActions, 'selectLayers' | 'moveLayers' | 'renameLayer'>, options: EditorOptions = {},
   onDragChange?: (dragging: boolean) => void, toolbarLayout?: () => ToolbarLayout) {
   const host = document.querySelector<HTMLElement>('#editor-inspector')!;

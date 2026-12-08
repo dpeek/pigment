@@ -25,7 +25,7 @@ type Options = Pick<NumericFieldOptions<PropertyValue>, 'labelShaper' | 'revealO
   begin(property: TextStyleProperty): boolean;
 };
 
-export function createTextPropertyFields(surface: HTMLElement | SVGSVGElement, { idPrefix, parent, family, begin, ...options }: Options) {
+export function createTextPropertyFields(surface: HTMLElement, { idPrefix, parent, family, begin, ...options }: Options) {
   return TEXT_STYLE_PROPERTIES.map((property) => [property, createNumericField<PropertyValue>(surface, {
     ...options, ...fields[property], id: `${idPrefix}-${property}`, label: '', semanticParent: parent,
     cornerRadius: ACCORDION_CONTENT_RADIUS,

@@ -3,7 +3,7 @@ import type { GlyphRun } from './core/glyph-run';
 import { intersectRects, rectFitsClip, type Affine2D, type Rect } from './core/geometry.ts';
 import { DEFAULT_DROP_SHADOW } from './scene.ts';
 import { themeColor } from './theme.ts';
-import type { DropShadow, RectNode } from './scene';
+import type { DropShadow, FrameNode, RectNode } from './scene';
 import type { IconSource } from './icons/types';
 import type { TooltipTarget } from './ui/tooltip';
 
@@ -52,6 +52,8 @@ export const UI_SHADOWS = {
 export type UiRect = RectNode & {
   /** Opaque gray cells behind the fill, inside the rectangle's rounded edge. */
   checkerboard?: { cellSize: number; light: number; dark: number };
+  /** This chrome surface hides foreground marks even when its paint is translucent. */
+  occludesForeground?: boolean;
 } & (
   | { shadow?: undefined }
   | { transform?: undefined; shadow?: keyof typeof UI_SHADOWS }
@@ -63,12 +65,16 @@ export type UiLayer = {
   labels: readonly TextLabel[];
   icons: readonly UiIcon[];
   clip?: Rect;
+  /** Rounded document clips in world coordinates, ordered outermost first. */
+  clipFrames?: readonly FrameNode[];
   tooltipTargets?: readonly TooltipTarget[];
 };
 
 /** Transient visuals; additional layers paint over the base in array order. */
 export type UiOverlay = UiLayer & {
   layers?: readonly UiLayer[];
+  /** Marks composited outside chrome footprints after glass backdrops are sampled. */
+  foreground?: readonly UiLayer[];
 };
 
 export function uiLayers(overlay: UiOverlay): readonly UiLayer[] {

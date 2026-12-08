@@ -5,6 +5,7 @@ import type { SolidPaint } from '../src/core/paint';
 import { createRenderer } from '../src/renderer';
 import type { FrameNode, RectNode, SceneNode } from '../src/scene';
 import { sizeTextNode } from '../src/text-layout';
+import type { UiOverlay } from '../src/ui';
 
 const solid = (r: number, g: number, b: number): SolidPaint => ({ type: 'solid', color: { r, g, b, a: 1 } });
 const black = solid(0, 0, 0), red = solid(1, 0, 0), blue = solid(0, 0, 1), green = solid(0, 1, 0);
@@ -29,8 +30,8 @@ export async function verifyFrameClipRendering(): Promise<void> {
   const dpr = 2;
   const renderer = await createRenderer(canvas, (error) => errors.push(error.message), { pixelRatio: dpr });
   try {
-    const capture = (children: SceneNode[], camera?: Camera, background = black): ImageData => {
-      renderer.render({ background, children }, undefined, camera);
+    const capture = (children: SceneNode[], camera?: Camera, background = black, overlay?: UiOverlay): ImageData => {
+      renderer.render({ background, children }, overlay, camera);
       const ctx = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d')!;
       ctx.drawImage(canvas, 0, 0);
       return ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -158,6 +159,30 @@ export async function verifyFrameClipRendering(): Promise<void> {
       const expected = distance < 0 ? unmasked : withoutFrame;
       checkPixel(clipped, x, y, expected.data.subarray(i, i + 3), 'text, icon, glass and sibling order');
     }
+
+    const chrome = {
+      rectangles: [
+        { ...glass, x: 22, y: 32, width: 22, height: 24, cornerRadius: 8, occludesForeground: true },
+        { ...emptyRect, x: 36, y: 32, width: 24, height: 24, cornerRadius: 8, stroke: undefined,
+          fill: { ...blue, color: { ...blue.color, a: 0.5 } }, occludesForeground: true },
+      ],
+      labels: [], icons: [],
+    };
+    const innerClip = { ...frame, x: 12, y: 0, width: 70, height: 50, cornerRadius: 14 };
+    const referenceChrome = capture([], undefined, black, chrome);
+    const foreground = capture([], undefined, black, {
+      ...chrome,
+      foreground: [{ rectangles: [flood], labels: [], icons: [], clipFrames: [frame, innerClip] }],
+    });
+    for (const x of [24, 40, 50]) {
+      const i = 4 * (42 * dpr * foreground.width + x * dpr);
+      checkPixel(foreground, x * dpr, 42 * dpr, referenceChrome.data.subarray(i, i + 3), 'glass and overlapping chrome hide foreground');
+    }
+    checkPixel(foreground, 23 * dpr, 33 * dpr, [255, 0, 0], 'foreground visible at rounded chrome corner');
+    checkPixel(foreground, 72 * dpr, 42 * dpr, [255, 0, 0], 'foreground outside chrome');
+    checkPixel(foreground, 17 * dpr, 13 * dpr, [0, 0, 0], 'foreground outer rounded clip');
+    checkPixel(foreground, 75 * dpr, 49 * dpr, [0, 0, 0], 'foreground inner rounded clip');
+
     await renderer.whenIdle();
     if (errors.length) throw new Error(errors.join('\n'));
   } finally {

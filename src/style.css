@@ -87,10 +87,6 @@ canvas {
   user-select: none;
 }
 
-#editor-surface > g[visibility='hidden'] {
-  display: none;
-}
-
 #editor-inspector,
 #editor-properties {
   position: fixed;
@@ -106,31 +102,19 @@ canvas {
 }
 
 .scene-text-input {
-  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
   box-sizing: border-box;
-  width: 100%;
-  height: 100%;
   margin: 0;
   padding: 0;
   border: 0;
-  outline: none;
   resize: none;
   overflow: hidden;
-  background: transparent;
-  color: transparent;
-  caret-color: var(--theme-accent, #1687ff);
-  cursor: inherit;
-  user-select: text;
-}
-
-.scene-text-input::selection {
-  color: transparent;
-  background: color-mix(in srgb, var(--theme-accent, #1687ff) 35%, transparent);
-}
-
-.scene-text-input[data-outline] {
   opacity: 0;
   pointer-events: none;
+  user-select: text;
 }
 
 .visually-hidden {

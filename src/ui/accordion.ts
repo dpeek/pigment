@@ -212,7 +212,7 @@ export function createAccordion(parent: HTMLElement, options: AccordionOptions) 
       return {
         rectangles: [{ type: 'rect', id: options.surfaceId ?? options.id, ...panel,
           cornerRadius: Math.max(0, Math.min(ACCORDION_PANEL_RADIUS, panel.width / 2, panel.height / 2)),
-          fill: { type: 'solid', color: surface }, shadow: options.shadow },
+          fill: { type: 'solid', color: surface }, shadow: options.shadow, occludesForeground: true },
         { type: 'rect', id: `${options.id}-header`, ...bounds,
           cornerRadius: headerRadius,
           fill: { type: 'solid', color: fill } },
@@ -220,7 +220,7 @@ export function createAccordion(parent: HTMLElement, options: AccordionOptions) 
           cornerRadius: headerRadius, stroke: focusRing() }] : [],
         ...popup ? [{ type: 'rect' as const, id: `${options.id}-popover`, ...popup,
           cornerRadius: Math.min(ACCORDION_PANEL_RADIUS, popup.width / 2, popup.height / 2),
-          fill: { type: 'solid' as const, color: surface }, shadow: 'panel' as const }] : []],
+          fill: { type: 'solid' as const, color: surface }, shadow: 'panel' as const, occludesForeground: true }] : []],
         labels,
         icons: [
           { source: iconCatalog[options.icon], ...leading, x: compact ? bounds.x + (bounds.width - leading.width) / 2 : leading.x, color: textColor },

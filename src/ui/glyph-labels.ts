@@ -34,7 +34,7 @@ export function drawGlyphLabels(layers: readonly UiLayer[], shapeLabel?: ShapeLa
     let icons: UiIcon[] = [...layer.icons];
     let labels: TextLabel[] = [];
     function flush() {
-      result.push({ rectangles, icons, labels, clip: layer.clip, tooltipTargets });
+      result.push({ rectangles, icons, labels, clip: layer.clip, clipFrames: layer.clipFrames, tooltipTargets });
       rectangles = [];
       icons = [];
       labels = [];
