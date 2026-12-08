@@ -2,15 +2,15 @@ import type { Rect } from '../core/geometry.ts';
 import type { Motion } from '../core/motion.ts';
 import { iconCatalog } from '../icons/index.ts';
 import { fontMetricsRevision } from '../text-metrics.ts';
-import { themeRevision } from '../theme.ts';
+import { themeColor, themeRevision } from '../theme.ts';
 import type { TextLabel, UiOverlay, UiRect } from '../ui.ts';
-import { measureButton, renderButton } from '../ui/button.ts';
+import { createButton, createButtonMotion, measureButton, renderButton } from '../ui/button.ts';
 import type { ButtonContent, ButtonState } from '../ui/button.ts';
 import type { ButtonSize } from '../ui/button-size.ts';
 import { metricsRevision } from '../ui/metrics.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
-import { measureText, uiLabelMetricsRevision } from '../ui/text.ts';
-import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
+import { fitLabel, measureText, uiLabelMetricsRevision } from '../ui/text.ts';
+import { inspectorLabelStyle, resolveTextStyle, typographyRevision } from '../ui/typography.ts';
 import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
 import { createButtonPreviewControls } from './button-preview-controls.ts';
 import { DEFAULT_COMPARISON, DIMENSION_LABELS, VALUE_LABELS, fixedDimension, layoutButtonPreview } from './button-preview-layout.ts';
@@ -19,6 +19,7 @@ import type { ButtonComparison, ButtonExampleState, ButtonValue, ButtonVariant }
 const content = {
   icon: { icon: 'duplicate' }, text: { text: 'Duplicate' }, 'icon-text': { icon: 'duplicate', text: 'Duplicate' },
 } as const satisfies Record<ButtonVariant, ButtonContent>;
+const liveContent = { label: 'Duplicate selection', icon: 'duplicate' } as const;
 
 const states: Record<ButtonExampleState, ButtonState> = {
   default: {}, hover: { hovered: true }, pressed: { pressed: true }, selected: { selected: true },
@@ -30,7 +31,11 @@ function measureExamples() {
     icon: measureButton({ ...content.icon, size }), text: measureButton({ ...content.text, size }),
     'icon-text': measureButton({ ...content['icon-text'], size }),
   });
+  const statusStyle = resolveTextStyle('label');
   return {
+    liveButton: measureButton({ text: liveContent.label, icon: liveContent.icon }),
+    statusHeight: statusStyle.lineHeight,
+    statusFont: statusStyle.font,
     controlHeight: resolveSelectSize(inspectorLabelStyle).height,
     buttons: { small: variants('small'), medium: variants('medium'), large: variants('large') },
     labelWidths: Object.fromEntries(Object.entries(VALUE_LABELS).map(([key, label]) => [key, measureText(label, inspectorLabelStyle.font)])) as Record<ButtonValue, number>,
@@ -72,6 +77,18 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
   let described: ButtonComparison | undefined;
   const container = createComparisonScroller('button-matrix-scroll', 'Button comparison grid');
   const { element: scroller, table } = container;
+  const status = document.createElement('span');
+  status.className = 'visually-hidden';
+  status.setAttribute('role', 'status');
+  let copies = 0;
+  const liveButton = createButton(() => {
+    copies++;
+    status.textContent = copies === 1 ? '1 copy' : `${copies} copies`;
+  });
+  status.textContent = '0 copies';
+  liveButton.element.id = 'button-live-duplicate';
+  scroller.prepend(liveButton.element, status);
+  const liveMotion = createButtonMotion(motion);
 
   const controls = createButtonPreviewControls(surface, (axis, dimension) => {
     if (comparison[axis] === dimension) return;
@@ -104,6 +121,9 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
     lastLayout = result; lastKey = key;
     container.update(result.scroll, result.horizontal);
     if (active) {
+      liveButton.update({ ...liveContent, bounds: result.live, measurement: measurements.liveButton, motion: liveMotion }, {
+        x: viewport.x - result.horizontal.offset, y: viewport.y - result.scroll.offset,
+      });
       surface.dataset.scrollOffset = String(result.scroll.offset);
       if (described !== comparison) { describeMatrix(table, result, comparison); described = comparison; }
     }
@@ -114,13 +134,15 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
   return {
     get scroll() { return currentLayout().scroll; },
     scrollTo(offset: number) { scroller.scrollTop = offset; currentLayout(); },
-    get hasFocus() { return controls.hasFocus || document.activeElement === scroller; },
+    get hasFocus() { return controls.hasFocus || scroller.contains(document.activeElement); },
     setActive(value: boolean) {
       active = value;
       scroller.hidden = !active;
       lastKey = '';
       if (active) currentLayout();
       else {
+        liveButton.element.disabled = liveButton.element.hidden = true;
+        liveMotion.clear();
         container.cancelDrag();
         if (lastLayout) controls.update(lastLayout.controls, lastLayout.viewport, comparison, false);
       }
@@ -133,8 +155,17 @@ export function createButtonPreview(surface: HTMLElement, viewportBounds: () => 
         drawing = { matrix, theme, icon, overlay: renderMatrix(matrix, comparison, measurements) };
       }
       const scrollbar = container.layer();
-      return { ...drawing.overlay, layers: [...drawing.overlay.layers, ...(scrollbar ? [scrollbar] : []), ...controls.layers] };
+      const live = liveButton.render();
+      const { statusFont } = measurements;
+      const statusLabel: TextLabel = {
+        text: fitLabel(status.textContent ?? '', matrix.status.width, statusFont), font: statusFont,
+        x: matrix.status.x, y: matrix.status.y + matrix.status.height / 2, color: themeColor('text-muted'),
+      };
+      return { ...drawing.overlay, layers: [
+        { ...live, labels: [...live.labels, statusLabel], clip: matrix.viewport },
+        ...drawing.overlay.layers, ...(scrollbar ? [scrollbar] : []), ...controls.layers,
+      ] };
     },
-    destroy() { controls.destroy(); container.destroy(); },
+    destroy() { liveButton.destroy(); liveMotion.clear(); controls.destroy(); container.destroy(); },
   };
 }

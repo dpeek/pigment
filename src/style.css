@@ -88,11 +88,27 @@ canvas {
 }
 
 #editor-inspector,
-#editor-properties {
+#editor-properties,
+#editor-selection-toolbar {
   position: fixed;
   inset: 0;
   z-index: 2;
   pointer-events: none;
+}
+
+.gpu-button {
+  position: absolute;
+  box-sizing: border-box;
+  opacity: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.gpu-button:disabled {
+  cursor: default;
 }
 
 #editor-inspector > h2,

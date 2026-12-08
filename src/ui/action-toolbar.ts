@@ -4,6 +4,7 @@ import type { TextLabel, UiIcon, UiOverlay, UiRect } from '../ui';
 import type { IconId } from '../icons';
 import { containsPoint, pickActionToolbarButton } from './action-toolbar-layout';
 import type { ActionToolbarLayout } from './action-toolbar-layout';
+import { createButton } from './button.ts';
 import { createInteractionFills } from './interaction-fill.ts';
 import { renderToolbarButton, renderToolbarPanel } from './toolbar-paint.ts';
 import type { TooltipTarget } from './tooltip';
@@ -21,6 +22,7 @@ export type ActionToolbarItem<Action extends string> = {
 type Options<Action extends string> = {
   id: string;
   buttons: ReadonlyMap<Action, HTMLButtonElement>;
+  nativeActions?: readonly Action[];
   layout: () => ActionToolbarLayout<Action>;
   /** Semantic toolbar elements in the same order as the painted panels. */
   semanticGroups?: readonly HTMLElement[];
@@ -30,13 +32,14 @@ type Options<Action extends string> = {
 };
 
 /** Shared GPU toolbar, pointer ownership, keyboard navigation, and shortcut tooltips.
- * Callers supply semantic-only buttons and route surface pointer events here first.
+ * Callers route surface pointer events here first for actions without native targets.
  */
 export function createActionToolbar<Action extends string>(
   surface: HTMLElement | SVGSVGElement, options: Options<Action>,
 ) {
   const events = new AbortController();
   const fills = createInteractionFills(options.motion);
+  const nativeButtons = new Map<Action, ReturnType<typeof createButton>>();
   const paintId = (action: Action) => `${options.id}-${action}`;
   const appliedOrientations: string[] = [];
   let items = new Map<Action, ActionToolbarItem<Action>>();
@@ -64,14 +67,16 @@ export function createActionToolbar<Action extends string>(
   }
 
   for (const [action, button] of options.buttons) {
-    button.addEventListener('click', () => {
+    const onClick = () => {
       const keepFocus = document.activeElement === button;
       activate(action);
       if (keepFocus) {
         if (!button.hidden && !button.disabled) button.focus({ preventScroll: true });
         else focusDefault();
       }
-    }, { signal: events.signal });
+    };
+    if (options.nativeActions?.includes(action)) nativeButtons.set(action, createButton(onClick, button));
+    else button.addEventListener('click', onClick, { signal: events.signal });
     button.addEventListener('focus', () => { focused = action; }, { signal: events.signal });
     button.addEventListener('blur', () => {
       if (focused === action) focused = undefined;
@@ -142,7 +147,8 @@ export function createActionToolbar<Action extends string>(
         y: (event.clientY - bounds.top) * surface.clientHeight / bounds.height };
       const inside = (layout.panels ?? [layout.panel]).some((panel) => containsPoint(panel, point));
       pointer = !busy && inside ? point : undefined;
-      const hover = pointer && pickActionToolbarButton(layout, pointer)?.action;
+      const hit = pointer && pickActionToolbarButton(layout, pointer)?.action;
+      const hover = hit && !nativeButtons.has(hit) ? hit : undefined;
       if (inside || pressed) surface.style.cursor = hover && enabled(hover) ? 'pointer' : 'default';
       if (event.type === 'pointerdown') {
         keyPress = undefined;
@@ -189,25 +195,31 @@ export function createActionToolbar<Action extends string>(
         const item = items.get(button.action);
         if (!item || item.hidden) continue;
         const element = options.buttons.get(button.action)!;
+        const native = nativeButtons.get(button.action);
         const focusVisible = button.action === focused && element.matches(':focus-visible');
         const paintable = button.width > 0 && button.height > 0;
         const isEnabled = enabled(button.action);
         const vertical = button.orientation === 'vertical';
         if (isEnabled && !pressed && !keyPress && paintable) tooltipTargets.push({
           id: element.id, label: item.label, shortcut: item.shortcut,
-          anchor: vertical
+          anchor: native ? button : vertical
             ? { x: button.hitBounds.x, width: button.hitBounds.width, y: button.y, height: button.height }
             : { x: button.x, width: button.width, y: button.hitBounds.y, height: button.hitBounds.height },
           side: vertical ? (button.hitBounds.x + button.hitBounds.width / 2 < surface.clientWidth / 2 ? 'right' : 'left') : undefined,
-          hovered: button.action === hover, focused: focusVisible,
+          hovered: native ? element.matches(':hover') : button.action === hover, focused: focusVisible,
         });
         const isHover = button.action === hover && isEnabled;
         const id = paintId(button.action);
         if (!paintable) fills.clear(id);
-        const drawing = renderToolbarButton({
-          id, bounds: button, icon: item.icon, text: item.text, motion: paintable && !busy ? fills : undefined,
+        const props = {
+          id, bounds: button, icon: item.icon, motion: paintable && !busy ? fills : undefined,
           iconSize: layout.iconSize, cornerRadius: button.cornerRadius,
-        }, {
+        };
+        if (native) {
+          const content = vertical && item.icon ? { icon: item.icon, accessibleLabel: item.label } : { label: item.label };
+          native.update({ ...props, ...content, disabled: !isEnabled });
+        }
+        const drawing = native ? native.render(renderToolbarButton) : renderToolbarButton({ ...props, text: item.text }, {
           selected: item.selected, hovered: isHover, pressed: keyPress?.action === button.action || isHover && pressed?.action === button.action,
           focused: focusVisible, disabled: !isEnabled,
         });
@@ -217,6 +229,9 @@ export function createActionToolbar<Action extends string>(
       }
       return { rectangles, labels, icons, tooltipTargets };
     },
-    destroy() { events.abort(); release(); fills.clear(); },
+    destroy() {
+      events.abort(); release(); fills.clear();
+      for (const button of nativeButtons.values()) button.destroy();
+    },
   };
 }

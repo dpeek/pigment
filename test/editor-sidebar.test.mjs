@@ -49,7 +49,9 @@ class ElementStub extends EventTarget {
     this.children = []; this.append(...children);
   }
   setAttribute(name, value) { this.attributes.set(name, value); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
   removeAttribute(name) { this.attributes.delete(name); }
+  classList = { add() {} };
   matches(selector) { return selector === ':focus-visible' && this.focusVisible === true && document.activeElement === this; }
   contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   closest(selector) {
@@ -441,7 +443,13 @@ test('phone inspector popovers clear the selection and history tools as the righ
   assert.equal(duplicate.height, 32);
   assert.equal(duplicate.x, remove.x);
   assert.ok(duplicate.y + duplicate.height < remove.y);
+  assert.deepEqual(element('editor-duplicate').style, {
+    setProperty: element('editor-duplicate').style.setProperty,
+    left: `${duplicate.x}px`, top: `${duplicate.y}px`, width: `${duplicate.width}px`, height: `${duplicate.height}px`,
+  });
   tap(duplicate);
+  assert.equal(editor.scene.children.length, 3, 'the canvas pointer path does not activate the native button');
+  emit(element('editor-duplicate'), 'click');
   assert.equal(editor.scene.children.length, 4);
   assert.equal(rect('editor-properties-trigger-popover'), undefined);
   emit(element('editor-properties-trigger'), 'click');

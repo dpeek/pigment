@@ -8,6 +8,10 @@ import { appNavigationContentBounds } from '../src/app-layout.ts';
 import { resetTypography, updateTypography } from '../src/ui/typography.ts';
 import { insetAccordionPanel } from '../src/ui/accordion-layout.ts';
 
+globalThis.OffscreenCanvas = class {
+  getContext() { return { measureText: (text) => ({ width: text.length * 6, actualBoundingBoxAscent: 8 }) }; }
+};
+
 test('arrangement controls share measured rows with separate hit areas across viewport widths', () => {
   for (const width of [180, 320, 420, 556, 1280]) {
     const current = layoutArrangementPanel(width, 720);

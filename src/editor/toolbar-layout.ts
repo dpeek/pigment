@@ -3,6 +3,7 @@ import type { IconId } from '../icons/index.ts';
 import { pickActionToolbarButton } from '../ui/action-toolbar-layout.ts';
 import type { ActionToolbarButton, ActionToolbarGroup, ActionToolbarLayout } from '../ui/action-toolbar-layout.ts';
 import { isCompactAccordionViewport, accordionHeaderHeight, ACCORDION_PANEL_INSET } from '../ui/accordion-layout.ts';
+import { measureButton } from '../ui/button.ts';
 import { inspectorLabelStyle } from '../ui/typography.ts';
 import { EDITOR_PANEL_GAP, layoutEditorActionToolbars } from './top-chrome-layout.ts';
 import { isOrderingAction, LAYER_ORDER_ACTIONS, LAYER_ORDER_LABELS, layerOrderShortcut } from './ordering.ts';
@@ -54,11 +55,13 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
     ...(ordering.length ? [{ actions: ordering, gapBefore: selection.length ? 8 : 0 }] : []),
     { actions: history, gapBefore: selection.length || ordering.length ? 8 : 0 },
   ];
+  const compact = isCompactAccordionViewport(viewportWidth);
+  const widths: Partial<Record<ToolbarAction, number>> = {};
+  if (state.hasSelection && !compact) widths.duplicate = measureButton({ icon: 'duplicate', text: LABELS.duplicate }).width;
   const { toolbar, panelViewport: right, navigation, toolbarFrame, zoomBounds } = layoutEditorActionToolbars(
-    viewportWidth, viewportHeight, [{ actions: [...TOOLS, 'snap'], gapBefore: 0 }], actions);
+    viewportWidth, viewportHeight, [{ actions: [...TOOLS, 'snap'], gapBefore: 0 }], actions, { widths });
   const [modes, actionPanel] = toolbar.panels;
   const gap = EDITOR_PANEL_GAP;
-  const compact = isCompactAccordionViewport(viewportWidth);
   const header = accordionHeaderHeight(inspectorLabelStyle) + 2 * ACCORDION_PANEL_INSET;
   // Leave room to work on the canvas between two expanded panels on tablets.
   const panelWidth = compact ? Math.min(header, toolbarFrame.width / 2)
@@ -81,13 +84,14 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
   }
   return { ...toolbar, layersViewport, panelViewport, popoverViewport, buttons: toolbar.buttons.map((button) => ({
     ...button, icon: toolbarIcon(button.action), label: LABELS[button.action],
+    hitBounds: button.action === 'duplicate' ? { x: button.x, y: button.y, width: button.width, height: button.height } : button.hitBounds,
   })) };
 }
 
 const LABELS: Record<ToolbarAction, string> = {
   ...LAYER_ORDER_LABELS,
   select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon', snap: 'Snap to shapes',
-  frameSelection: 'Frame selection', unframeSelection: 'Unframe selection', duplicate: 'Duplicate', delete: 'Delete',
+  frameSelection: 'Frame selection', unframeSelection: 'Unframe selection', duplicate: 'Duplicate selection', delete: 'Delete',
   undo: 'Undo', redo: 'Redo', reset: 'Reset',
 };
 

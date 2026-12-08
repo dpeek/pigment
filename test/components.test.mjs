@@ -20,6 +20,8 @@ class ElementStub extends EventTarget {
     this.scrollLeft = 0; this.scrollTop = 0; this.attributes = new Map(); this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800;
   }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
+  prepend(...children) { for (const child of children) child.parent = this; this.children.unshift(...children); }
+  classList = { add() {} };
   replaceChildren(...children) { this.children = []; this.append(...children); }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes.set(name, value); }

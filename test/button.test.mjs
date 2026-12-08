@@ -7,7 +7,7 @@ import { snapshotMetrics, restoreMetrics, updateMetric } from '../src/ui/metrics
 import { resolveTextStyle, snapshotTypography, restoreTypography, updateTypography } from '../src/ui/typography.ts';
 import { BUTTON_SIZES } from '../src/ui/button-size.ts';
 
-const { createButtonMotion, measureButton, renderButton } = await import('../src/ui/button.ts');
+const { createButton, createButtonMotion, measureButton, renderButton } = await import('../src/ui/button.ts');
 const { iconCatalog, updateIconGraphic } = await import('../src/icons/index.ts');
 
 // Model an advance and cap height that both change with the font sent to Canvas.
@@ -22,6 +22,38 @@ globalThis.OffscreenCanvas = class {
 
 const bounds = { x: 10, y: 20, width: 120, height: 32 };
 const props = { id: 'button', bounds, icon: 'rectangle' };
+
+test('a clipped live button keeps its full name and uses the same bounds for focus and activation', (t) => {
+  const attributes = new Map();
+  const element = Object.assign(new EventTarget(), {
+    id: 'duplicate', style: {}, classList: { add() {} },
+    getAttribute: (name) => attributes.get(name),
+    setAttribute: (name, value) => attributes.set(name, value),
+    matches: (selector) => selector === ':focus-visible',
+  });
+  let activations = 0;
+  const button = createButton(() => activations++, element);
+  t.after(() => button.destroy());
+  const content = { label: 'Duplicate selection', icon: 'duplicate', bounds: { ...bounds, width: 78 } };
+  button.update(content, { x: 4, y: 5 });
+  assert.equal(element.type, 'button');
+  assert.equal(attributes.get('aria-label'), content.label);
+  assert.deepEqual(element.style, { left: '6px', top: '15px', width: '78px', height: '32px' });
+  const drawing = button.render();
+  assert.ok(drawing.labels[0].text.endsWith('…'));
+  const { x, y, width, height, shadow } = drawing.rectangles[0];
+  assert.deepEqual({ x, y, width, height }, content.bounds);
+  assert.equal(shadow, 'focus');
+  element.dispatchEvent(new Event('click'));
+  assert.equal(activations, 1);
+  button.update({ bounds, icon: 'duplicate', accessibleLabel: 'Duplicate selection', disabled: true });
+  assert.equal(element.disabled, true);
+  assert.equal(attributes.get('aria-label'), content.label);
+  assert.equal(button.render().labels.length, 0);
+  assert.equal(button.render().rectangles[0].shadow, undefined);
+  element.dispatchEvent(new Event('click'));
+  assert.equal(activations, 1);
+});
 
 test('button states share theme colors with explicit precedence and disabled interaction', () => {
   const fill = (state) => renderButton(props, state).rectangles[0].fill.color;

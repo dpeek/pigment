@@ -1,4 +1,4 @@
-import type { Rect } from '../core/geometry.ts';
+import type { Point, Rect } from '../core/geometry.ts';
 import type { Color } from '../core/color.ts';
 import { iconCatalog } from '../icons/index.ts';
 import type { IconId } from '../icons/index.ts';
@@ -103,5 +103,55 @@ export function renderButton(props: ButtonProps, state: ButtonState = {}, colors
       x: left + iconSize + measured.gap + textWidth / 2,
       y: bounds.y + height / 2, align: 'center', color: foreground,
     }] : [],
+  };
+}
+
+type ButtonLabel = { label: string; icon?: IconId }
+  | { label?: undefined; icon: IconId; accessibleLabel: string };
+
+type ButtonLayout = Omit<ButtonProps, 'text' | 'icon' | 'id'> & ButtonLabel & { id?: string; disabled?: boolean };
+
+/** A native button supplies interaction and semantics at the bounds painted by Pigment. */
+export function createButton(onActivate: () => void, element = document.createElement('button')) {
+  const events = new AbortController();
+  element.type = 'button';
+  element.classList.add('gpu-button');
+  element.hidden = true;
+  element.disabled = true;
+  let props: ButtonProps | undefined;
+  let position: Rect | undefined;
+  element.addEventListener('click', () => {
+    if (!element.disabled && !element.hidden) onActivate();
+  }, { signal: events.signal });
+  element.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  }, { signal: events.signal });
+
+  return {
+    element,
+    update(next: ButtonLayout, origin?: Point) {
+      const name = 'accessibleLabel' in next ? next.accessibleLabel : next.label;
+      const { label, id = element.id, disabled = false, ...layout } = next;
+      if (element.getAttribute('aria-label') !== name) element.setAttribute('aria-label', name);
+      const { x, y, width, height } = layout.bounds;
+      const left = x - (origin?.x ?? 0), top = y - (origin?.y ?? 0);
+      if (!position || position.x !== left || position.y !== top || position.width !== width || position.height !== height) {
+        Object.assign(element.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+        position = { x: left, y: top, width, height };
+      }
+      element.hidden = width <= 0 || height <= 0;
+      element.disabled = disabled || element.hidden;
+      props = { ...layout, id, text: label };
+    },
+    render(paint = renderButton): UiOverlay {
+      if (!props || element.hidden) return { rectangles: [], icons: [], labels: [] };
+      return paint(props, {
+        disabled: element.disabled,
+        hovered: element.matches(':hover'),
+        pressed: element.matches(':active'),
+        focused: element.matches(':focus-visible'),
+      });
+    },
+    destroy() { events.abort(); element.hidden = true; element.disabled = true; },
   };
 }

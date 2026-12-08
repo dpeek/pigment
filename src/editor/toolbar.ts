@@ -4,7 +4,9 @@ import type { EditorActions, EditorViewState } from './view';
 import { isEditorTool, layoutToolbar, toolbarActionAvailable, toolbarIcon, toolbarTooltip } from './toolbar-layout';
 import type { ToolbarAction } from './toolbar-layout';
 import { metricsRevision } from '../ui/metrics';
+import { uiLabelMetricsRevision } from '../ui/text';
 import { typographyRevision } from '../ui/typography';
+import { fontMetricsRevision } from '../text-metrics';
 import { isOrderingAction, LAYER_ORDER_ACTIONS } from './ordering';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
@@ -25,7 +27,7 @@ export function createToolbar(surface: HTMLElement, actions: EditorActions, moti
   let layoutKey = '';
   function layout() {
     const { clientWidth, clientHeight } = surface;
-    const key = `${clientWidth},${clientHeight},${metricsRevision()},${typographyRevision()}`;
+    const key = `${clientWidth},${clientHeight},${metricsRevision()},${typographyRevision()},${fontMetricsRevision},${uiLabelMetricsRevision}`;
     if (!cached || layoutKey !== key) {
       cached = layoutToolbar(clientWidth, clientHeight, state);
       layoutKey = key;
@@ -35,6 +37,7 @@ export function createToolbar(surface: HTMLElement, actions: EditorActions, moti
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const buttons = new Map((Object.keys(BUTTON_IDS) as ToolbarAction[]).map((action) =>
     [action, document.getElementById(BUTTON_IDS[action]) as HTMLButtonElement]));
+  buttons.get('duplicate')!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+D`);
   buttons.get('unframeSelection')!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+Shift+G`);
   for (const action of LAYER_ORDER_ACTIONS) {
     const bracket = action === 'send-to-back' || action === 'send-backward' ? '[' : ']';
@@ -43,6 +46,7 @@ export function createToolbar(surface: HTMLElement, actions: EditorActions, moti
   }
   const toolbar = createActionToolbar(surface, {
     id: 'ui-toolbar', buttons, defaultAction: 'select', motion,
+    nativeActions: ['duplicate'],
     semanticGroups: [document.getElementById('editor-toolbar')!, document.getElementById('editor-selection-toolbar')!],
     layout,
     activate(action) {

@@ -11,6 +11,16 @@ import { EDITOR_PANEL_GAP } from '../src/editor/panel-layout.ts';
 import { layoutZoomToolbar } from '../src/editor/zoom-toolbar-layout.ts';
 import { layoutEditorTopChrome } from '../src/editor/top-chrome-layout.ts';
 import { layoutIconEditor } from '../src/screens/icon-editor-layout.ts';
+import { measureButton } from '../src/ui/button.ts';
+
+globalThis.OffscreenCanvas = class {
+  getContext() {
+    return { measureText(text) {
+      const size = Number(this.font.match(/([\d.]+)px/)[1]);
+      return { width: text.length * size / 2, actualBoundingBoxAscent: size * 0.7 };
+    } };
+  }
+};
 
 test('theme actions stay at the bottom right and clear navigation at live sizes', (t) => {
   t.after(resetTypography);
@@ -97,7 +107,8 @@ test('modes stay in a bottom row and selection actions switch from a column to a
         const panel = i < modesAndSnap.length ? modes : selection;
         const vertical = compact && panel === selection;
         assert.ok(button.width > 0);
-        assert.equal(button.width, button.height);
+        if (!vertical && button.action === 'duplicate') assert.ok(button.width > button.height);
+        else assert.equal(button.width, button.height);
         assert.ok(current.iconSize < button.width);
         if (compact) assert.equal(button.width, 32, 'ordinary phones fit full-size tools and actions');
         assert.ok(button.x >= panel.x);
@@ -236,12 +247,17 @@ test('both toolbars share the live label scale and shrink together under width c
     updateTypography({ baseSize, interval });
     const wide = layoutToolbar(1600, 720, allActions);
     assert.equal(wide.iconSize, iconSize);
-    assert.ok(wide.buttons.every((button) => button.width === buttonSize && button.height === buttonSize));
+    const naturalDuplicate = measureButton({ text: 'Duplicate selection', icon: 'duplicate' });
+    const expectedWidth = (button) => button.action === 'duplicate' ? naturalDuplicate.width : buttonSize;
+    for (const button of wide.buttons) {
+      assert.equal(button.width, expectedWidth(button));
+      assert.equal(button.height, buttonSize);
+    }
 
     const narrow = layoutToolbar(560, 720, allActions);
     assert.ok(narrow.iconSize > 0 && narrow.iconSize < iconSize);
     for (const button of narrow.buttons) {
-      assert.equal(button.width, button.height);
+      assert.ok(Math.abs(button.width / button.height - expectedWidth(button) / buttonSize) < 1e-9);
       assert.ok(Math.abs(narrow.iconSize / button.height - iconSize / buttonSize) < 1e-9);
       assert.equal(pickToolbarButton(narrow, center(button)), button);
     }
@@ -296,10 +312,16 @@ function assertContiguousHits(current, panel, buttons, pick = pickToolbarButton,
   const [along, length, across, breadth] = vertical ? ['y', 'height', 'x', 'width'] : ['x', 'width', 'y', 'height'];
   const point = (a, b) => ({ [along]: a, [across]: b });
   const last = buttons.at(-1).hitBounds;
-  assert.equal(buttons[0].hitBounds[along], panel[along]);
+  if (buttons[0].action !== 'duplicate') assert.equal(buttons[0].hitBounds[along], panel[along]);
   assert.ok(Math.abs(last[along] + last[length] - panel[along] - panel[length]) < 1e-9);
   for (const [index, button] of buttons.entries()) {
     const hit = button.hitBounds;
+    if (button.action === 'duplicate') {
+      assert.deepEqual(hit, { x: button.x, y: button.y, width: button.width, height: button.height });
+      assert.equal(pick(current, center(button)), button);
+      assert.equal(pick(current, point(center(hit)[along], panel[across])), undefined);
+      continue;
+    }
     assert.equal(hit[across], panel[across]);
     assert.equal(hit[breadth], panel[breadth]);
     assert.ok(hit[along] <= button[along] + 1e-9);
@@ -311,9 +333,12 @@ function assertContiguousHits(current, panel, buttons, pick = pickToolbarButton,
     const previous = buttons[index - 1];
     const boundary = (previous[along] + previous[length] + button[along]) / 2;
     assert.equal(hit[along], boundary, 'the visual gap is divided at its midpoint');
-    assert.ok(Math.abs(previous.hitBounds[along] + previous.hitBounds[length] - boundary) < 1e-9);
+    if (previous.action !== 'duplicate') {
+      assert.ok(Math.abs(previous.hitBounds[along] + previous.hitBounds[length] - boundary) < 1e-9);
+    }
     const epsilon = Math.min(0.001, previous[length] / 100, button[length] / 100);
-    assert.equal(pick(current, point(boundary - epsilon, center(hit)[across])), previous);
+    const nextToButton = pick(current, point(boundary - epsilon, center(hit)[across]));
+    if (previous.action !== 'duplicate') assert.equal(nextToButton, previous);
     assert.equal(pick(current, point(boundary, center(hit)[across])), button,
       'touching hitboxes have one owner at their shared boundary');
     assert.equal(pick(current, point(boundary + epsilon, center(hit)[across])), button);
@@ -395,10 +420,11 @@ test('only available selection, ordering, and history actions occupy the right t
 });
 
 test('each toolbar preserves natural spacing and nested radii', () => {
+  const extraWidth = measureButton({ text: 'Duplicate selection', icon: 'duplicate' }).width - 32;
   for (const [availability, selectionWidth, selectionOffsets] of [
     [{}, 46, [7]],
     [{ canUndo: true, canRedo: true }, 118, [7, 43, 79]],
-    [allActions, 414, [7, 43, 79, 115, 155, 191, 227, 263, 303, 339, 375]],
+    [allActions, 414 + extraWidth, [7, 43, 79, 115, 155, 191, 227, 263, 303, 339, 375].map((offset, i) => i > 2 ? offset + extraWidth : offset)],
   ]) {
     const result = layoutToolbar(1280, 720, availability);
     const [modes, selection] = result.panels;

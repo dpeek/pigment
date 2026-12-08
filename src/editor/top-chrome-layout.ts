@@ -41,8 +41,9 @@ export function layoutEditorTopChrome(width: number, height: number, showBack = 
 
 /** Give mobile actions room to stack, then fit the inspectors above the occupied corners. */
 export function layoutEditorActionToolbars<Action extends string>(width: number, height: number,
-  modes: readonly ActionToolbarGroup<Action>[], actions: readonly ActionToolbarGroup<Action>[], showBack = false) {
-  const chrome = layoutEditorTopChrome(width, height, showBack);
+  modes: readonly ActionToolbarGroup<Action>[], actions: readonly ActionToolbarGroup<Action>[],
+  options: { showBack?: boolean; widths?: Partial<Record<Action, number>> } = {}) {
+  const chrome = layoutEditorTopChrome(width, height, options.showBack);
   const { toolbarFrame, panelViewport } = chrome;
   const verticalActions = isCompactAccordionViewport(width);
   let actionFrame = toolbarFrame;
@@ -56,7 +57,7 @@ export function layoutEditorActionToolbars<Action extends string>(width: number,
     actionFrame = { ...toolbarFrame, y, height: bottom - y };
   }
   const toolbar = layoutSplitActionToolbarInFrame(actionFrame, modes, actions,
-    { orientation: ['horizontal', verticalActions ? 'vertical' : 'horizontal'], maxScale: toolbarFrameScale(toolbarFrame) });
+    { widths: options.widths, orientation: ['horizontal', verticalActions ? 'vertical' : 'horizontal'], maxScale: toolbarFrameScale(toolbarFrame) });
   if (verticalActions) {
     for (const panel of toolbar.panels) {
       if (panel.width > 0 && panel.x + panel.width > panelViewport.x && panel.x < panelViewport.x + panelViewport.width) {

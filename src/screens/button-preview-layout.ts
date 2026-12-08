@@ -34,6 +34,8 @@ export function fixedDimension({ columns, rows }: ButtonComparison): ButtonDimen
 export type ButtonPreviewMeasurements = {
   buttons: Record<ButtonSize, Record<ButtonVariant, Pick<Rect, 'width' | 'height'>>>;
   controlHeight: number;
+  liveButton: Pick<Rect, 'width' | 'height'>;
+  statusHeight: number;
   labelWidths: Record<ButtonValue, number>;
 };
 
@@ -48,9 +50,11 @@ export function layoutButtonPreview(viewport: Rect, offset: Point, comparison: B
   }));
 
   const page = componentPreviewContent(viewport);
+  const statusTop = page.margin + measured.liveButton.height + 8;
+  const liveHeight = statusTop + measured.statusHeight + 20 - page.margin;
   const [columnControl, rowControl, fixedControl] = layoutComparisonControls(page, measured.controlHeight, 3);
   const controls = { columns: columnControl, rows: rowControl, fixed: fixedControl };
-  const tableTop = controls.fixed.field.y + controls.fixed.field.height + 20;
+  const tableTop = liveHeight + controls.fixed.field.y + controls.fixed.field.height + 20;
   const grid = layoutComparisonGrid(viewport, offset, page, tableTop, {
     columns: columnValues, rows: rowValues, labels: VALUE_LABELS,
     rowLabelWidth: Math.max(...rowValues.map((value) => measured.labelWidths[value])),
@@ -60,12 +64,15 @@ export function layoutButtonPreview(viewport: Rect, offset: Point, comparison: B
   });
   const pageTop = viewport.y - grid.scroll.offset;
   for (const control of Object.values(controls)) {
-    control.field.y += pageTop;
-    control.label.y += pageTop;
+    control.field.y += pageTop + liveHeight;
+    control.label.y += pageTop + liveHeight;
   }
+  const x = page.left - grid.horizontal.offset;
+  const live = { x, y: pageTop + page.margin, width: Math.min(page.width, measured.liveButton.width), height: measured.liveButton.height };
+  const status = { x, y: pageTop + statusTop, width: page.width, height: measured.statusHeight };
   const cells = specimens.map(({ natural, ...specimen }) => {
     const { bounds, control } = layoutSpecimen(grid, specimen.row, specimen.column, natural);
     return { ...specimen, bounds, button: control };
   });
-  return { ...grid, cells, controls };
+  return { ...grid, cells, controls, live, status };
 }

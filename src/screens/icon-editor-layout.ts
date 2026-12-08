@@ -49,7 +49,7 @@ export function layoutIconEditor(
     if (actions.length) groups.push({ actions, gapBefore: groups.length ? 8 : 0 });
   }
   const { toolbarFrame, zoomBounds, panelViewport, navigation, actionRowTop, toolbar } =
-    layoutEditorActionToolbars<IconEditorAction>(width, height, [{ actions: modes, gapBefore: 0 }], groups, true);
+    layoutEditorActionToolbars<IconEditorAction>(width, height, [{ actions: modes, gapBefore: 0 }], groups, { showBack: true });
   const { x: panelX, y: panelY, width: panelWidth, height: availableHeight } = panelViewport;
   const contentTop = Math.min(viewport.height, navigation.y + navigation.height + 12);
   const closedHeight = measureEditorPanelHeight(0, false);

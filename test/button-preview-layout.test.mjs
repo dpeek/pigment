@@ -9,6 +9,8 @@ const measurements = {
     variant, { width: widths[variant] + (i - 1) * 6, height: (variant === 'text' ? 25 : 32) + (i - 1) * 6 },
   ]))])),
   controlHeight: 32,
+  liveButton: { width: 150, height: 32 },
+  statusHeight: 16,
   labelWidths: Object.fromEntries(Object.entries(VALUE_LABELS).map(([key, label]) => [key, label.length * 6])),
 };
 const viewport = { x: 224, y: 48, width: 756, height: 600 };
