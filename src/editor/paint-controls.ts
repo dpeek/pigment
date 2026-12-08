@@ -67,7 +67,7 @@ const numericSpecs: NumericSpec[] = [
 ];
 
 /** Paint swatches and numeric fields share one document edit for each interaction. */
-export function createPaintControls(surface: SVGSVGElement, actions: Actions, semanticParent = document.body, motion?: Motion,
+export function createPaintControls(surface: HTMLElement, actions: Actions, semanticParent = document.body, motion?: Motion,
   reveal?: (row: Rect) => void, toolbarBounds?: () => ColorPickerToolbarBounds | undefined) {
   const events = new AbortController();
   const fills = createInteractionFills(motion);

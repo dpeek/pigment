@@ -75,7 +75,6 @@ export type Editor = {
   readonly overlay: UiOverlay;
   /** Apply the shared motion sample before painting the camera and selection UI. */
   updateMotion(): void;
-  setUiOccluders(overlay: UiOverlay, external: readonly Rect[]): void;
   setActive(active: boolean): void;
   destroy(): void;
 };
@@ -230,7 +229,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       surface.style.cursor = handle.kind === 'rotate' ? 'var(--rotation-cursor)' : resizeCursor(node, handle.corner);
     } else if (edge && node) {
       surface.style.cursor = resizeCursor(node, edge);
-    } else if (overEditableText || textEdit && document.activeElement?.matches('textarea:hover')) {
+    } else if (overEditableText) {
       surface.style.cursor = 'text';
     } else {
       const hovered = worldHover && pickCanvasNode(worldHover);
@@ -1117,13 +1116,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       endMarquee(true);
     }
     hoverPoint = screenPoint(event);
-    if (textEdit && !view.hitUi(hoverPoint)) {
-      if (view.selectText(event, hoverPoint)) return;
-      const editing = selectedNode();
-      const point = screenToWorld(camera, hoverPoint);
-      if (editing && !pickCornerHandle(editing, point, camera.zoom) && !pickResizeEdge(editing, point, camera.zoom)
-        && event.target instanceof Element && event.target.closest('textarea')) return;
-    }
+    if (textEdit && !view.hitUi(hoverPoint) && view.selectText(event, hoverPoint)) return;
     endTextEdit(true);
     if (view.handleUiPointer(event)) return;
     stopZoom();
@@ -1486,7 +1479,6 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     get camera() { return camera; },
     get overlay() { return view.overlay; },
     updateMotion,
-    setUiOccluders: view.setUiOccluders,
     setActive(next) {
       if (active === next) return;
       active = next;

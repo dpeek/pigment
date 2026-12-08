@@ -23,6 +23,14 @@ import { restoreMetrics, snapshotMetrics, updateMetric } from '../src/ui/metrics
 const { createEditor } = await import('../src/editor/editor.ts');
 const { iconCatalog, iconIds } = await import('../src/icons/index.ts');
 
+const fontBytes = await readFile(new URL('../public/fonts/pigment-sans-latin.woff2', import.meta.url));
+const sansFace = await loadGlyphFace(Uint8Array.from(fontBytes).buffer);
+function installDocumentFace(t) {
+  setDocumentTextFaces({ 'katagami-sans': sansFace });
+  t.after(() => setDocumentTextFaces(undefined));
+}
+
+
 // Exercise the real view and controller together; only browser primitives are stubbed.
 class ElementStub extends EventTarget {
   constructor(tagName = 'div') {
@@ -62,6 +70,12 @@ class ElementStub extends EventTarget {
   }
 }
 class InputStub extends ElementStub {
+  #value;
+  get value() { return this.#value; }
+  set value(value) {
+    if (this.tagName === 'textarea' && value !== this.#value) this.setSelectionRange(value.length, value.length, 'none');
+    this.#value = value;
+  }
   classList = { contains: (name) => (this.className ?? '').split(/\s+/).includes(name) };
   click() { this.dispatchEvent(new Event('click')); }
   setSelectionRange(start, end, direction) {
@@ -69,9 +83,16 @@ class InputStub extends ElementStub {
   }
 }
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
+const foregroundRects = (editor) => editor.overlay.foreground.flatMap((layer) => layer.rectangles);
+const foregroundRect = (editor, id) => foregroundRects(editor).find((rect) => rect.id === id);
+const chromeOccluders = (editor) => editor.overlay.layers.flatMap((layer) => layer.rectangles).filter((rect) => rect.occludesForeground);
+const outlineOrigins = (editor, id) => ['nw', 'ne', 'se', 'sw'].map((corner) => {
+  const { tx, ty } = foregroundRect(editor, `selection-${id}-${corner}`).transform;
+  return { x: tx, y: ty };
+});
 const orderingShapes = (ids) => [...ids].map((id) => ({ type: 'rect', id, x: 100, y: 100, width: 200, height: 120 }));
 function emit(target, type, extra = {}) {
-  const event = Object.assign(new Event(type, { cancelable: true }), extra);
+  const event = Object.assign(new Event(type, { cancelable: true }), type === 'input' ? { inputType: '' } : {}, extra);
   target.dispatchEvent(event); return event;
 }
 
@@ -113,7 +134,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   const layerTree = new ElementStub('div'); layerTree.id = 'editor-layers';
   const properties = new ElementStub('aside'); properties.id = 'editor-properties';
   inspector.append(layerTree); body.append(inspector, properties);
-  const surface = new ElementStub('svg'); surface.id = 'editor-surface'; body.append(surface);
+  const surface = new ElementStub('div'); surface.id = 'editor-surface'; body.append(surface);
   for (const [groupId, actions] of [
     ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool', 'snap']],
     ['editor-selection-toolbar', ['frame-selection', 'unframe-selection', 'duplicate', 'delete',
@@ -299,11 +320,9 @@ test('phone inspector triggers stay fixed while their labelled popovers switch a
   assert.deepEqual(box(panel('properties')), rail.properties);
   assert.deepEqual(box(panel('layers')), rail.layers);
   assert.equal(element('editor-properties-trigger-content').attributes.get('role'), 'dialog');
-  editor.setUiOccluders(editor.overlay, []);
-  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
   for (const bounds of [popup, rail.layers, rail.properties]) {
-    assert.ok(descendants(mask).some((node) => ['x', 'y', 'width', 'height']
-      .every((key) => node.attributes.get(key) === String(bounds[key]))));
+    assert.ok(chromeOccluders(editor).some((rect) => ['x', 'y', 'width', 'height']
+      .every((key) => rect[key] === bounds[key])));
   }
   assert.equal(element('editor-background-paint').hidden, false);
   assert.ok(editor.overlay.layers.some((layer) => layer.labels.some((label) =>
@@ -747,10 +766,7 @@ test('each floating accordion has one rounded surface and its selection mask fol
   select('a');
   const painted = () => editor.overlay.layers.flatMap((layer) => layer.rectangles);
   const checkSurfaces = () => {
-    const overlay = editor.overlay;
-    editor.setUiOccluders(overlay, []);
-    const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
-    const occluders = mask.children.find((node) => node.tagName === 'g');
+    const occluders = chromeOccluders(editor);
     for (const [surfaceId, triggerId] of [
       ['ui-layers-panel', 'editor-layers-trigger'], ['ui-properties-panel', 'editor-properties-trigger'],
     ]) {
@@ -766,18 +782,13 @@ test('each floating accordion has one rounded surface and its selection mask fol
       assert.equal(header.width, panel.width - 4);
       assert.equal(header.height, parseFloat(element(triggerId).style.height));
       assert.equal(header.shadow, undefined, 'only the shared panel casts a shadow');
-      const masked = occluders.children.filter((node) => ['x', 'y', 'width', 'height']
-        .every((key) => node.attributes.get(key) === String(panel[key])));
-      assert.equal(masked.length, 1, 'only the visible panel footprint masks selection');
-      for (const key of ['rx', 'ry']) assert.equal(masked[0].attributes.get(key), String(panel.cornerRadius));
+      assert.deepEqual(occluders.filter((rect) => rect.id === surfaceId), panels);
     }
     const layers = overlayRect('ui-layers-panel'), properties = overlayRect('ui-properties-panel');
     const gap = { x: (layers.x + layers.width + properties.x) / 2, y: layers.y + 20 };
-    assert.equal(occluders.children.some((node) => {
-      const number = (key) => Number(node.attributes.get(key));
-      return gap.x >= number('x') && gap.x < number('x') + number('width')
-        && gap.y >= number('y') && gap.y < number('y') + number('height');
-    }), false, 'the space between panels does not mask canvas selection');
+    assert.equal(occluders.some(({ x, y, width, height }) =>
+      gap.x >= x && gap.x < x + width && gap.y >= y && gap.y < y + height), false,
+    'the space between panels does not mask canvas selection');
   };
   checkSurfaces();
   const open = overlayRect('ui-layers-panel').height;
@@ -1550,11 +1561,7 @@ test('the custom icon menu owns pointer and wheel input, cancels locally, and cl
     .find((rect) => rect.id === 'editor-icon-source-select-popup');
   const panel = popup();
   assert.ok(panel);
-  editor.setUiOccluders(editor.overlay, []);
-  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
-  const occluders = mask.children.find((node) => node.tagName === 'g');
-  assert.ok(occluders.children.some((node) => ['x', 'y', 'width', 'height']
-    .every((key) => node.attributes.get(key) === String(panel[key]))), 'the menu masks SVG selection handles');
+  assert.equal(panel.occludesForeground, true);
   const x = panel.x + panel.width / 2, y = panel.y + panel.height / 2;
   assert.equal(pointer('pointerdown', x, y).defaultPrevented, true);
   pointer('pointermove', 500, 500);
@@ -1692,7 +1699,7 @@ test('the snap toolbar toggle controls move and resize snapping and reflects tem
   const snap = element('editor-snap');
   const pressed = () => snap.attributes.get('aria-pressed');
   const moving = () => editor.scene.children[0];
-  const guides = descendants(surface).find((node) => node.attributes.has('data-snap-guides'));
+  const guides = () => foregroundRects(editor).filter((rect) => rect.id.startsWith('snap-guide-'));
   assert.equal(pressed(), 'true');
   key('keydown', 'Alt', { altKey: true });
   assert.equal(pressed(), 'false');
@@ -1714,7 +1721,7 @@ test('the snap toolbar toggle controls move and resize snapping and reflects tem
   key('keydown', 'Alt', { altKey: true });
   key('keyup', 'Alt');
   assert.equal(pressed(), 'false');
-  assert.equal(guides.attributes.get('visibility'), 'hidden');
+  assert.deepEqual(guides(), []);
   assert.deepEqual(getRectCorners(moving()).nw, { x: 396, y: 258 });
   pointer('pointerup', 446, 298);
   emit(element('editor-undo'), 'click');
@@ -1732,11 +1739,15 @@ test('the snap toolbar toggle controls move and resize snapping and reflects tem
   pointer('pointerdown', 400, 220);
   pointer('pointermove', 497, 220);
   assert.equal(moving().width, 200);
-  assert.equal(guides.attributes.get('visibility'), 'visible');
+  const guide = foregroundRect(editor, 'snap-guide-x');
+  assert.equal(guide.transform.tx, 500);
+  assert.equal(guide.height, 1);
+  assert.equal(foregroundRect(editor, 'snap-guide-x-0-h').width, 6);
+  assert.equal(foregroundRect(editor, 'snap-guide-x-1-v').width, 6);
   key('keydown', 'Alt', { altKey: true });
   assert.equal(pressed(), 'false');
   assert.equal(moving().width, 197);
-  assert.equal(guides.attributes.get('visibility'), 'hidden');
+  assert.deepEqual(guides(), []);
   key('keyup', 'Alt');
   assert.equal(pressed(), 'true');
   assert.equal(moving().width, 200);
@@ -1766,6 +1777,22 @@ test('selection actions follow frame eligibility and disappear when selection cl
   assertAction('unframeSelection', true);
   pointer('pointerdown', 800, 400); pointer('pointerup', 800, 400);
   for (const action of ['frameSelection', 'unframeSelection', 'duplicate', 'delete']) assertAction(action, false);
+});
+
+test('the marquee paints a translucent fill and one-pixel outline during a drag', (t) => {
+  const { editor, pointer } = setup(t, [
+    { type: 'rect', id: 'a', x: 320, y: 180, width: 80, height: 60 },
+    { type: 'rect', id: 'b', x: 500, y: 320, width: 60, height: 50 },
+  ]);
+  pointer('pointerdown', 300, 150);
+  pointer('pointermove', 590, 390);
+  const marquee = foregroundRect(editor, 'selection-marquee');
+  assert.deepEqual([marquee.x, marquee.y, marquee.width, marquee.height], [299.5, 149.5, 291, 241]);
+  assert.equal(marquee.stroke.width, 1);
+  assert.equal(marquee.fill.color.a, themeColor('accent').a * 0.12);
+  assert.ok(foregroundRect(editor, 'selection-bounds'));
+  pointer('pointerup', 590, 390);
+  assert.equal(foregroundRect(editor, 'selection-marquee'), undefined);
 });
 
 test('toolbar gaps share hover and activation boundaries without starting canvas gestures', (t) => {
@@ -1832,17 +1859,8 @@ test('the gap between toolbar panels allows canvas drawing and wheel gestures', 
 test('the focused toolbar button supplies the app tooltip and only its surface masks selection', (t) => {
   const { editor, surface, element } = setup(t);
   const tooltips = createTooltipController(window, new AbortController().signal);
-  editor.setUiOccluders(editor.overlay, []);
-  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
-  const occluders = mask.children.find((node) => node.tagName === 'g');
-  const before = occluders.children.length;
-  const panels = editor.overlay.layers.flatMap((layer) => layer.rectangles)
-    .filter((rect) => ['ui-toolbar', 'ui-toolbar-secondary'].includes(rect.id));
+  const panels = chromeOccluders(editor).filter((rect) => ['ui-toolbar', 'ui-toolbar-secondary'].includes(rect.id));
   assert.equal(panels.length, 2);
-  for (const { x, y, width, height } of panels) {
-    assert.ok(occluders.children.some((node) => Object.entries({ x, y, width, height })
-      .every(([key, value]) => node.attributes.get(key) === String(value))), 'both toolbar panels mask selection graphics');
-  }
   const button = element('editor-rectangle-tool');
   const paintedButton = () => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'ui-toolbar-rectangle');
   button.focus();
@@ -1853,7 +1871,6 @@ test('the focused toolbar button supplies the app tooltip and only its surface m
   const target = tooltips.resolve(overlay.layers.flatMap((layer) => layer.tooltipTargets ?? []));
   assert.equal(target.id, 'editor-rectangle-tool');
   const tooltip = renderTooltip(target, surface.clientWidth, surface.clientHeight);
-  editor.setUiOccluders(overlay, tooltip.rectangles);
   const { x, y, width, height, shadow } = tooltip.rectangles[0];
   assert.equal(shadow, 'tooltip');
   assert.equal(tooltip.clip, undefined);
@@ -1861,9 +1878,8 @@ test('the focused toolbar button supplies the app tooltip and only its surface m
   assert.deepEqual(content.clip, { x, y, width, height });
   assert.deepEqual(content.labels.map((label) => label.text), ['Rectangle', 'R']);
   assert.deepEqual(content.rectangles, []);
-  assert.equal(occluders.children.length, before + 1);
-  assert.ok(occluders.children.some((node) => Object.entries({ x, y, width, height })
-    .every(([key, value]) => node.attributes.get(key) === String(value))));
+  assert.equal(tooltip.rectangles[0].occludesForeground, true);
+  assert.equal(paintedButton().occludesForeground, undefined);
 });
 
 test('zoom controls own pointer and wheel input, mask selection, and preserve the drawing tool', (t) => {
@@ -1880,13 +1896,7 @@ test('zoom controls own pointer and wheel input, mask selection, and preserve th
   const panel = overlayRect('ui-zoom-toolbar');
   assert.equal(panel.fill.type, 'liquid-glass');
   assert.equal(element('editor-zoom-toolbar').attributes.get('role'), 'toolbar');
-  editor.setUiOccluders(editor.overlay, []);
-  const mask = descendants(surface).find((node) => node.attributes.get('id') === 'editor-selection-mask');
-  const occluders = mask.children.find((node) => node.tagName === 'g');
-  const matches = occluders.children.filter((node) => ['x', 'y', 'width', 'height']
-    .every((key) => node.attributes.get(key) === String(panel[key])));
-  assert.equal(matches.length, 1);
-  assert.equal(matches[0].attributes.get('rx'), String(panel.cornerRadius));
+  assert.equal(panel.occludesForeground, true);
 
   for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
     assert.equal(wheel(...point('zoom-reset'), modifiers).defaultPrevented, true);
@@ -1915,7 +1925,7 @@ test('zoom controls own pointer and wheel input, mask selection, and preserve th
   assert.deepEqual(editor.scene, scene);
 });
 
-test('animated zoom keeps camera, percentage and SVG selection synchronized while retargeting and then becomes idle', (t) => {
+test('animated zoom keeps camera, percentage and Pigment selection synchronized while retargeting and then becomes idle', (t) => {
   let now = 0, requests = 0;
   const motion = createMotion(() => requests++, () => now);
   const { editor, surface, select, element, frame, pendingFrames } = dragFixture(t, 'a', true, motion);
@@ -1925,9 +1935,6 @@ test('animated zoom keeps camera, percentage and SVG selection synchronized whil
   const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
   const anchor = screenToWorld(editor.camera, center);
   const corners = getRectCorners(scene.children[0]);
-  const outline = descendants(surface).find((node) => node.attributes.get('data-selection-node') === 'a');
-  const handles = new Map(descendants(surface).filter((node) => node.attributes.has('data-handle'))
-    .map((node) => [node.attributes.get('data-handle'), node]));
 
   function assertSynchronized() {
     const camera = editor.camera;
@@ -1941,11 +1948,15 @@ test('animated zoom keeps camera, percentage and SVG selection synchronized whil
     const points = ['nw', 'ne', 'se', 'sw'].map((corner) => {
       const point = corners[corner];
       const x = camera.x + point.x * camera.zoom, y = camera.y + point.y * camera.zoom;
-      assert.equal(handles.get(corner).attributes.get('transform'), `translate(${x} ${y})`);
-      assert.equal(handles.get(corner).attributes.get('visibility'), 'visible');
-      return `${x},${y}`;
+      const handle = foregroundRect(editor, `resize-handle-${corner}`);
+      assert.equal(handle.x, x - 4.75);
+      assert.equal(handle.y, y - 4.75);
+      assert.equal(handle.width, 9.5);
+      assert.equal(handle.stroke.width, 1.5);
+      assert.equal(foregroundRect(editor, `selection-a-${corner}`).height, 1);
+      return { x, y };
     });
-    assert.equal(outline.attributes.get('points'), points.join(' '));
+    assert.deepEqual(outlineOrigins(editor, 'a'), points);
     const fixed = screenToWorld(camera, center);
     assert.ok(Math.hypot(fixed.x - anchor.x, fixed.y - anchor.y) < 1e-9);
   }
@@ -2229,7 +2240,7 @@ test('point text sizes to explicit lines, preserves native composition and commi
   emit(textarea(), 'compositionstart');
   type('A\t字  \n\nB');
   assert.equal(emit(textarea(), 'keydown', { key: 'Escape' }).defaultPrevented, false);
-  emit(textarea(), 'compositionend');
+  emit(textarea(), 'compositionend', { data: '\t字  \n\nB' });
   const node = editor.scene.children.at(-1);
   assert.equal(node.type, 'text');
   assert.deepEqual([node.x, node.y], [350, 200]);
@@ -2267,31 +2278,32 @@ test('point text sizes to explicit lines, preserves native composition and commi
   assert.equal(surface.dataset.selectedId, node.id, 'an empty placement restores the previous selection');
 });
 
-test('native text editing inherits nested rounded frame clips without replacing the focused textarea', (t) => {
+test('text decorations inherit nested rounded frame clips without replacing the focused textarea', (t) => {
+  installDocumentFace(t);
   const label = { type: 'text', id: 'clipped-label', text: 'Edit', x: 0, y: 0, width: 160, height: 100,
     fontSize: 24, sizing: 'fixed', fill: { type: 'solid', color: { r: 1, g: 1, b: 1, a: 1 } } };
   const inner = { type: 'frame', id: 'inner', x: 10, y: 12, width: 80, height: 60, cornerRadius: 60, clipContent: true,
     transform: { a: 0, b: 1, c: -1, d: 0, tx: 130, ty: 0 }, children: [label] };
   const outer = { ...inner, id: 'outer', width: 150, height: 130, cornerRadius: 20,
     transform: { a: 1, b: 0, c: 0, d: 1, tx: 300, ty: 40 }, children: [inner] };
-  const { surface, element, key } = setup(t, [outer]);
+  const { editor, surface, element, key } = setup(t, [outer]);
   emit(element('editor-layers').children.find((row) => row.dataset.layerId === label.id), 'click');
   key('keydown', 'Enter');
   const input = document.activeElement;
   assert.equal(input.tagName, 'textarea');
-  const box = input.parent, clipGroup = box.parent;
-  const clips = descendants(surface).filter((node) => node.tagName === 'clipPath' && node.id?.startsWith('editor-text-frame'));
-  assert.equal(clips.length, 2);
-  assert.equal(clipGroup.attributes.get('clip-path'), `url(#${clips[1].id})`);
-  assert.equal(clips[1].attributes.get('clip-path'), `url(#${clips[0].id})`);
-  assert.deepEqual(clips.map((clip) => clip.children[0].attributes.get('transform')),
-    ['matrix(1 0 0 1 300 40)', 'matrix(0 1 -1 0 430 40)']);
-  assert.deepEqual(clips.map((clip) => clip.children[0].attributes.get('rx')), ['20', '30']);
+  const decoration = () => editor.overlay.foreground.find((layer) => layer.clipFrames?.length);
+  assert.deepEqual(decoration().clipFrames.map((clip) => [clip.id, clip.cornerRadius, clip.transform]), [
+    ['outer', 20, outer.transform],
+    ['inner', 60, { a: 0, b: 1, c: -1, d: 0, tx: 430, ty: 40 }],
+  ]);
+  assert.ok(foregroundRect(editor, 'text-selection-0'));
   input.value = 'Editing'; emit(input, 'input');
   assert.equal(document.activeElement, input);
-  assert.equal(input.parent, box);
+  assert.equal(input.parent, surface);
+  assert.ok(foregroundRect(editor, 'text-caret'));
   emit(input, 'keydown', { key: 'Enter', metaKey: true });
-  assert.ok(clips.every((clip) => !surface.contains(clip)));
+  assert.equal(decoration(), undefined);
+  assert.equal(surface.contains(input), false);
 });
 
 test('text inspector edits size and solid fill and restores rectangle controls on selection change', (t) => {
@@ -2434,38 +2446,36 @@ test('line height previews, scrubs, and returns to automatic spacing through the
   assert.deepEqual([layer().height, layer().sizing], [8, 'fixed']);
   key('keydown', 'Enter');
   assert.equal(document.activeElement.style.lineHeight, '4px');
-  const box = descendants(surface).find((child) => child.tagName === 'foreignObject');
-  assert.ok(Number(box.attributes.get('y')) + Number(box.attributes.get('height')) >= 36 * 0.7 + 8,
-    'the native editor covers the last baseline even when the glyphs overlap');
+
 });
 
-test('outline text editing shares geometry, document history, and IME state inside a clipped transform', async (t) => {
-  const bytes = await readFile(new URL('../public/fonts/pigment-sans-latin.woff2', import.meta.url));
-  setDocumentTextFaces({ 'katagami-sans': await loadGlyphFace(Uint8Array.from(bytes).buffer) });
-  t.after(() => setDocumentTextFaces(undefined));
+test('outline text editing shares geometry, document history, and IME state inside a clipped transform', (t) => {
+  installDocumentFace(t);
   const child = { type: 'text', id: 'document-label', x: 20, y: 30, width: 110, height: 1,
     text: 'Alpha beta gamma', fontSize: 22, sizing: 'auto-height' };
   const transform = { a: 0, b: 1, c: -1, d: 0, tx: 660, ty: 210 };
   const frame = { type: 'frame', id: 'text-frame', x: 0, y: 0, width: 180, height: 125, clipContent: true, transform, children: [child] };
   const { editor, element, surface, pointer, key } = setup(t, [frame]);
   const current = () => findNode(editor.scene, child.id);
-  const selection = () => descendants(surface).find(({ attributes }) => attributes.has('data-text-selection'));
+  const decoration = () => editor.overlay.foreground.find((layer) => layer.clipFrames?.length);
   const press = (input, key, modifiers) => emit(input, 'keydown', { key, ...modifiers });
   const insert = (input, data) => emit(input, 'beforeinput', { inputType: 'insertText', data });
   const layer = element('editor-layers').children.find((row) => row.dataset.layerId === child.id);
   emit(layer, 'click');
   key('keydown', 'Enter');
   const input = document.activeElement;
-  assert.equal(input.dataset.outline, 'true');
+  assert.equal(input.attributes.get('aria-label'), 'Edit text layer');
   assert.deepEqual([input.selectionStart, input.selectionEnd], [0, child.text.length]);
-  assert.equal(selection().parent.attributes.get('clip-path'), 'url(#editor-text-frame-clip-0)');
-  assert.equal(selection().attributes.get('transform'), 'matrix(0 1 -1 0 630 230)');
+  assert.equal(decoration().clipFrames[0].id, frame.id);
+  assert.deepEqual(foregroundRect(editor, 'text-selection-0').transform, { ...transform, tx: 630, ty: 230 });
   const paragraph = layoutOutlineText(current()).paragraph;
   const caret = paragraph.lines[0].carets[2];
   const at = transformPoint(transform, { x: child.x + caret.x, y: child.y + paragraph.capHeight / 2 });
   pointer('pointerdown', at.x, at.y, { pointerType: 'mouse' });
   emit(window, 'pointerup', { pointerId: 1, pointerType: 'mouse', clientX: at.x, clientY: at.y });
   assert.deepEqual([input.selectionStart, input.selectionEnd], [2, 2]);
+  assert.equal(foregroundRect(editor, 'text-caret').x, caret.x);
+  assert.equal(foregroundRect(editor, 'text-caret').width, 1.5);
   press(input, 'ArrowLeft', { shiftKey: true, altKey: true });
   assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [0, 2, 'backward']);
   insert(input, '🌏');
@@ -2478,6 +2488,7 @@ test('outline text editing shares geometry, document history, and IME state insi
   input.value = 'épha beta gamma'; input.setSelectionRange(1, 1, 'forward');
   emit(input, 'input', { inputType: 'insertCompositionText', data: 'é', isComposing: true });
   assert.equal(current().text, 'épha beta gamma');
+  assert.equal(foregroundRect(editor, 'text-preedit-0').height, 1.5);
   emit(input, 'compositionend', { data: '' });
   assert.equal(current().text, child.text);
   assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 2]);
@@ -2533,11 +2544,8 @@ test('dragging the text tool previews a fixed box and groups placement and typin
   pointer('pointerdown', 600, 400); pointer('pointerup', 480, 378);
   const input = document.activeElement;
   assert.equal(input.tagName, 'textarea');
-  assert.equal(input.wrap, 'soft');
+  assert.equal(input.wrap, 'off');
   input.value = 'One\nTwo\nThree'; emit(input, 'input');
-  const box = descendants(surface).find((child) => child.tagName === 'foreignObject');
-  assert.equal(Number(box.attributes.get('width')), 120);
-  assert.ok(Number(box.attributes.get('height')) >= 3 * 28.8);
   emit(input, 'keydown', { key: 'Enter', metaKey: true });
   assert.deepEqual([last().width, last().height], [120, 22]);
   key('keydown', 'z', { metaKey: true });
@@ -2606,15 +2614,16 @@ test('nested layer selection resolves canvas outlines and inspector edits throug
   const { editor, element, surface, key } = setup(t, [parent]);
   const select = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
   select(child.id);
-  const outline = descendants(surface).find((node) => node.attributes.get('data-selection-node') === child.id);
-  assert.equal(outline.attributes.get('points'), '480,110 480,150 450,150 450,110');
+  assert.deepEqual(outlineOrigins(editor, child.id), [{ x: 480, y: 110 }, { x: 480, y: 150 },
+    { x: 450, y: 150 }, { x: 450, y: 110 }]);
   assert.equal(element('editor-property-x').value, '480');
   assert.equal(element('editor-property-y').value, '110');
   assert.equal(element('editor-property-rotation').value, '90');
   const x = element('editor-property-x');
   x.focus(); x.value = '500'; emit(x, 'input'); emit(x, 'keydown', { key: 'Enter' });
   assert.equal(editor.scene.children[0].children[0].transform.ty, -20);
-  assert.equal(outline.attributes.get('points'), '500,110 500,150 470,150 470,110');
+  assert.deepEqual(outlineOrigins(editor, child.id), [{ x: 500, y: 110 }, { x: 500, y: 150 },
+    { x: 470, y: 150 }, { x: 470, y: 110 }]);
   key('keydown', 'z', { metaKey: true });
   assert.deepEqual(editor.scene.children[0].children[0], child);
 
@@ -2828,8 +2837,7 @@ test('nested text editing places the native input in world coordinates and retai
   key('keydown', 'Enter');
   const input = document.activeElement;
   assert.equal(input.tagName, 'textarea');
-  const box = descendants(surface).find((node) => node.tagName === 'foreignObject');
-  assert.equal(box.attributes.get('transform'), 'matrix(0 1 -1 0 480 110)');
+  assert.equal(input.style.transform, 'matrix(0, 1, -1, 0, 480, 110)');
   input.value = 'Edited'; emit(input, 'input'); emit(input, 'keydown', { key: 'Enter', metaKey: true });
   assert.equal(editor.scene.children.length, 1);
   assert.equal(editor.scene.children[0].children[0].text, 'Edited');
@@ -3025,9 +3033,9 @@ test('Unframe toolbar promotes a collapsed frame at its layer position and resto
   for (const id of ['a', 'b', 'c']) {
     assert.equal(row(id).attributes.get('aria-selected'), 'true');
     assert.equal(row(id).attributes.get('aria-level'), '1');
-    const outline = descendants(surface).find((node) => node.attributes.get('data-selection-node') === id);
-    const corners = geometry.get(id);
-    assert.equal(outline.attributes.get('points'), ['nw', 'ne', 'se', 'sw'].map((corner) => `${corners[corner].x},${corners[corner].y}`).join(' '));
+    assert.deepEqual(outlineOrigins(editor, id), Object.values(geometry.get(id)));
+    assert.equal(foregroundRect(editor, 'selection-bounds').stroke.width, 1);
+    assert.equal(foregroundRect(editor, 'resize-handle-nw'), undefined);
   }
   assert.equal(element('editor-property-x').hidden, true, 'multi-selection replaces the single-layer inspector');
   assert.equal(button.disabled, true);
@@ -3060,8 +3068,8 @@ test('Unframe shortcut promotes one rotated child and presents its world geometr
   assert.equal(element('editor-property-cornerRadius').hidden, false);
   assert.equal(element('editor-property-cornerRadius').value, '8');
   assert.equal(element('editor-frame-clip-content').hidden, true);
-  const outline = descendants(surface).find((node) => node.attributes.get('data-selection-node') === child.id);
-  assert.equal(outline.attributes.get('points'), '480,110 480,150 450,150 450,110');
+  assert.deepEqual(outlineOrigins(editor, child.id), [{ x: 480, y: 110 }, { x: 480, y: 150 },
+    { x: 450, y: 150 }, { x: 450, y: 110 }]);
 });
 
 test('Unframe applies once to a selected ancestor and retains a selected nested frame as a promoted child', (t) => {

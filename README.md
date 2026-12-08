@@ -594,10 +594,9 @@ Accordion and its 2px inset around the header and content. Layers keeps constant
 draws visible rows, so offscreen items do not create layout nodes.
 
 The editor owns a cloned scene, while the active tool, selection, pointer gestures, and history
-stay outside scene nodes. SVG draws the editor handles above the WebGPU canvas;
-the actual shapes, toolbar, layers, properties, and arrangement panels render in WebGPU. The toolbar is a separate
-screen-space UI drawing list, using the same rectangle pipeline for its panel and
-button states. All toolbars share the glass material, subtle shadow, and light hover treatment.
+stay outside scene nodes. Pigment draws selection bounds, handles, the marquee, and snap guides
+in screen pixels. The toolbar uses the same rectangle pipeline for its panel and button states.
+All toolbars share the glass material, subtle shadow, and light hover treatment.
 The theme defaults to pill-shaped toolbars with circular tool buttons.
 Its monochrome icons live in `src/icons/` and render directly in
 the final WebGPU target from plain vector data. Unavailable actions are hidden:
@@ -731,9 +730,12 @@ UI pointer hit regions come from the same layout as their drawing lists and
 take priority over document picking. Captured presses stay with the control where
 they started, even when dragged across other panels. Visually hidden semantic buttons
 supply keyboard focus and accessibility. WebGPU renders their focus indicators.
-Selection handles remain SVG for now, masked out behind UI panels. Pure hit
-testing and transform calculations live in `src/editor/geometry.ts`, sharing the
-core affine, shape, and paint functions with the renderer.
+Panel, popup, and tooltip footprints mask the editor overlay. Glass samples the
+backdrop before Pigment composites the editor marks. A transparent textarea receives
+keyboard, clipboard, and IME input while Pigment paints the text caret, selection,
+and composition underline with the document's rounded frame clips. Hit testing
+and transform calculations in `src/editor/geometry.ts` share the renderer's core
+affine, shape, and paint functions.
 
 Document coordinates correspond to CSS pixels at 100% zoom. The camera maps them
 to screen coordinates as `screen = document * zoom + cameraOffset`; its offset is
@@ -935,7 +937,7 @@ remaining work; [Slug attribution](docs/licenses/slug.txt) and the font's
 - `src/editor/arrangement-panel.ts` — Contextual GPU arrangement controls and tooltips.
 - `src/editor/arrangement-layout.ts` — Measured arrangement controls and hit regions.
 - `src/editor/editor.ts` — Pointer/keyboard interactions, editable scene, and undo history.
-- `src/editor/view.ts` — SVG selection handles, UI composition, and input routing.
+- `src/editor/view.ts` — Editor overlays, UI composition, and input routing.
 - `src/editor/layers-panel.ts` — GPU layer picker and scrolling.
 - `src/editor/scene-tree.ts` — Hierarchy traversal, world transforms, framing, and subtree edits.
 - `src/editor/layer-drop.ts` — Frame nesting and hierarchy-aware insertion targets.

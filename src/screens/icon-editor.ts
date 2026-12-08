@@ -24,6 +24,7 @@ import { createPinchZoom } from '../ui/pinch-zoom';
 import { createZoomToolbar } from '../editor/zoom-toolbar';
 import { createAccordion } from '../ui/accordion.ts';
 import { renderIconTile } from '../ui/icon-tile';
+import { lineRect } from '../ui/line';
 import { createIconPathAppearance } from './icon-path-appearance';
 import { renderIconPen } from './icon-pen-overlay';
 import { draggedIconPoint, iconPointToScreen, layoutIconEditor } from './icon-editor-layout';
@@ -66,15 +67,6 @@ const marqueeBounds = (start: Point, end: Point): Rect => ({
   x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
   width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y),
 });
-
-function line(id: string, from: Point, to: Point, color = HANDLE): RectNode {
-  const dx = to.x - from.x, dy = to.y - from.y;
-  const length = Math.hypot(dx, dy);
-  const cosine = length ? dx / length : 1, sine = length ? dy / length : 0;
-  return { type: 'rect', id, x: 0, y: -0.5, width: length, height: 1,
-    transform: { a: cosine, b: sine, c: -sine, d: cosine, tx: from.x, ty: from.y },
-    fill: { type: 'solid', color } };
-}
 
 /** A pannable path editor whose changes immediately feed the shared icon catalog. */
 export function createIconEditor(surface: HTMLElement, onBack: () => void, motion?: Motion) {
@@ -904,8 +896,8 @@ export function createIconEditor(surface: HTMLElement, onBack: () => void, motio
       const points = tool === 'select' ? visiblePoints() : [];
       for (const point of points) {
         if (point.kind !== 'control' || !point.anchor) continue;
-        handles.push(line(`icon-tether-${pointKey(point.ref)}`,
-          iconPointToScreen(point.anchor, viewBox, current.artboard), iconPointToScreen(point.point, viewBox, current.artboard)));
+        handles.push(lineRect(`icon-tether-${pointKey(point.ref)}`,
+          iconPointToScreen(point.anchor, viewBox, current.artboard), iconPointToScreen(point.point, viewBox, current.artboard), HANDLE));
       }
       for (const point of points) {
         const position = iconPointToScreen(point.point, viewBox, current.artboard);

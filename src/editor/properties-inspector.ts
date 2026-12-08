@@ -57,7 +57,7 @@ const ALIGN_OPTIONS: Record<StackAlignment, { label: string; column: IconId; row
 };
 
 export function createPropertiesInspector(
-  surface: SVGSVGElement,
+  surface: HTMLElement,
   actions: Pick<EditorActions, 'beginPropertyEdit' | 'previewPropertyEdit' | 'endPropertyEdit' | 'beginAppearanceEdit' | 'previewAppearanceEdit'
     | 'importFillImage' | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'setTextSizing' | 'setFrameClipContent' | 'setIcon' | 'setFontFamily'
     | 'setFrameLayoutMode' | 'setFrameLayoutAlignment' | 'setStackFill'>,

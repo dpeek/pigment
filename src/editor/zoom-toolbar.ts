@@ -13,7 +13,7 @@ export type ZoomToolbarOptions = {
 };
 
 /** Camera controls use the same glass surface, hit cells, focus and tooltips as editor tools. */
-export function createZoomToolbar(surface: HTMLElement | SVGSVGElement, actions: ZoomActions, motion?: Motion, options: ZoomToolbarOptions = {}) {
+export function createZoomToolbar(surface: HTMLElement, actions: ZoomActions, motion?: Motion, options: ZoomToolbarOptions = {}) {
   const prefix = options.semanticPrefix ?? 'editor';
   const semantics = document.createElement('div');
   semantics.id = `${prefix}-zoom-toolbar`;

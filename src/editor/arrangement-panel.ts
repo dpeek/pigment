@@ -24,7 +24,7 @@ const EMPTY: UiOverlay = { rectangles: [], labels: [], icons: [] };
 
 /** Contextual arrangement controls share the editor's GPU visuals and native semantics. */
 export function createArrangementPanel(
-  surface: SVGSVGElement, actions: Pick<EditorActions, 'arrange'>, motion?: Motion, toolbarLayout?: () => ToolbarLayout,
+  surface: HTMLElement, actions: Pick<EditorActions, 'arrange'>, motion?: Motion, toolbarLayout?: () => ToolbarLayout,
 ) {
   const fills = createInteractionFills(motion);
   const events = new AbortController();

@@ -17,7 +17,7 @@ import { componentPageNames, type ComponentPage } from './screens/component-navi
 import { createThemePanel } from './ui/theme-panel';
 import { createThemeToolbar } from './ui/theme-toolbar';
 import { loadThemeOverrides } from './ui/theme-overrides';
-import { uiLayers } from './ui';
+import { uiLayers, type UiOverlay } from './ui';
 import { createLabelShaper, drawGlyphLabels } from './ui/glyph-labels';
 import { setUiLabelShaper, shapeUiLabel } from './ui/text';
 import { createTooltipController } from './ui/tooltip';
@@ -223,7 +223,7 @@ async function start(): Promise<void> {
       : isIconEditor ? `Editing ${icon} path points`
       : isText ? 'Text specimen' : isComponents ? 'Component explorer' : 'Icon catalog');
     if (restoreFocus) {
-      (isEditor ? editorScreen.querySelector<SVGSVGElement>('#editor-surface')!
+      (isEditor ? editorScreen.querySelector<HTMLElement>('#editor-surface')!
         : isText ? textScreen : isIconEditor ? iconEditorScreen : isComponents ? componentsScreen : catalogScreen)
         .focus({ preventScroll: true });
     }
@@ -249,19 +249,17 @@ async function start(): Promise<void> {
       const current = activeScreen === 'editor' ? editor
         : activeScreen === 'text' ? textWorkspace
         : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
-      const overlay = current.overlay;
+      const overlay: UiOverlay = current.overlay;
       const layers = [...uiLayers(overlay), dock, ...uiLayers(themeToolbar.overlay), ...uiLayers(themeOverlay)];
       const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
       clock.wakeAt(tooltips.nextDeadline);
       const isText = activeScreen === 'text';
       const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
       if (tooltip) layers.push(...uiLayers(tooltip));
-      if (activeScreen === 'editor') {
-        editor.setUiOccluders(overlay, [...dock.rectangles, ...(tooltip?.rectangles ?? [])]);
-      }
       renderer.render(current.scene, {
         rectangles: [], labels: [], icons: [],
         layers: drawGlyphLabels(layers, shapeUiLabel),
+        foreground: overlay.foreground,
       }, activeScreen === 'editor' ? editor.camera : isText ? textWorkspace.camera : undefined,
       isText ? textWorkspace.glyphRuns : undefined);
     } catch (error) {
