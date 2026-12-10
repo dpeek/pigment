@@ -1,5 +1,7 @@
 import { IDENTITY, compose, invert, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
+import { diffBoardScenes, type BoardOperation } from '../board/document.ts';
+import { rebaseBoardEdit } from './board-edit.ts';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
 import { IMAGE_CENTER, type RectFill } from '../core/paint';
@@ -45,7 +47,7 @@ import { resolveScene, findNode, mapNodes, replaceWorldNodes, removeNodes, selec
   siblingSelection, setChildren, canFrameSelection, frameSelection as wrapSelection,
   canUnframeSelection, unframeSelection as unwrapSelection, canMoveSceneNodes, moveSceneNodes } from './scene-tree';
 
-type Snapshot = { scene: Scene; selectedIds: string[]; scopeId: string | null; fontRevision: number };
+type Snapshot = { scene: Scene; selectedIds: string[]; scopeId: string | null; fontRevision: number; appliedScene?: Scene };
 type PanGesture = { pointerId: number; start: Point; original: Camera };
 type MarqueeGesture = {
   pointerId: number; start: Point; current: Point;
@@ -75,11 +77,14 @@ export type Editor = {
   readonly overlay: UiOverlay;
   /** Apply the shared motion sample before painting the camera and selection UI. */
   updateMotion(): void;
+  /** Update the local editor projection, including edits awaiting acknowledgement. */
+  applyBoardScene(scene: Scene): void;
   setActive(active: boolean): void;
   destroy(): void;
 };
 
 export type EditorOptions = {
+  board?: { commit(ops: BoardOperation[]): void };
   motion?: Motion;
   clock?: FrameClock;
   initialCamera?: Camera;
@@ -125,12 +130,14 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   let nextPropertyEditId = 1;
   const undoStack: Snapshot[] = [];
   const redoStack: Snapshot[] = [];
+  let pendingCommit: Snapshot | undefined;
   const events = new AbortController();
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
     select, selectLayers, renameLayer, setTool, toggleSnap, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
-    beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit, importFillImage, endPropertyEdit,
+    beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit,
+    importFillImage: options.board && !options.importImage ? undefined : importFillImage, endPropertyEdit,
     beginBackgroundEdit, previewBackgroundEdit,
     previewText, endTextEdit, setTextSizing, setFrameClipContent, setFontFamily, setIcon,
     setFrameLayoutMode, setFrameLayoutAlignment, setStackFill,
@@ -239,6 +246,15 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
 
   function publish(invalidate = true): void {
     if (scene !== laidOutScene) scene = laidOutScene = reflowScene(scene);
+    // Some actions record before mutation, others after the final pointer sample.
+    // At publication both forms have their final, arranged document.
+    if (pendingCommit && options.board) {
+      const before = pendingCommit;
+      pendingCommit = undefined;
+      before.appliedScene = scene;
+      const ops = diffBoardScenes(before.scene, scene);
+      if (ops.length) options.board.commit(ops);
+    }
     if (scopeId && findNode(scene, scopeId)?.type !== 'frame') scopeId = null;
     const siblings = siblingSelection(scene, selectedIds);
     const roots = selectionRoots(scene, selectedIds);
@@ -265,6 +281,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }
 
   function record(before: Snapshot): void {
+    if (options.board) pendingCommit = before;
     undoStack.push(before);
     if (undoStack.length > 100) undoStack.shift();
     redoStack.length = 0;
@@ -696,7 +713,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     let id: string;
     do { id = `${type === 'rect' ? 'rectangle' : type}-${nextId[type]++}`; }
     while (findNode(scene, id));
-    return id;
+    return options.board ? `${id}-${crypto.randomUUID()}` : id;
   }
 
   function duplicate(): void {
@@ -847,10 +864,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (pan) { endPan(false); return; }
     if (marquee) { endMarquee(false); return; }
     if (gesture) { endGesture(false); return; }
-    const previous = undoStack.pop();
-    if (!previous) return;
-    redoStack.push(snapshot());
-    restore(previous);
+    applyHistory(undoStack, redoStack);
   }
 
   function redo(): void {
@@ -858,10 +872,78 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     endTextEdit(true);
     if (gesture || pan || marquee) return;
     endPropertyEdit(true);
-    const next = redoStack.pop();
-    if (!next) return;
-    undoStack.push(snapshot());
-    restore(next);
+    applyHistory(redoStack, undoStack);
+  }
+
+  function applyHistory(from: Snapshot[], to: Snapshot[]): void {
+    while (from.length) {
+      const entry = from.pop()!;
+      const restored = options.board && entry.appliedScene
+        ? rebaseBoardEdit(entry.appliedScene, entry.scene, scene) : entry.scene;
+      if (!restored || (options.board && !diffBoardScenes(scene, restored).length)) continue;
+      const before = snapshot();
+      if (options.board) pendingCommit = before;
+      to.push(before);
+      restore({ ...entry, scene: restored });
+      return;
+    }
+    publish();
+  }
+
+  function applyBoardScene(incoming: Scene): void {
+    if (!options.board) return;
+    const next = reflowScene({ ...incoming, children: mapNodes(incoming.children, refreshNodeBounds) });
+    const draft = gesture?.before ?? textEdit?.before ?? propertyEdit?.before;
+    const before = draft?.scene ?? scene;
+    try {
+      if (!diffBoardScenes(before, next).length) return;
+    } catch {
+      // A peer may have deleted and recreated an ID with a different layer type.
+      // The full projection still applies. Old history cannot target that identity.
+      undoStack.length = 0;
+      redoStack.length = 0;
+    }
+    view.cancelLayerDrag();
+    if (draft) {
+      // Keep disjoint previews alive by advancing their baselines along with the
+      // visible scene. Continuing a preview on a deleted or reparented layer,
+      // or with an incompatible edit to the same property, would lose work.
+      const ids = gesture ? gesture.originals.map(node => node.id)
+        : textEdit ? [textEdit.id] : propertyEdit && propertyEdit.kind !== 'background' ? [propertyEdit.original.id] : [];
+      if (scopeId) ids.push(scopeId);
+      const original = new Map(resolveScene(before).map(entry => [entry.node.id, entry]));
+      const updated = new Map(resolveScene(next).map(entry => [entry.node.id, entry]));
+      const compatible = ids.every(id => {
+        const a = original.get(id);
+        const b = updated.get(id);
+        // The native input has its own text model. End the session when the
+        // shared string changes so its next keystroke cannot restore stale text.
+        if (textEdit?.id === id && a?.node.type === 'text' && b?.node.type === 'text' && a.node.text !== b.node.text) return false;
+        return a?.parentId === b?.parentId && a?.node.type === b?.node.type;
+      });
+      const merged = compatible ? rebaseBoardEdit(before, scene, next) : undefined;
+      if (merged) {
+        draft.scene = next;
+        scene = merged;
+        const updateOriginal = (node: SceneNode) => updated.get(node.id)?.world ?? node;
+        if (gesture) {
+          gesture.original = updateOriginal(gesture.original);
+          gesture.originals = gesture.originals.map(updateOriginal);
+          const snap = gesture.snapping;
+          if (snap) gesture.snapping = { ...gestureSnapping(gesture.originals, snap.point, snap.shift), dragged: snap.dragged };
+        }
+        if (propertyEdit && propertyEdit.kind !== 'background') propertyEdit.original = updateOriginal(propertyEdit.original);
+        publish();
+        return;
+      }
+      endTextEdit(false);
+      endPropertyEdit(false);
+      endGesture(false);
+    }
+    scene = next;
+    selectedIds = selectedIds.filter(id => !!findNode(scene, id));
+    syncScope();
+    publish();
   }
 
   function reset(): void {
@@ -874,10 +956,12 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     endMarquee(false);
     camera = { ...initialCamera };
     tool = 'select';
-    initial.children = mapNodes(initial.children, refreshNodeBounds);
-    if (JSON.stringify(scene) !== JSON.stringify(initial)) {
-      record(snapshot());
-      scene = structuredClone(initial);
+    if (!options.board) {
+      initial.children = mapNodes(initial.children, refreshNodeBounds);
+      if (JSON.stringify(scene) !== JSON.stringify(initial)) {
+        record(snapshot());
+        scene = structuredClone(initial);
+      }
     }
     selectedIds = [];
     scopeId = null;
@@ -1479,6 +1563,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     get camera() { return camera; },
     get overlay() { return view.overlay; },
     updateMotion,
+    applyBoardScene,
     setActive(next) {
       if (active === next) return;
       active = next;

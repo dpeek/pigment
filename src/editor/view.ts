@@ -64,7 +64,7 @@ export type EditorActions = {
   endPropertyEdit(commit: boolean): void;
   beginAppearanceEdit(): number | null;
   previewAppearanceEdit(change: AppearanceChange): void;
-  importFillImage(file: File, sessionId: number, signal?: AbortSignal): Promise<boolean>;
+  importFillImage?(file: File, sessionId: number, signal?: AbortSignal): Promise<boolean>;
   beginBackgroundEdit(): number | null;
   previewBackgroundEdit(change: PaintPickerChange): void;
 };
@@ -177,7 +177,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   let camera: Camera;
   let selectionNodes: readonly SceneNode[] = [];
   let showHandles = false;
-  const toolbar = createToolbar(surface, actions, options.motion);
+  const toolbar = createToolbar(surface, actions, options.motion, !!options.board);
   const zoomToolbar = createZoomToolbar(surface, actions, options.motion);
   const layers = createLayersPanel(surface, actions, options, (dragging) => {
     if (!toolbarState) return;

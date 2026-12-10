@@ -15,7 +15,9 @@ const disconnected = Promise.withResolvers<void>();
 const close = () => disconnected.resolve();
 process.once("SIGINT", close);
 process.once("SIGTERM", close);
-void Bun.stdin.text().then(close, close);
+process.stdin.once('end', close);
+process.stdin.once('error', close);
+process.stdin.resume();
 
 try {
   await server.listen();

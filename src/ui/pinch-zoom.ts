@@ -5,6 +5,7 @@ type PinchOptions = {
   pointFromEvent(event: PointerEvent): Point;
   canStart(event: PointerEvent, point: Point, firstPointerId: number | undefined): boolean;
   begin(): Camera;
+  minZoom?(): number;
   update(camera: Camera): void;
   end?(): void;
 };
@@ -83,7 +84,7 @@ export function createPinchZoom(surface: PinchSurface, options: PinchOptions, si
       return;
     }
     const { camera, start } = pair;
-    const scaled = zoomCameraAt(camera, start.center, camera.zoom * current.distance / start.distance);
+    const scaled = zoomCameraAt(camera, start.center, camera.zoom * current.distance / start.distance, options.minZoom?.());
     options.update(panCamera(scaled, { x: current.center.x - start.center.x, y: current.center.y - start.center.y }));
   }
 

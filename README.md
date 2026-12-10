@@ -1,7 +1,43 @@
-# Renderer playground
+# Pigment
 
-Vite, TypeScript, and WebGPU. The editor opens with **Afterglow**, an editable album
-page for pigment. The title, artist, release details, and Play button sit over the
+Open `/` to create an empty shared artboard. In **Share**, choose **Copy edit link**
+to invite someone to edit in Pigment or through the HTTP API. Choose **Copy view
+link** to show the live canvas. Both links work without accounts.
+
+A view link opens the artwork fitted to the screen. Drag to pan, pinch to zoom,
+or use the zoom buttons. **Fit to content** frames the current artwork again.
+The viewer’s position and zoom stay local as edits come in. Each artboard gets
+one stable view link the first time an editor requests it.
+Committed edits are stored in the artboard’s Cloudflare Durable Object and reach
+other open editors over WebSocket. Camera, selection, and drag previews are local.
+Undo applies to your own edits. A tab retries unacknowledged edits with the same
+request ID, including after a reload in that tab. Image imports are available in
+the playground. Shared boards currently support document paints and bundled icons.
+
+### Editing from an agent
+
+Fetch the edit URL with `Accept: application/json` to get the layer outline and
+links to the full scene, edit endpoint, and JSON Schema. To obtain a view link,
+POST to the returned `viewLinkUrl` and read `url` from the response. Fetching
+a view URL as JSON returns the outline, scene and sync links with `access: "view"`. The links are relative
+to the site origin. For example, after setting `BOARD_URL` to your edit link:
+
+```sh
+curl -fsS -H 'Accept: application/json' "$BOARD_URL"
+curl -fsS -X POST "$BOARD_URL/operations" \
+  -H 'Content-Type: application/json' -H 'Prefer: return=minimal' \
+  -d '{"requestId":"first-card-1","operations":[{"op":"create","parentId":null,"node":{"id":"card","type":"rect","name":"Card","x":320,"y":160,"width":180,"height":100}}]}'
+```
+
+Send a new request ID for each batch. Reuse it for a retry. An optional
+`baseRevision` makes a batch conditional on the revision you read. A stale
+revision returns HTTP 409. Use `set` to change fields, including a layer’s
+position or fill, `move` for parenting and sibling order, and `delete` to remove
+a layer. All edits in a batch commit together.
+
+### Renderer playground
+
+Open `/playground` for **Afterglow**, an editable album page for Pigment. The title, artist, release details, and Play button sit over the
 full-bleed cover, with glass Back, Share, and More controls in the upper corners.
 Below the artwork, a two-line album note introduces eight tracks, with the last row
 partly visible at the bottom edge. Three dots mark the playing track in the number column. Circular Home and
@@ -47,7 +83,7 @@ The flat interior keeps fine detail. A curved rim that compresses lettering
 averages the pixels along that bend. The material's blur radius controls
 additional frost in local pixels, so the appearance follows the artwork when zooming.
 Reloading restores the demo, and **Reset** restores its initial scene through the usual
-undo history. Leave off `?demo=glass` to open Afterglow. Reset restores the original album
+undo history. Open `/playground` to return to Afterglow. Reset restores the original album
 document and opening camera; the zoom percentage button still returns to 100%.
 
 Use the **Editor / Icons / Components / Text** icon buttons in the floating top-left glass toolbar to switch screens; hover
@@ -285,14 +321,14 @@ Disabled. Invalid values give the field a red glow, even while it has focus.
 Correcting the value restores the focus glow. Use the Columns or Rows menu to swap
 state and value format. Each cell holds its state so the examples can be compared side by side.
 
-Requires Bun 1.4.4 or later and a browser with WebGPU support.
+Requires Bun 1.4.4 or later, a Node.js version supported by the Cloudflare CLI (22.23+, 24.22+, or 26.12+ within those major versions), and a browser with WebGPU support.
 
 ```sh
-bun install
+bun install --frozen-lockfile
 bun run dev
 ```
 
-Open the local URL printed by Vite. Edit `src/example-scene.ts` to change the
+Open the local URL printed by Vite to create an artboard. For the playground at `/playground`, edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
 
@@ -872,7 +908,7 @@ borders add no triangles or draw calls.
 ```sh
 bun run check   # TypeScript checks
 bun run test    # Run the suite with per-file isolation
-bun run build   # Check and build to dist/
+bun run build   # Check and build to .cloudflare/output/
 ```
 
 Use `bun run deploy` to build and publish to the existing

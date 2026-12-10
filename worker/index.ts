@@ -1,0 +1,208 @@
+import { createMergeableStore, type MergeableContent, type MergeableStore } from 'tinybase/mergeable-store';
+import { createCustomPersister, type Persists } from 'tinybase/persisters';
+import { WsServerDurableObject } from 'tinybase/synchronizers/synchronizer-ws-server-durable-object';
+import { applyBoardOperations, boardOperationSchema, emptyBoardScene } from '../src/board/document.ts';
+import { readBoardStore, writeBoardStore } from '../src/board/store.ts';
+import type { SceneNode } from '../src/scene.ts';
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const boardRoute = new RegExp(`^/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link))?$`);
+const schemaUrl = '/api/boards/schema';
+const maxOperations = 512;
+const maxBodyBytes = 512 * 1024;
+type Receipt = { digest: string; revision: number };
+type Env = { ASSETS: Fetcher };
+
+function json(body: unknown, status = 200, headers?: HeadersInit): Response {
+  const response = Response.json(body, { status, headers });
+  response.headers.set('Cache-Control', 'no-store');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  return response;
+}
+
+function outline(nodes: SceneNode[]): object[] {
+  return nodes.map(node => ({ id: node.id, type: node.type, name: node.name,
+    ...(node.type === 'frame' && { children: outline(node.children) }),
+  }));
+}
+
+async function readBatch(request: Request): Promise<unknown> {
+  if (!request.body) throw new Error('Expected a JSON operation batch.');
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '', size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return JSON.parse(text + decoder.decode());
+    size += value.byteLength;
+    if (size > maxBodyBytes) {
+      void reader.cancel();
+      throw new RangeError('Operation batch exceeds the 512 KiB limit.');
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+const batchSchema = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  title: 'Pigment artboard edit batch',
+  description: 'POST a JSON batch to operationsUrl. Operations run in order and commit together. Retry the same batch with the same requestId. Specify baseRevision to reject edits to a newer board.',
+  type: 'object', required: ['requestId', 'operations'], additionalProperties: false,
+  properties: {
+    requestId: { type: 'string', minLength: 1, maxLength: 120 },
+    baseRevision: { type: 'integer', minimum: 0 },
+    operations: { type: 'array', minItems: 1, maxItems: maxOperations, items: boardOperationSchema },
+  },
+  examples: [{ requestId: 'insert-title-1', operations: [{ op: 'create', parentId: null,
+    node: { id: 'card', type: 'rect', x: 32, y: 32, width: 160, height: 96 } }] }],
+};
+
+/** A single board serializes all accepted writes. WebSocket peers subscribe to its committed state. */
+export class Artboard extends WsServerDurableObject<Env> {
+  // The superclass calls createPersister during construction, before subclass field initializers.
+  declare private live: MergeableStore;
+
+  override createPersister() {
+    this.live = createMergeableStore();
+    const content = this.ctx.storage.kv.get<MergeableContent>('content');
+    if (content) this.live.setMergeableContent(content);
+    const mergeableOnly: Persists.MergeableStoreOnly = 2;
+    // HTTP commits persist the complete stamp history and the retry receipt together. Never
+    // save the live projection separately: waking clients need exactly the last committed state.
+    return createCustomPersister(this.live,
+      async () => undefined, async () => {},
+      () => undefined, () => {}, undefined, mergeableOnly);
+  }
+
+  override authorize() {
+    // fetch checks the capability before passing the socket to TinyBase.
+    return { readOnly: true };
+  }
+
+  private boardAccess(token: string) {
+    if (token === this.ctx.storage.kv.get('editToken')) return 'edit';
+    if (token === this.ctx.storage.kv.get('viewToken')) return 'view';
+  }
+
+  private viewLink(boardId: string): Response {
+    let token = this.ctx.storage.kv.get<string>('viewToken');
+    if (!token) {
+      token = crypto.randomUUID();
+      this.ctx.storage.kv.put('viewToken', token);
+    }
+    return json({ url: `/b/${boardId}/${token}` });
+  }
+
+  initialize(editToken: string): void {
+    if (this.ctx.storage.kv.get('editToken')) throw new Error('Artboard already exists.');
+    const initial = createMergeableStore();
+    writeBoardStore(initial, emptyBoardScene(), 0);
+    const content = initial.getMergeableContent();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.kv.put('editToken', editToken);
+      this.ctx.storage.kv.put('content', content);
+    });
+    this.live.applyMergeableChanges(content);
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const match = boardRoute.exec(url.pathname);
+    const access = match && this.boardAccess(match[2]);
+    if (!access) return json({ error: 'Artboard not found.' }, 404);
+    const route = match[3];
+    if (route === 'sync') {
+      // Both capabilities join the same room. Its WebSocket tags contain only the board ID.
+      return super.fetch!(new Request(new URL('/' + match[1], url), request));
+    }
+    if (route) {
+      if (access !== 'edit') return json({ error: 'This action requires an edit link.' }, 403);
+      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, { Allow: 'POST' });
+      return route === 'view-link' ? this.viewLink(match[1]) : this.applyBatch(request);
+    }
+    if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET' });
+    const sceneUrl = `${url.pathname}?view=scene`;
+    const linkHeader = access === 'edit' ? `<${schemaUrl}>; rel="describedby"` : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
+    if (request.headers.get('accept')?.includes('text/html') && !request.headers.get('accept')?.includes('application/json')) {
+      const html = await this.env.ASSETS.fetch(new Request(new URL('/', url), { headers: { Accept: 'text/html' } }));
+      const response = new Response(html.body, html);
+      response.headers.set('Vary', 'Accept');
+      response.headers.set('Link', linkHeader);
+      response.headers.set('Cache-Control', 'no-store');
+      response.headers.set('Referrer-Policy', 'no-referrer');
+      return response;
+    }
+    const snapshot = readBoardStore(this.live)!;
+    const view = url.searchParams.get('view');
+    return json({ schemaVersion: 1, access, revision: snapshot.revision, sceneUrl, syncUrl: `${url.pathname}/sync`,
+      ...(access === 'edit' && { operationsUrl: `${url.pathname}/operations`, viewLinkUrl: `${url.pathname}/view-link`, schemaUrl }),
+      ...(view === 'scene' ? { scene: snapshot.scene } : { layers: outline(snapshot.scene.children) }),
+    }, 200, { ETag: `"${snapshot.revision}"`, Vary: 'Accept', Link: linkHeader });
+  }
+
+  private async applyBatch(request: Request): Promise<Response> {
+    let batch: unknown;
+    try { batch = await readBatch(request); } catch (error) {
+      return json({ error: error instanceof RangeError ? error.message : 'Expected a JSON operation batch.' }, error instanceof RangeError ? 413 : 400);
+    }
+    if (!batch || typeof batch !== 'object' || Array.isArray(batch)) return json({ error: 'Expected a JSON object.' }, 422);
+    const { operations, requestId, baseRevision } = batch as Record<string, unknown>;
+    if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 120 ||
+      !Array.isArray(operations) || !operations.length || operations.length > maxOperations ||
+      Object.keys(batch).some(key => !['operations', 'requestId', 'baseRevision'].includes(key)) ||
+      (baseRevision !== undefined && (typeof baseRevision !== 'number' || !Number.isSafeInteger(baseRevision) || baseRevision < 0))) {
+      return json({ error: 'Invalid operation batch. See the batch schema.', schemaUrl }, 422);
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify([operations, baseRevision]));
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+    // Everything after the digest through publication is synchronous, so another request
+    // cannot interleave with the revision check or receive a partially updated document.
+    const snapshot = readBoardStore(this.live)!;
+    const key = `receipt:${requestId}`;
+    const minimal = request.headers.get('Prefer')?.split(',').some(preference => preference.trim() === 'return=minimal');
+    const existing = this.ctx.storage.kv.get<Receipt>(key);
+    if (existing) return existing.digest === digest
+      ? json({ revision: snapshot.revision, ...(!minimal && { scene: snapshot.scene }), appliedRevision: existing.revision })
+      : json({ error: 'requestId already used with different operations.', revision: snapshot.revision }, 409);
+    if (baseRevision !== undefined && baseRevision !== snapshot.revision) return json({ error: 'Revision changed.', revision: snapshot.revision }, 409);
+    let scene;
+    try { scene = applyBoardOperations(snapshot.scene, operations); } catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'Invalid operation.' }, 422);
+    }
+    const revision = snapshot.revision + 1;
+    const staged = createMergeableStore().setMergeableContent(this.live.getMergeableContent());
+    writeBoardStore(staged, scene, revision);
+    const content = staged.getMergeableContent();
+    try {
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.kv.put('content', content);
+        this.ctx.storage.kv.put(key, { digest, revision } satisfies Receipt);
+      });
+    } catch (error) {
+      // SQLite enforces its byte limit on the structured-cloned value, including stamps.
+      if (error instanceof Error && /SQLITE_TOOBIG|SQLITE_FULL/.test(error.message)) {
+        return json({ error: 'Artboard storage limit reached. Reduce the edit size or create another artboard.', revision: snapshot.revision }, 413);
+      }
+      throw error;
+    }
+    this.live.applyMergeableChanges(content);
+    return json({ revision, ...(!minimal && { scene }), appliedRevision: revision });
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    const boards = (ctx.exports as { Artboard: DurableObjectNamespace<Artboard> }).Artboard;
+    if (pathname === '/api/boards' && request.method === 'POST') {
+      const id = crypto.randomUUID(), token = crypto.randomUUID();
+      await boards.getByName(id).initialize(token);
+      return json({ url: `/b/${id}/${token}` }, 201, { Location: `/b/${id}/${token}` });
+    }
+    if (pathname === schemaUrl && request.method === 'GET') return json(batchSchema);
+    const match = boardRoute.exec(pathname);
+    if (match) return boards.getByName(match[1]).fetch(request);
+    if (pathname.startsWith('/api/') || pathname.startsWith('/b/')) return json({ error: 'Not found.' }, 404);
+    return env.ASSETS.fetch(request);
+  },
+};

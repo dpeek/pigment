@@ -20,7 +20,7 @@ const BUTTON_IDS: Record<ToolbarAction, string> = {
 };
 
 /** Two editor surfaces share pointer ownership, keyboard navigation, and tooltips. */
-export function createToolbar(surface: HTMLElement, actions: EditorActions, motion?: Motion) {
+export function createToolbar(surface: HTMLElement, actions: EditorActions, motion?: Motion, resetViewOnly = false) {
   let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false,
     selectionCount: 0, tool: 'select', snapEnabled: true, gesture: null };
   let cached: ReturnType<typeof layoutToolbar> | undefined;
@@ -64,6 +64,7 @@ export function createToolbar(surface: HTMLElement, actions: EditorActions, moti
       state = next;
       toolbar.update([...buttons.keys()].map((action) => ({
         action, icon: toolbarIcon(action), ...toolbarTooltip(action, apple),
+        ...(action === 'reset' && resetViewOnly ? { label: 'Reset view' } : {}),
         selected: isEditorTool(action) ? action === state.tool : action === 'snap' ? state.snapEnabled : undefined,
         hidden: !toolbarActionAvailable(action, state),
       })), blocked || state.gesture !== null);

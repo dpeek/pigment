@@ -1,4 +1,7 @@
 import './style.css';
+import { connectBoard, openBoard, requestViewLink, subscribeBoardView } from './board/client';
+import { bindBoardShare } from './board/share';
+import { createBoardViewer } from './board/viewer';
 import { AFTERGLOW_COLLAPSED_FRAMES, AFTERGLOW_COVER_ID, EXAMPLE_SCENE_BOUNDS, scene } from './example-scene';
 import afterglowCoverUrl from './assets/pigment.jpeg';
 import { createBundledGlyphFonts } from './bundled-glyph-fonts';
@@ -9,10 +12,6 @@ import { createMotion } from './core/motion';
 import { observeFrameInputs } from './app-invalidation';
 import { createEditor } from './editor/editor';
 import { initialSceneCamera } from './editor/initial-camera';
-import { createTextWorkspace } from './screens/text-workspace';
-import { createIconCatalog } from './screens/icon-catalog';
-import { createIconEditor } from './screens/icon-editor';
-import { createComponentsScreen } from './screens/components';
 import { componentPageNames, type ComponentPage } from './screens/component-navigation';
 import { createThemePanel } from './ui/theme-panel';
 import { createThemeToolbar } from './ui/theme-toolbar';
@@ -53,6 +52,7 @@ function showError(error: unknown): void {
 }
 
 async function start(): Promise<void> {
+  const board = await openBoard();
   loadThemeOverrides();
   const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!;
   const editorScreen = document.querySelector<HTMLElement>('#editor-screen')!;
@@ -63,12 +63,30 @@ async function start(): Promise<void> {
   const themeSurface = document.querySelector<HTMLElement>('#theme-panel')!;
   const navigationElement = document.querySelector<HTMLElement>('#screen-navigation')!;
   const events = new AbortController();
-  const clock = createFrameClock(frame);
+  let drawWorkspace: ((timestamp: number) => void) | undefined;
+  const clock = createFrameClock((timestamp) => {
+    if (!drawWorkspace) return;
+    try {
+      motion.sample(timestamp);
+      if (appliedThemeRevision !== themeRevision()) {
+        for (const id of colorTokenIds) {
+          const { r, g, b, a } = themeColor(id);
+          document.documentElement.style.setProperty(`--theme-${id}`, `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`);
+        }
+        appliedThemeRevision = themeRevision();
+      }
+      drawWorkspace(timestamp);
+    } catch (error) {
+      stop();
+      showError(error);
+    }
+  });
+  let appliedThemeRevision = -1;
   const motion = createMotion(clock.invalidate);
   let activeScreen: Screen | undefined;
   const glyphFonts = createBundledGlyphFonts(events.signal, (loaded) => {
     if (loaded) setUiLabelShaper(createLabelShaper(glyphFonts.faces));
-    if (activeScreen) clock.invalidate();
+    if (drawWorkspace) clock.invalidate();
   });
 
   function stop(): void {
@@ -103,6 +121,30 @@ async function start(): Promise<void> {
   motion.setReducedMotion(preference.matches);
   preference.addEventListener('change', () => motion.setReducedMotion(preference.matches), { signal: events.signal });
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
+  observeFrameInputs(canvas, clock.invalidate, events.signal);
+  if (board?.access === 'view') {
+    editorScreen.hidden = editorScreen.inert = true;
+    navigationElement.hidden = true;
+    document.title = 'Live view · Pigment';
+    canvas.tabIndex = 0;
+    canvas.setAttribute('aria-label', 'Read-only artboard');
+    document.body.dataset.screen = 'viewer';
+    document.querySelector<HTMLElement>('#viewer-controls')!.hidden = false;
+    const status = document.querySelector<HTMLOutputElement>('#viewer-status')!;
+    const viewer = createBoardViewer(canvas, board.scene, clock.invalidate, {
+      zoomIn: document.querySelector<HTMLButtonElement>('#viewer-zoom-in')!,
+      zoomOut: document.querySelector<HTMLButtonElement>('#viewer-zoom-out')!,
+      fit: document.querySelector<HTMLButtonElement>('#viewer-fit')!,
+    }, events.signal);
+    subscribeBoardView(board, viewer.applyBoardScene, (message) => {
+      status.value = message === 'Live' ? 'Live view' : message;
+    }, events.signal);
+    drawWorkspace = () => renderer.render(viewer.scene, undefined, viewer.camera);
+    clock.invalidate();
+    import.meta.hot?.dispose(() => { stop(); renderer.destroy(); });
+    return;
+  }
+
   const glassDemo = params.get('demo') === 'glass';
   async function uploadImage(assetId: string, blob: Blob, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
@@ -114,18 +156,58 @@ async function start(): Promise<void> {
       bitmap.close();
     }
   }
-  const editor = createEditor(canvas, glassDemo
-    ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene, {
-      motion, clock,
-      async importImage(file, signal) {
-        const assetId = `image-${crypto.randomUUID()}`;
-        await uploadImage(assetId, file, signal);
-        return assetId;
-      },
-      removeImage: renderer.removeImage,
-      initialCamera: glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
-      initialCollapsedFrameIds: glassDemo ? undefined : AFTERGLOW_COLLAPSED_FRAMES,
-    });
+  let session: ReturnType<typeof connectBoard> | undefined;
+  const initialScene = board?.scene ?? (glassDemo ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene);
+  const editor = createEditor(canvas, initialScene, {
+    motion, clock,
+    board: board ? { commit: (operations) => session?.commit(operations) } : undefined,
+    importImage: board ? undefined : async (file, signal) => {
+      const assetId = `image-${crypto.randomUUID()}`;
+      await uploadImage(assetId, file, signal);
+      return assetId;
+    },
+    removeImage: renderer.removeImage,
+    initialCamera: board || glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
+    initialCollapsedFrameIds: board || glassDemo ? undefined : AFTERGLOW_COLLAPSED_FRAMES,
+  });
+  const tooltips = createTooltipController(window, events.signal, motion);
+
+  function drawOverlay(overlay: UiOverlay, extra: UiOverlay[], timestamp: number) {
+    const layers = [...uiLayers(overlay), ...extra];
+    const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
+    clock.wakeAt(tooltips.nextDeadline);
+    const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
+    if (tooltip) layers.push(...uiLayers(tooltip));
+    return { rectangles: [], labels: [], icons: [], layers: drawGlyphLabels(layers, shapeUiLabel), foreground: overlay.foreground };
+  }
+
+  if (board) {
+    const controls = document.querySelector<HTMLElement>('#board-controls')!;
+    const status = document.querySelector<HTMLOutputElement>('#board-status')!;
+    controls.hidden = false;
+    navigationElement.hidden = true;
+    editorScreen.setAttribute('role', 'region');
+    editorScreen.removeAttribute('aria-labelledby');
+    editorScreen.setAttribute('aria-label', 'Artboard editor');
+    document.title = 'Artboard · Pigment';
+    activeScreen = 'editor';
+    document.body.dataset.screen = activeScreen;
+    bindBoardShare(document.querySelector<HTMLElement>('#board-share')!, () => requestViewLink(board, events.signal), events.signal);
+    session = connectBoard(board, (scene) => editor.applyBoardScene(scene), (message) => {
+      status.value = message;
+    }, events.signal);
+    drawWorkspace = (timestamp) => {
+      editor.updateMotion();
+      renderer.render(editor.scene, drawOverlay(editor.overlay, [], timestamp), editor.camera);
+    };
+    clock.invalidate();
+    import.meta.hot?.dispose(() => { stop(); editor.destroy(); renderer.destroy(); });
+    return;
+  }
+
+  const [{ createIconCatalog }, { createIconEditor }, { createComponentsScreen }, { createTextWorkspace }] = await Promise.all([
+    import('./screens/icon-catalog'), import('./screens/icon-editor'), import('./screens/components'), import('./screens/text-workspace'),
+  ]);
   const catalog = createIconCatalog(catalogScreen, (icon) => navigate({ screen: 'icons', icon }), undefined, motion);
   const iconEditor = createIconEditor(iconEditorScreen, () => navigate({ screen: 'icons' }), motion);
   const theme = createThemePanel(themeSurface, motion);
@@ -133,7 +215,6 @@ async function start(): Promise<void> {
   const components = createComponentsScreen(componentsScreen, (page) => navigate({ screen: 'components', page }), motion,
     () => themeToolbar.top);
   const textWorkspace = createTextWorkspace(textScreen, glyphFonts, clock.invalidate, events.signal, motion);
-  let appliedThemeRevision = -1;
   let activeIcon: IconId | undefined;
   let activePage: ComponentPage | undefined;
   const navigation = createScreenNavigation(navigationElement,
@@ -142,8 +223,6 @@ async function start(): Promise<void> {
       if (activeScreen === 'components') return layoutComponentWorkspace(width, height).toolbarFrame;
       return appToolbarFrame(width, height);
     }, () => navigate({ screen: 'icons' }));
-  const tooltips = createTooltipController(window, events.signal, motion);
-
   let coverRequested = false;
   async function loadAfterglowCover(): Promise<void> {
     coverRequested = true;
@@ -229,44 +308,19 @@ async function start(): Promise<void> {
     }
   }
   window.addEventListener('hashchange', () => switchScreen(readRoute()), { signal: events.signal });
-  observeFrameInputs(canvas, clock.invalidate, events.signal);
-  switchScreen(readRoute());
-
-  function frame(timestamp: number): void {
-    try {
-      motion.sample(timestamp);
-      editor.updateMotion();
-      iconEditor.updateMotion();
-      if (appliedThemeRevision !== themeRevision()) {
-        for (const id of colorTokenIds) {
-          const { r, g, b, a } = themeColor(id);
-          document.documentElement.style.setProperty(`--theme-${id}`, `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`);
-        }
-        appliedThemeRevision = themeRevision();
-      }
-      const themeOverlay = theme.overlay;
-      const dock = navigation.overlay;
-      const current = activeScreen === 'editor' ? editor
-        : activeScreen === 'text' ? textWorkspace
-        : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
-      const overlay: UiOverlay = current.overlay;
-      const layers = [...uiLayers(overlay), dock, ...uiLayers(themeToolbar.overlay), ...uiLayers(themeOverlay)];
-      const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
-      clock.wakeAt(tooltips.nextDeadline);
-      const isText = activeScreen === 'text';
-      const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
-      if (tooltip) layers.push(...uiLayers(tooltip));
-      renderer.render(current.scene, {
-        rectangles: [], labels: [], icons: [],
-        layers: drawGlyphLabels(layers, shapeUiLabel),
-        foreground: overlay.foreground,
-      }, activeScreen === 'editor' ? editor.camera : isText ? textWorkspace.camera : undefined,
+  drawWorkspace = (timestamp) => {
+    editor.updateMotion();
+    iconEditor.updateMotion();
+    const current = activeScreen === 'editor' ? editor
+      : activeScreen === 'text' ? textWorkspace
+      : activeScreen === 'components' ? components : activeIcon ? iconEditor : catalog;
+    const extra = [navigation.overlay, ...uiLayers(themeToolbar.overlay), ...uiLayers(theme.overlay)];
+    const isText = activeScreen === 'text';
+    renderer.render(current.scene, drawOverlay(current.overlay, extra, timestamp),
+      activeScreen === 'editor' ? editor.camera : isText ? textWorkspace.camera : undefined,
       isText ? textWorkspace.glyphRuns : undefined);
-    } catch (error) {
-      stop();
-      showError(error);
-    }
-  }
+  };
+  switchScreen(readRoute());
 
   import.meta.hot?.dispose(() => {
     stop();

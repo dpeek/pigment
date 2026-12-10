@@ -117,7 +117,7 @@ export function createPaintControls(surface: HTMLElement, actions: Actions, sema
       input.remove();
       picker.finishImageChoice();
       try {
-        if (file && await actions.importFillImage(file, owner.sessionId, request.signal)
+        if (file && await actions.importFillImage?.(file, owner.sessionId, request.signal)
           && node?.id === owner.nodeId && !popup && !events.signal.aborted) {
           semanticButtons.get(owner.buttonId)?.focus({ preventScroll: true });
         }
@@ -150,7 +150,7 @@ export function createPaintControls(surface: HTMLElement, actions: Actions, sema
 
   let pickerPaint: RectFill = { type: 'solid', color: { ...BLUE } };
   const picker = createPaintPicker(surface, {
-    semanticParent, motion, toolbarBounds, chooseImage,
+    semanticParent, motion, toolbarBounds, chooseImage: actions.importFillImage ? chooseImage : undefined,
     changeImagePlacement(change) {
       if (popup?.target === 'fill' && isBoxNode(node) && node.fill?.type === 'image') {
         cancelImageRequest();

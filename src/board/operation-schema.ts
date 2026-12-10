@@ -1,0 +1,152 @@
+import { fontFamilies } from '../font.ts';
+import { iconIds } from '../icons/index.ts';
+import { STACK_ALIGNMENTS, STACK_DIRECTIONS, TEXT_SIZING_MODES } from '../scene.ts';
+
+type Schema = {
+  type?: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
+  enum?: readonly string[];
+  anyOf?: Schema[];
+  $ref?: string;
+  properties?: Record<string, Schema>;
+  required?: readonly string[];
+  additionalProperties?: boolean;
+  items?: Schema;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+  minLength?: number;
+  maxLength?: number;
+  minProperties?: number;
+  description?: string;
+};
+
+const number: Schema = { type: 'number' };
+const size: Schema = { type: 'number', minimum: 0 };
+const bool: Schema = { type: 'boolean' };
+const string: Schema = { type: 'string' };
+const id: Schema = { type: 'string', minLength: 1, maxLength: 128 };
+const values = (...options: string[]): Schema => ({ enum: options });
+const ref = (name: string): Schema => ({ $ref: '#/$defs/' + name });
+const nullable = (value: Schema): Schema => ({ anyOf: [value, { type: 'null' }] });
+const object = (properties: Record<string, Schema>, required = Object.keys(properties)): Schema =>
+  ({ type: 'object', properties, required, additionalProperties: false });
+const geometry = { x: number, y: number, width: size, height: size };
+const common = { ...geometry, name: { type: 'string', maxLength: 1024 } as Schema, transform: ref('transform'), fillEnabled: bool };
+const appearance = {
+  layoutFill: bool, cornerRadius: size, fill: ref('paint'), fillAlternate: ref('paint'),
+  stroke: ref('stroke'), strokeAlternate: ref('paint'), strokeEnabled: bool, dropShadow: ref('shadow'),
+};
+const frame = { layout: ref('layout'), clipContent: bool };
+const text = {
+  text: string, fontFamily: values(...Object.keys(fontFamilies)), fontWeight: size,
+  fontSize: size, lineHeight: size, sizing: values(...TEXT_SIZING_MODES), fill: ref('solid'),
+};
+const icon = { iconId: values(...iconIds), fill: ref('solid') };
+const scene = { background: ref('paint'), backgroundAlternate: ref('paint') };
+const fields = {
+  scene,
+  rect: { ...common, ...appearance },
+  frame: { ...common, ...appearance, ...frame },
+  text: { ...common, ...text },
+  icon: { ...common, ...icon },
+};
+export type FieldTarget = keyof typeof fields;
+
+const requiredFields = {
+  scene: ['background'], rect: Object.keys(geometry), frame: Object.keys(geometry),
+  text: [...Object.keys(geometry), 'text', 'fontSize', 'fill'],
+  icon: [...Object.keys(geometry), 'iconId', 'fill'],
+};
+const node = (type: Exclude<FieldTarget, 'scene'>, extras: Record<string, Schema> = {}): Schema =>
+  object({ type: values(type), id, ...fields[type], ...extras },
+    ['type', 'id', ...(type === 'rect' ? [] : requiredFields[type])]);
+
+const unit: Schema = { type: 'number', minimum: 0, maximum: 1 };
+const definitions: Record<string, Schema> = {
+  color: object({ r: unit, g: unit, b: unit, a: unit }),
+  transform: object({ a: number, b: number, c: number, d: number, tx: number, ty: number }),
+  point: object({ x: number, y: number }),
+  solid: object({ type: values('solid'), color: ref('color') }),
+  gradient: object({ type: values('linear-gradient'), start: ref('point'), end: ref('point'),
+    colors: { type: 'array', items: ref('color'), minItems: 2, maxItems: 2 } }),
+  glass: object({ type: values('liquid-glass'), color: ref('color'),
+    lens: object({ depth: number, bend: number, dispersion: number, zoom: number, frost: number, rim: number }, []),
+    profile: values('lens'), refraction: number, blur: number, bevelWidth: number, magnification: number,
+    dispersion: number, specular: number }, ['type', 'color']),
+  paint: { anyOf: [ref('solid'), ref('gradient'), ref('glass')] },
+  layout: object({ direction: values(...STACK_DIRECTIONS), align: values(...STACK_ALIGNMENTS),
+    gap: number, paddingX: number, paddingY: number }, ['direction']),
+  stroke: object({ width: size, paint: ref('paint') }),
+  shadow: object({ color: ref('color'), offsetX: number, offsetY: number, blur: size, enabled: bool },
+    ['color', 'offsetX', 'offsetY', 'blur']),
+  rect: node('rect', { fill: nullable(ref('paint')) }),
+  frame: node('frame', { children: { type: 'array', maxItems: 0 } }),
+  text: node('text'), icon: node('icon'),
+};
+const nodeType = { anyOf: [ref('rect'), ref('frame'), ref('text'), ref('icon')] };
+const placement = { parentId: nullable(id), beforeId: nullable(id) };
+const allFields = { ...common, ...frame, ...text, ...icon, ...appearance, ...scene };
+const patchFields = Object.fromEntries(Object.entries(allFields).map(([key, schema]) => [key, nullable(schema)]));
+const operationSchemas: Record<string, Schema> = {
+  create: { ...object({ op: values('create'), ...placement, node: nodeType }, ['op', 'parentId', 'node']),
+    description: 'Insert before a sibling, or append. Parent null is the canvas. Create frame children in subsequent operations. A rectangle defaults to (0, 0), 100 × 100 and blue fill. Explicit null fill makes it unfilled.' },
+  move: { ...object({ op: values('move'), id, ...placement }, ['op', 'id', 'parentId']),
+    description: 'Move a layer or frame subtree to a new parent or sibling position. Geometry stays in parent-local coordinates. Use set for x, y or transform.' },
+  set: { ...object({ op: values('set'), id: nullable(id),
+    values: { ...object(patchFields, []), minProperties: 1 } }),
+    description: 'Change supplied fields on a layer, or background/backgroundAlternate on the canvas (id null). Null removes an optional field. Structured paint, layout and transform values are replaced as a unit.' },
+  delete: { ...object({ op: values('delete'), id }), description: 'Remove a layer and its descendants.' },
+};
+
+export const boardOperationSchema = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'urn:pigment:board-operation:v1',
+  $defs: definitions,
+  oneOf: Object.values(operationSchemas),
+};
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The small JSON Schema vocabulary above is shared by agent discovery and input validation.
+function matches(value: unknown, schema: Schema): boolean {
+  if (schema.$ref) return matches(value, definitions[schema.$ref.slice('#/$defs/'.length)]);
+  if (schema.anyOf) return schema.anyOf.some((alternative) => matches(value, alternative));
+  if (schema.enum) return typeof value === 'string' && schema.enum.includes(value);
+  switch (schema.type) {
+    case 'number': return typeof value === 'number' && Number.isFinite(value)
+      && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
+    case 'string': return typeof value === 'string'
+      && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity);
+    case 'boolean': return typeof value === 'boolean';
+    case 'null': return value === null;
+    case 'array': return Array.isArray(value) && value.length >= (schema.minItems ?? 0)
+      && value.length <= (schema.maxItems ?? Infinity) && (!schema.items || value.every((item) => matches(item, schema.items!)));
+    case 'object': {
+      if (!isRecord(value)) return false;
+      const props = schema.properties!;
+      return schema.required!.every((key) => Object.hasOwn(value, key))
+        && Object.keys(value).length >= (schema.minProperties ?? 0)
+        && Object.entries(value).every(([key, val]) => Object.hasOwn(props, key) && matches(val, props[key]));
+    }
+    default: return false;
+  }
+}
+
+export function validateOperation(value: unknown): void {
+  if (!isRecord(value) || typeof value.op !== 'string' || !Object.hasOwn(operationSchemas, value.op)) {
+    throw new Error('Unknown board operation');
+  }
+  if (!matches(value, operationSchemas[value.op])) throw new Error('Invalid ' + value.op + ' operation');
+}
+
+export function validatePatch(target: FieldTarget, patch: Record<string, unknown>): void {
+  const allowed: Record<string, Schema> = fields[target];
+  for (const [key, val] of Object.entries(patch)) {
+    if (!Object.hasOwn(allowed, key) || (val === null ? requiredFields[target].includes(key) : !matches(val, allowed[key]))) {
+      throw new Error('Invalid ' + target + ' field: ' + key);
+    }
+  }
+}

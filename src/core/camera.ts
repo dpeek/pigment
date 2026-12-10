@@ -43,10 +43,11 @@ export function panCamera(camera: Camera, deltaScreen: Point): Camera {
 }
 
 /** Clamp the requested zoom while keeping the document point under the pointer fixed. */
-export function zoomCameraAt(camera: Camera, anchorScreen: Point, nextZoom: number): Camera {
+export function zoomCameraAt(camera: Camera, anchorScreen: Point, nextZoom: number, minZoom = MIN_ZOOM): Camera {
   const current = usableCamera(camera);
   if (!finitePoint(anchorScreen) || !Number.isFinite(nextZoom)) return current;
-  const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+  const floor = minZoom > 0 && Number.isFinite(minZoom) ? Math.min(minZoom, MAX_ZOOM) : MIN_ZOOM;
+  const zoom = Math.max(floor, Math.min(MAX_ZOOM, nextZoom));
   if (zoom === current.zoom) return current;
   const ratio = zoom / current.zoom;
   const next = {

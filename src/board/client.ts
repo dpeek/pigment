@@ -1,0 +1,195 @@
+import ReconnectingWebSocket from 'partysocket/ws';
+import { createMergeableStore } from 'tinybase/mergeable-store';
+import { createWsSynchronizer } from 'tinybase/synchronizers/synchronizer-ws-client';
+import { applyBoardOperations, type BoardOperation } from './document.ts';
+import { readBoardStore, type BoardSnapshot } from './store.ts';
+import type { Scene } from '../scene.ts';
+
+export type EditableBoard = BoardSnapshot & { access: 'edit'; syncUrl: string; operationsUrl: string; viewLinkUrl: string };
+export type ViewBoard = BoardSnapshot & { access: 'view'; syncUrl: string };
+export type Board = EditableBoard | ViewBoard;
+type ConnectionState = 'connecting' | 'live' | 'reconnecting';
+type Batch = { requestId: string; operations: BoardOperation[] };
+
+async function boardRequest(url: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(url, { cache: 'no-store', ...init, headers: { Accept: 'application/json', ...init?.headers } });
+  if (!response.ok) throw new Error(response.status === 404 ? 'This artboard link is invalid.'
+    : `Could not open the artboard (HTTP ${response.status}).`);
+  return response;
+}
+
+export async function openBoard(): Promise<Board | undefined> {
+  if (location.pathname === '/' && !location.hash && !new URLSearchParams(location.search).has('demo')) {
+    const creation = await boardRequest('/api/boards', { method: 'POST' });
+    const { url } = await creation.json();
+    history.replaceState(null, '', url + location.search);
+  }
+  if (!location.pathname.startsWith('/b/')) return;
+  const board = await (await boardRequest(location.pathname + '?view=scene')).json();
+  const { access, scene, revision, syncUrl, operationsUrl, viewLinkUrl } = board;
+  if (access === 'view') return { access, scene, revision, syncUrl };
+  if (access === 'edit' && typeof operationsUrl === 'string' && typeof viewLinkUrl === 'string') {
+    return { access, scene, revision, syncUrl, operationsUrl, viewLinkUrl };
+  }
+  throw new Error('The artboard returned an unknown access mode.');
+}
+
+function sameOriginUrl(value: unknown): string {
+  if (typeof value !== 'string' || !value) throw new Error('The artboard returned an invalid view link.');
+  const url = new URL(value, location.origin);
+  if (url.origin !== location.origin) throw new Error('The view link belongs to a different site.');
+  return url.href;
+}
+
+export async function requestViewLink(board: EditableBoard, signal?: AbortSignal): Promise<string> {
+  const response = await boardRequest(sameOriginUrl(board.viewLinkUrl), { method: 'POST', signal });
+  return sameOriginUrl((await response.json()).url);
+}
+
+/** Only the Durable Object writes to the synchronized store. Pull missed changes each time the socket reopens. */
+function subscribe(syncUrl: string, receive: (snapshot: BoardSnapshot) => void,
+  connection: (state: ConnectionState) => void, signal: AbortSignal): void {
+  if (signal.aborted) return;
+  const store = createMergeableStore();
+  const socketUrl = new URL(syncUrl, location.origin);
+  socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new ReconnectingWebSocket(socketUrl.href);
+  let synchronizer: ReturnType<typeof createWsSynchronizer> | undefined;
+  let generation = 0;
+  socket.addEventListener('open', async () => {
+    const opening = ++generation;
+    try {
+      // PartySocket implements the WebSocket transport with a narrower onerror event type.
+      synchronizer ??= createWsSynchronizer(store, socket as WebSocket).catch((error) => {
+        synchronizer = undefined;
+        throw error;
+      });
+      const sync = await synchronizer;
+      if (signal.aborted || opening !== generation) return;
+      await sync.startAutoLoad();
+      if (!signal.aborted && opening === generation) {
+        if (store.hasValue('revision')) connection('live');
+        else socket.reconnect();
+      }
+    } catch {
+      if (!signal.aborted && opening === generation) socket.reconnect();
+    }
+  });
+  socket.addEventListener('close', () => {
+    generation++;
+    if (!signal.aborted) connection('reconnecting');
+  });
+  const listener = store.addDidFinishTransactionListener(() => {
+    const snapshot = readBoardStore(store);
+    if (snapshot && !signal.aborted) receive(snapshot);
+  });
+  signal.addEventListener('abort', () => {
+    socket.close();
+    void synchronizer?.then(sync => sync.destroy()).catch(() => {});
+    store.delListener(listener);
+  }, { once: true });
+  connection('connecting');
+}
+
+/** A view capability has no HTTP mutation endpoint or per-tab edit queue. */
+export function subscribeBoardView(board: ViewBoard, publish: (scene: Scene) => void,
+  status: (message: string) => void, signal: AbortSignal): void {
+  let revision = board.revision;
+  const labels = { connecting: 'Connecting…', live: 'Live', reconnecting: 'Reconnecting…' };
+  subscribe(board.syncUrl, (snapshot) => {
+    if (snapshot.revision <= revision) return;
+    revision = snapshot.revision;
+    publish(snapshot.scene);
+  }, state => status(labels[state]), signal);
+}
+
+/** HTTP edits are ordered per tab. A dropped response is retried with the same receipt ID. */
+export function connectBoard(board: EditableBoard, publish: (scene: Scene) => void, status: (message: string) => void, signal: AbortSignal) {
+  if (board.access !== 'edit') throw new Error('An edit link is required to change this artboard.');
+  let confirmed: BoardSnapshot = board;
+  const storageKey = 'pigment.pending.' + location.pathname.split('/')[2];
+  let pending: Batch[] = [];
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]');
+    if (Array.isArray(saved)) pending = saved;
+  } catch { /* Storage can be unavailable. */ }
+  let sending = false;
+  let connection: ConnectionState = 'connecting';
+  let rejection = '';
+  let retry: number | undefined;
+  let retryDelay = 500;
+
+  function saveQueue(): void {
+    try {
+      if (pending.length) sessionStorage.setItem(storageKey, JSON.stringify(pending));
+      else sessionStorage.removeItem(storageKey);
+    } catch { /* In-memory retries still work if the browser's storage is full. */ }
+  }
+  function updateStatus(): void {
+    const connectionStatus = { live: 'Saved', connecting: 'Connecting…', reconnecting: 'Reconnecting…' }[connection];
+    const writeStatus = retry === undefined ? 'Saving…' : 'Waiting to save…';
+    status(rejection || (pending.length ? writeStatus : connectionStatus));
+  }
+  function receive(next: BoardSnapshot): void {
+    if (next.revision <= confirmed.revision) return;
+    confirmed = next;
+    if (!pending.length) publish(confirmed.scene);
+  }
+  async function flush(): Promise<void> {
+    if (sending || signal.aborted || !pending.length) return;
+    sending = true;
+    window.clearTimeout(retry);
+    retry = undefined;
+    updateStatus();
+    try {
+      while (pending.length && !signal.aborted) {
+        const response = await fetch(board.operationsUrl, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending[0]), signal,
+        });
+        if (response.ok) {
+          receive(await response.json());
+        } else {
+          if (response.status >= 500 || response.status === 429 || response.status === 408) throw new Error('Retry');
+          const result = await response.json();
+          rejection = `Edit wasn’t saved. ${result.error || 'The layer changed.'}`;
+          // An edit can be rejected when someone removes its target while a gesture is in progress.
+          receive(await (await boardRequest(location.pathname + '?view=scene', { signal })).json());
+        }
+        pending.shift();
+        saveQueue();
+        retryDelay = 500;
+      }
+      if (!signal.aborted) publish(confirmed.scene);
+    } catch {
+      if (!signal.aborted) {
+        retry = window.setTimeout(() => void flush(), retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10000);
+      }
+    } finally {
+      sending = false;
+      if (!signal.aborted) updateStatus();
+    }
+  }
+
+  // Recreate the tab's optimistic view when it reloads before the server acknowledgement arrives.
+  if (pending.length) {
+    let local = board.scene;
+    for (const batch of pending) {
+      try { local = applyBoardOperations(local, batch.operations); } catch { /* May already have a durable receipt. */ }
+    }
+    publish(local);
+    void flush();
+  }
+  subscribe(board.syncUrl, receive, (state) => { connection = state; updateStatus(); }, signal);
+  window.addEventListener('online', () => void flush(), { signal });
+  signal.addEventListener('abort', () => window.clearTimeout(retry), { once: true });
+  return {
+    commit(operations: BoardOperation[]) {
+      if (!operations.length) return;
+      rejection = '';
+      pending.push({ requestId: crypto.randomUUID(), operations });
+      saveQueue();
+      void flush();
+    },
+  };
+}

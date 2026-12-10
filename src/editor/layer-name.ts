@@ -14,5 +14,6 @@ export function layerName(node: SceneNode): string {
     const firstLine = node.text.slice(0, 80).trim().split(/\r?\n/, 1)[0];
     if (firstLine) return firstLine;
   }
-  return node.id.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
+  const labelId = node.id.replace(/^((?:rectangle|text|icon|frame)-\d+)-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i, '$1');
+  return labelId.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase());
 }
