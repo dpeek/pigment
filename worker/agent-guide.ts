@@ -21,6 +21,7 @@ export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: str
     <ol>
       <li>Open the <a href="${path}?format=json">layer outline and API links</a> to get the current revision, layer IDs, and available endpoints. An HTTP client can also GET the original artboard URL with <code>Accept: application/json</code>.</li>
       <li>Open the <a href="${path}?view=scene&amp;format=json">full scene</a> to inspect layer geometry, text, and appearance.</li>
+      <li>For an image fill, GET <code>assetsUrl/{assetId}</code> using the asset ID from the scene and the assets URL from your outline.</li>
     </ol>${access === 'edit' ? `
     <h2>Edit the artboard</h2>
     <ol>
@@ -28,6 +29,12 @@ export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: str
       <li>Use <code>x</code> and <code>y</code> to position a layer in its parent. A child at <code>(16, 16)</code> sits 16 pixels from its frame’s top-left on each axis. Setting the frame’s position moves its children with it.</li>
       <li>Send a POST to the outline's <code>operationsUrl</code> with <code>Content-Type: application/json</code> and a body containing a unique <code>requestId</code>, the revision you read as <code>baseRevision</code>, and an <code>operations</code> array. The batch applies atomically.</li>
       <li>Reuse the same request ID when retrying an identical batch. If the revision changed, reload the outline or scene and prepare a fresh batch.</li>
+    </ol>
+    <h2>Use an image fill</h2>
+    <ol>
+      <li>POST the image file as the raw request body to <code>assetsUrl</code>. Set <code>Content-Type</code> to <code>image/png</code>, <code>image/jpeg</code>, or <code>image/webp</code>. Each file can be up to 8 MiB. The board can hold 64 MiB of distinct uploads.</li>
+      <li>Read <code>assetId</code> from the JSON response, then create or update a rectangle or frame with <code>"fill": {"type": "image", "assetId": "…"}</code>. Uploading the file alone leaves the scene as it was.</li>
+      <li>Set <code>fit</code> to <code>cover</code> or <code>contain</code>. The optional <code>position</code> uses an <code>x</code> and <code>y</code> between 0 and 1. The default is centered cover.</li>
     </ol>` : ''}
   </main>
 </body>

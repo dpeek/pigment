@@ -1,5 +1,6 @@
 import { fontFamilies } from '../font.ts';
 import { iconIds } from '../icons/index.ts';
+import { BOARD_IMAGE_ID_PATTERN } from './image-assets.ts';
 import { STACK_ALIGNMENTS, STACK_DIRECTIONS, TEXT_SIZING_MODES } from '../scene.ts';
 
 type Schema = {
@@ -17,6 +18,7 @@ type Schema = {
   maxItems?: number;
   minLength?: number;
   maxLength?: number;
+  pattern?: string;
   minProperties?: number;
   description?: string;
 };
@@ -38,7 +40,7 @@ const geometry = {
 };
 const common = { ...geometry, name: { type: 'string', maxLength: 1024 } as Schema, transform: ref('transform'), fillEnabled: bool };
 const appearance = {
-  layoutFill: bool, cornerRadius: size, fill: ref('paint'), fillAlternate: ref('paint'),
+  layoutFill: bool, cornerRadius: size, fill: ref('boxFill'), fillAlternate: ref('boxFill'),
   stroke: ref('stroke'), strokeAlternate: ref('paint'), strokeEnabled: bool, dropShadow: ref('shadow'),
 };
 const frame = { layout: ref('layout'), clipContent: bool };
@@ -80,12 +82,16 @@ const definitions: Record<string, Schema> = {
     profile: values('lens'), refraction: number, blur: number, bevelWidth: number, magnification: number,
     dispersion: number, specular: number }, ['type', 'color']),
   paint: { anyOf: [ref('solid'), ref('gradient'), ref('glass')] },
+  image: object({ type: values('image'),
+    assetId: { type: 'string', pattern: BOARD_IMAGE_ID_PATTERN, description: 'ID returned by a successful upload to this artboard.' },
+    opacity: unit, fit: values('cover', 'contain'), position: object({ x: unit, y: unit }) }, ['type', 'assetId']),
+  boxFill: { anyOf: [ref('paint'), ref('image')] },
   layout: object({ direction: values(...STACK_DIRECTIONS), align: values(...STACK_ALIGNMENTS),
     gap: number, paddingX: number, paddingY: number }, ['direction']),
   stroke: object({ width: size, paint: ref('paint') }),
   shadow: object({ color: ref('color'), offsetX: number, offsetY: number, blur: size, enabled: bool },
     ['color', 'offsetX', 'offsetY', 'blur']),
-  rect: node('rect', { fill: nullable(ref('paint')) }),
+  rect: node('rect', { fill: nullable(ref('boxFill')) }),
   frame: node('frame', { children: { type: 'array', maxItems: 0 } }),
   text: node('text'), icon: node('icon'),
 };
@@ -126,7 +132,8 @@ function matches(value: unknown, schema: Schema): boolean {
     case 'number': return typeof value === 'number' && Number.isFinite(value)
       && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
     case 'string': return typeof value === 'string'
-      && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity);
+      && value.length >= (schema.minLength ?? 0) && value.length <= (schema.maxLength ?? Infinity)
+      && (!schema.pattern || new RegExp(schema.pattern).test(value));
     case 'boolean': return typeof value === 'boolean';
     case 'null': return value === null;
     case 'array': return Array.isArray(value) && value.length >= (schema.minItems ?? 0)

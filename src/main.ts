@@ -1,6 +1,7 @@
 import './style.css';
 import { connectBoard, openBoard, requestViewLink, subscribeBoardView } from './board/client';
 import { bindBoardShare } from './board/share';
+import { createBoardImages, withImageBitmap } from './board/image-client';
 import { createBoardViewer } from './board/viewer';
 import { AFTERGLOW_COLLAPSED_FRAMES, AFTERGLOW_COVER_ID, EXAMPLE_SCENE_BOUNDS, scene } from './example-scene';
 import afterglowCoverUrl from './assets/pigment.jpeg';
@@ -123,6 +124,7 @@ async function start(): Promise<void> {
   preference.addEventListener('change', () => motion.setReducedMotion(preference.matches), { signal: events.signal });
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   observeFrameInputs(canvas, clock.invalidate, events.signal);
+  const boardImages = board && createBoardImages(board, renderer, clock.invalidate, events.signal);
   if (board?.access === 'view') {
     editorScreen.hidden = editorScreen.inert = true;
     navigationElement.hidden = true;
@@ -138,7 +140,10 @@ async function start(): Promise<void> {
       zoomOut: document.querySelector<HTMLButtonElement>('#viewer-zoom-out')!,
       fit: document.querySelector<HTMLButtonElement>('#viewer-fit')!,
     }, events.signal);
-    subscribeBoardView(board, viewer.applyBoardScene, (message) => {
+    subscribeBoardView(board, (scene) => {
+      boardImages?.hydrate(scene);
+      viewer.applyBoardScene(scene);
+    }, (message) => {
       status.value = message === 'Live' ? 'Live view' : message;
     }, events.signal);
     drawWorkspace = () => renderer.render(viewer.scene, undefined, viewer.camera);
@@ -149,26 +154,22 @@ async function start(): Promise<void> {
 
   const glassDemo = params.get('demo') === 'glass';
   async function uploadImage(assetId: string, blob: Blob, signal: AbortSignal): Promise<void> {
-    signal.throwIfAborted();
-    const bitmap = await createImageBitmap(blob);
-    try {
-      signal.throwIfAborted();
-      renderer.registerImage(assetId, bitmap);
-    } finally {
-      bitmap.close();
-    }
+    await withImageBitmap(blob, signal, (bitmap) => renderer.registerImage(assetId, bitmap));
   }
   let session: ReturnType<typeof connectBoard> | undefined;
   const initialScene = board?.scene ?? (glassDemo ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene);
   const editor = createEditor(canvas, initialScene, {
     motion, clock,
-    board: board ? { commit: (operations) => session?.commit(operations) } : undefined,
-    importImage: board ? undefined : async (file, signal) => {
+    board: board ? { commit(operations) {
+      boardImages?.hydrate(editor.scene);
+      session?.commit(operations);
+    } } : undefined,
+    importImage: boardImages?.importImage ?? (async (file, signal) => {
       const assetId = `image-${crypto.randomUUID()}`;
       await uploadImage(assetId, file, signal);
       return assetId;
-    },
-    removeImage: renderer.removeImage,
+    }),
+    removeImage: boardImages?.discardImport ?? renderer.removeImage,
     initialCamera: board || glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
     initialCollapsedFrameIds: board || glassDemo ? undefined : AFTERGLOW_COLLAPSED_FRAMES,
   });
@@ -195,7 +196,10 @@ async function start(): Promise<void> {
     activeScreen = 'editor';
     document.body.dataset.screen = activeScreen;
     bindBoardShare(document.querySelector<HTMLElement>('#board-share')!, () => requestViewLink(board, events.signal), events.signal);
-    session = connectBoard(board, (scene) => editor.applyBoardScene(scene), (message) => {
+    session = connectBoard(board, (scene) => {
+      editor.applyBoardScene(scene);
+      boardImages?.hydrate(editor.scene);
+    }, (message) => {
       status.value = message;
     }, events.signal);
     drawWorkspace = (timestamp) => {

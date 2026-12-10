@@ -3,19 +3,21 @@ import { createCustomPersister, type Persists } from 'tinybase/persisters';
 import { WsServerDurableObject } from 'tinybase/synchronizers/synchronizer-ws-server-durable-object';
 import { basePath } from '../src/base-path.ts';
 import { BOARD_SCHEMA_VERSION, applyBoardOperations, boardOperationSchema, emptyBoardScene } from '../src/board/document.ts';
+import { boardImageIds } from '../src/board/image-assets.ts';
 import { encodeBoardScene } from '../src/board/scene.ts';
 import { readBoardStore, writeBoardStore } from '../src/board/store.ts';
 import type { SceneNode } from '../src/scene.ts';
 import { agentGuide } from './agent-guide.ts';
+import { BoardImageStorage, ImageStorageError } from './image-storage.ts';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const boardRoute = new RegExp(`^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link))?$`);
+const boardRoute = new RegExp(`^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|assets(?:/([0-9a-f]{64}))?))?$`);
 const boardsUrl = `${basePath}/api/boards`;
 const schemaUrl = `${boardsUrl}/schema`;
 const maxOperations = 512;
 const maxBodyBytes = 512 * 1024;
 type Receipt = { digest: string; revision: number };
-type Env = { ASSETS: Fetcher };
+type Env = { ASSETS: Fetcher; BOARD_IMAGES: R2Bucket };
 
 function json(body: unknown, status = 200, headers?: HeadersInit): Response {
   const response = Response.json(body, { status, headers });
@@ -67,6 +69,7 @@ const batchSchema = {
 export class Artboard extends WsServerDurableObject<Env> {
   // The superclass calls createPersister during construction, before subclass field initializers.
   declare private live: MergeableStore;
+  private readonly images = new BoardImageStorage(this.ctx.storage, this.env.BOARD_IMAGES, this.ctx.id.toString());
 
   override createPersister() {
     this.live = createMergeableStore();
@@ -121,6 +124,18 @@ export class Artboard extends WsServerDurableObject<Env> {
       // Both capabilities join the same room. Its WebSocket tags contain only the board ID.
       return super.fetch!(new Request(new URL('/' + match[1], url), request));
     }
+    const assetId = match[4];
+    if (route === 'assets' || assetId) {
+      if (!assetId && access !== 'edit') return json({ error: 'This action requires an edit link.' }, 403);
+      const method = assetId ? 'GET' : 'POST';
+      if (request.method !== method) return json({ error: 'Method not allowed.' }, 405, { Allow: method });
+      try {
+        return assetId ? await this.images.get(assetId) : json({ assetId: await this.images.upload(request) }, 201);
+      } catch (error) {
+        if (error instanceof ImageStorageError) return json({ error: error.message }, error.status);
+        throw error;
+      }
+    }
     if (route) {
       if (access !== 'edit') return json({ error: 'This action requires an edit link.' }, 403);
       if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, { Allow: 'POST' });
@@ -130,19 +145,24 @@ export class Artboard extends WsServerDurableObject<Env> {
     const view = url.searchParams.get('view');
     if (view === 'agent') return agentGuide(url.pathname, access, schemaUrl);
     const sceneUrl = `${url.pathname}?view=scene`;
-    const linkHeader = access === 'edit' ? `<${schemaUrl}>; rel="describedby"` : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
+    const agentGuideUrl = `${url.pathname}?view=agent`;
+    const boardLink = access === 'edit' ? `<${schemaUrl}>; rel="describedby"` : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
+    const linkHeader = `${boardLink}, <${agentGuideUrl}>; rel="help"; type="text/html"`;
     const accept = request.headers.get('accept');
     if (url.searchParams.get('format') !== 'json' && accept?.includes('text/html') && !accept.includes('application/json')) {
       const html = await this.env.ASSETS.fetch(new Request(new URL(`${basePath}/`, url), { headers: { Accept: 'text/html' } }));
       const response = new Response(html.body, html);
       response.headers.set('Vary', 'Accept');
-      response.headers.set('Link', `${linkHeader}, <${url.pathname}?view=agent>; rel="help"; type="text/html"`);
+      response.headers.set('Link', linkHeader);
       response.headers.set('Cache-Control', 'no-store');
       response.headers.set('Referrer-Policy', 'no-referrer');
-      return new HTMLRewriter().on('#board-header', { element: element => { element.removeAttribute('hidden'); } }).transform(response);
+      return new HTMLRewriter()
+        .on('head', { element: element => { element.append(`<link rel="help" href="${agentGuideUrl}">`, { html: true }); } })
+        .on('#board-header', { element: element => { element.removeAttribute('hidden'); } })
+        .transform(response);
     }
     const snapshot = readBoardStore(this.live)!;
-    return json({ schemaVersion: BOARD_SCHEMA_VERSION, access, revision: snapshot.revision, sceneUrl, syncUrl: `${url.pathname}/sync`,
+    return json({ schemaVersion: BOARD_SCHEMA_VERSION, access, revision: snapshot.revision, sceneUrl, agentGuideUrl, syncUrl: `${url.pathname}/sync`, assetsUrl: `${url.pathname}/assets`,
       ...(access === 'edit' && { operationsUrl: `${url.pathname}/operations`, viewLinkUrl: `${url.pathname}/view-link`, schemaUrl }),
       ...(view === 'scene' ? { scene: encodeBoardScene(snapshot.scene) } : { layers: outline(snapshot.scene.children) }),
     }, 200, { ETag: `"${snapshot.revision}"`, Vary: 'Accept', Link: linkHeader });
@@ -176,6 +196,9 @@ export class Artboard extends WsServerDurableObject<Env> {
     let scene;
     try { scene = applyBoardOperations(snapshot.scene, operations); } catch (error) {
       return json({ error: error instanceof Error ? error.message : 'Invalid operation.' }, 422);
+    }
+    for (const id of boardImageIds(scene)) {
+      if (!this.images.has(id)) return json({ error: `Image ${id} has not been uploaded to this artboard.`, revision: snapshot.revision }, 422);
     }
     const revision = snapshot.revision + 1;
     const staged = createMergeableStore().setMergeableContent(this.live.getMergeableContent());

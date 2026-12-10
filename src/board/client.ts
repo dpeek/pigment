@@ -7,8 +7,9 @@ import { decodeBoardScene, type BoardScene } from './scene.ts';
 import { readBoardStore, type BoardSnapshot } from './store.ts';
 import type { Scene } from '../scene.ts';
 
-export type EditableBoard = BoardSnapshot & { access: 'edit'; syncUrl: string; operationsUrl: string; viewLinkUrl: string };
-export type ViewBoard = BoardSnapshot & { access: 'view'; syncUrl: string };
+type BoardResources = BoardSnapshot & { assetsUrl: string };
+export type EditableBoard = BoardResources & { access: 'edit'; syncUrl: string; operationsUrl: string; viewLinkUrl: string };
+export type ViewBoard = BoardResources & { access: 'view'; syncUrl: string };
 export type Board = EditableBoard | ViewBoard;
 type ConnectionState = 'connecting' | 'live' | 'reconnecting';
 type Batch = { requestId: string; operations: BoardOperation[] };
@@ -32,10 +33,13 @@ export async function openBoard(): Promise<Board | undefined> {
   }
   if (!location.pathname.startsWith(`${basePath}/b/`)) return;
   const board = await (await boardRequest(location.pathname + '?view=scene')).json();
-  const { access, syncUrl, operationsUrl, viewLinkUrl } = board;
-  if (access === 'view') return { access, ...decodeSnapshot(board), syncUrl };
+  const { access, syncUrl, operationsUrl, viewLinkUrl, assetsUrl } = board;
+  if (typeof assetsUrl !== 'string' || !assetsUrl || new URL(assetsUrl, location.origin).origin !== location.origin) {
+    throw new Error('The artboard returned an invalid image endpoint.');
+  }
+  if (access === 'view') return { access, ...decodeSnapshot(board), assetsUrl, syncUrl };
   if (access === 'edit' && typeof operationsUrl === 'string' && typeof viewLinkUrl === 'string') {
-    return { access, ...decodeSnapshot(board), syncUrl, operationsUrl, viewLinkUrl };
+    return { access, ...decodeSnapshot(board), assetsUrl, syncUrl, operationsUrl, viewLinkUrl };
   }
   throw new Error('The artboard returned an unknown access mode.');
 }

@@ -273,15 +273,6 @@ canvas {
 }
 #board-controls, #board-status { min-width: 0; }
 #board-status { overflow-wrap: anywhere; }
-#board-agent-help {
-  flex: none;
-  padding: 4px;
-  border-radius: 6px;
-  background: var(--theme-canvas-background, #161616);
-  color: var(--theme-text, white);
-  text-underline-offset: 3px;
-}
-#board-agent-help span + span { display: none; }
 #share-board, .viewer-toolbar {
   flex-shrink: 0;
   padding: 9px 14px;
@@ -298,10 +289,6 @@ canvas {
   border-radius: 6px;
   background: var(--theme-canvas-background, #161616);
   color: var(--theme-text-muted, #bdbdbd);
-}
-@media (max-width: 560px) {
-  #board-agent-help span:first-child { display: none; }
-  #board-agent-help span + span { display: inline; }
 }
 @media (max-width: 420px) {
   #board-header:not([hidden]) { top: 8px; left: 8px; max-width: calc(100vw - 160px); }

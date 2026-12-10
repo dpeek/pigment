@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { setMaxListeners } from 'node:events';
 import { appContentBounds } from '../src/app-layout.ts';
+import { BoardImageImportError } from '../src/board/image-assets.ts';
 import { createFrameClock } from '../src/core/frame-clock.ts';
 import { createMotion } from '../src/core/motion.ts';
 import { screenToWorld } from '../src/core/camera.ts';
@@ -567,6 +568,7 @@ for (const type of ['rect', 'frame']) test(`choose and replace an image on a ${t
     click(id);
     const input = element('editor-fill-image-file');
     assert.equal(input.type, 'file');
+    assert.equal(input.accept, 'image/*');
     emit(window, 'blur'); // The native file chooser can temporarily take window focus.
     assert.equal(element('editor-color-picker').hidden, false);
     input.files = [new File(['image'], filename, { type: 'image/png' })];
@@ -697,6 +699,33 @@ test('cancelled, unreadable, and stale image selections leave the scene and hist
   await settle();
   assert.deepEqual(removed, ['late-result']);
   for (const node of editor.scene.children) assert.deepEqual(node.fill, shared);
+  assert.equal(element('editor-undo').disabled, true);
+});
+
+test('the shared board picker shows upload progress and preserves the previous fill on quota failure', async (t) => {
+  const initialFill = { type: 'image', assetId: 'd'.repeat(64) };
+  const [rect] = orderingShapes('a');
+  let rejectUpload;
+  const commits = [];
+  const { editor, element } = setup(t, [{ ...rect, fill: initialFill }], false, undefined, {
+    board: { commit: operations => commits.push(operations) },
+    importImage: () => new Promise((_, reject) => { rejectUpload = reject; }),
+  });
+  emit(element('editor-layers').children[0], 'click');
+  emit(element('editor-fill-paint'), 'click');
+  emit(element('editor-paint-picker-replace'), 'click');
+  const input = element('editor-fill-image-file');
+  assert.equal(input.accept, 'image/png,image/jpeg,image/webp');
+  input.files = [new File(['image'], 'cover.png', { type: 'image/png' })];
+  emit(input, 'change');
+  const message = element('editor-color-picker-image-error');
+  assert.equal(message.textContent, 'Loading image…');
+  const error = '64 MiB artboard image limit reached.';
+  rejectUpload(new BoardImageImportError(error));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(message.textContent, error);
+  assert.deepEqual(editor.scene.children[0].fill, initialFill);
+  assert.deepEqual(commits, []);
   assert.equal(element('editor-undo').disabled, true);
 });
 

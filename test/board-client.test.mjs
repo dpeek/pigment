@@ -47,12 +47,13 @@ test('a view session ignores queued edits and catches up after a reconnect', asy
   const requests = [];
   const scene = emptyBoardScene();
   const syncUrl = pathname + '/sync';
+  const assetsUrl = pathname + '/assets';
   installGlobal(t, 'fetch', async (url, options) => {
     requests.push([url, options?.method ?? 'GET']);
-    return Response.json({ access: 'view', scene, revision: 2, syncUrl });
+    return Response.json({ access: 'view', scene, revision: 2, syncUrl, assetsUrl });
   });
   const board = await openBoard();
-  assert.deepEqual(board, { access: 'view', scene, revision: 2, syncUrl });
+  assert.deepEqual(board, { access: 'view', scene, revision: 2, syncUrl, assetsUrl });
   const published = [], statuses = [];
   const controller = new AbortController();
   t.after(() => controller.abort());
@@ -106,7 +107,7 @@ test('opening the mounted homepage creates a board and keeps the query string', 
   const url = '/pigment/b/board/edit-token';
   const scene = emptyBoardScene();
   const snapshot = { access: 'edit', scene, revision: 0, syncUrl: `${url}/sync`,
-    operationsUrl: `${url}/operations`, viewLinkUrl: `${url}/view-link` };
+    assetsUrl: `${url}/assets`, operationsUrl: `${url}/operations`, viewLinkUrl: `${url}/view-link` };
   installGlobal(t, 'location', location);
   installGlobal(t, 'history', { replaceState(_state, _title, path) { location.href = new URL(path, location); } });
   const requests = [];

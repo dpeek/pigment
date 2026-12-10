@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBoardOperations, diffBoardScenes, emptyBoardScene } from '../src/board/document.ts';
 import { decodeBoardScene, encodeBoardScene } from '../src/board/scene.ts';
+import { boardImageIds } from '../src/board/image-assets.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
 import { resolveScene } from '../src/editor/scene-tree.ts';
 
@@ -110,4 +111,24 @@ test('reject non-document fields, invalid values and inconsistent tree edits', (
     { op: 'move', id: 'root', parentId: 'root' },
   ];
   for (const op of invalid) assert.throws(() => applyBoardOperations(scene, [op]), JSON.stringify(op));
+});
+
+test('image fills round-trip on boxes, including nested and inactive paints', () => {
+  const fill = { type: 'image', assetId: 'a'.repeat(64), fit: 'contain', position: { x: 1, y: 0 }, opacity: 0.7 };
+  const prior = { type: 'image', assetId: 'b'.repeat(64) };
+  const empty = emptyBoardScene();
+  const original = applyBoardOperations(empty, [
+    create({ ...frame('group'), fill }), create({ ...rect('card'), fill, fillAlternate: prior }, 'group'),
+  ]);
+  const replaced = applyBoardOperations(original, [{ op: 'set', id: 'group', values: { fill: prior, fillAlternate: fill } }]);
+  assert.deepEqual(boardImageIds(original), new Set([fill.assetId, prior.assetId]));
+  assert.deepEqual(decodeBoardScene(encodeBoardScene(replaced)), replaced);
+  assert.deepEqual(applyBoardOperations(empty, diffBoardScenes(empty, replaced)), replaced);
+  assert.deepEqual(applyBoardOperations(replaced, diffBoardScenes(replaced, original)), original);
+
+  for (const patch of [
+    { fill: { ...fill, fit: 'stretch' } }, { fill: { ...fill, position: { x: -1, y: 0 } } },
+    { fillAlternate: { ...fill, opacity: 2 } }, { stroke: { width: 2, paint: fill } }, { strokeAlternate: fill },
+  ]) assert.throws(() => applyBoardOperations(original, [{ op: 'set', id: 'card', values: patch }]));
+  assert.throws(() => applyBoardOperations(original, [{ op: 'set', id: null, values: { background: fill } }]));
 });

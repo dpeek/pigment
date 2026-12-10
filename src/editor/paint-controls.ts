@@ -23,9 +23,10 @@ import type { PaintControlsLayout } from './properties-layout';
 import { MAX_PROPERTY_VALUE, parseNumericValue } from './properties';
 import type { EditorActions } from './view';
 import { themeColor } from '../theme.ts';
+import { BoardImageImportError } from '../board/image-assets.ts';
 
 type Actions = Pick<EditorActions, 'beginAppearanceEdit' | 'previewAppearanceEdit' | 'importFillImage'
-  | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'endPropertyEdit'>;
+  | 'imageFileTypes' | 'beginBackgroundEdit' | 'previewBackgroundEdit' | 'endPropertyEdit'>;
 const PAINT_TARGETS = [...APPEARANCE_TARGETS, 'background'] as const;
 type PaintTarget = typeof PAINT_TARGETS[number];
 type Button = { id: string; bounds: Rect; visible: boolean; disabled: boolean } & (
@@ -91,8 +92,10 @@ export function createPaintControls(surface: HTMLElement, actions: Actions, sema
   let imageRequest: AbortController | undefined;
 
   function cancelImageRequest(): void {
-    imageRequest?.abort();
+    if (!imageRequest) return;
+    imageRequest.abort();
     imageRequest = undefined;
+    picker.showImageStatus('');
   }
 
   function chooseImage(): void {
@@ -104,7 +107,7 @@ export function createPaintControls(surface: HTMLElement, actions: Actions, sema
     const input = document.createElement('input');
     input.type = 'file';
     input.id = 'editor-fill-image-file';
-    input.accept = 'image/*';
+    input.accept = actions.imageFileTypes?.join(',') ?? 'image/*';
     input.hidden = true;
     semantics.append(input);
     request.signal.addEventListener('abort', () => input.remove(), { once: true });
@@ -116,6 +119,7 @@ export function createPaintControls(surface: HTMLElement, actions: Actions, sema
       const file = input.files?.[0];
       input.remove();
       picker.finishImageChoice();
+      if (file) picker.showImageStatus('Loading image…');
       try {
         if (file && await actions.importFillImage?.(file, owner.sessionId, request.signal)
           && node?.id === owner.nodeId && !popup && !events.signal.aborted) {
@@ -123,18 +127,22 @@ export function createPaintControls(surface: HTMLElement, actions: Actions, sema
         }
       } catch (error) {
         if (popup === owner && !request.signal.aborted) {
-          picker.showImageError(error instanceof RangeError
-            ? 'Image exceeds the size limit.' : 'Couldn’t load this image. Try another file.');
+          const message = error instanceof BoardImageImportError ? error.message
+            : error instanceof RangeError ? 'Image exceeds the size limit.' : 'Couldn’t load this image. Try another file.';
+          picker.showImageStatus(message);
         }
       } finally {
-        if (imageRequest === request) cancelImageRequest();
+        if (imageRequest === request) {
+          imageRequest = undefined;
+          request.abort();
+        }
       }
     }, { signal: request.signal, once: true });
     // Keep this in the originating click so the browser can open its file chooser.
     try { input.click(); } catch {
       cancelImageRequest();
       picker.finishImageChoice();
-      picker.showImageError('Couldn’t open the file chooser.');
+      picker.showImageStatus('Couldn’t open the file chooser.');
     }
   }
 

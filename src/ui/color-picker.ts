@@ -457,7 +457,7 @@ export function createPaintPicker(surface: HTMLElement | SVGSVGElement, options:
       (solidOnly ? sliders.get('h') : choices.get(modeChoice))!.focus({ preventScroll: true });
     },
     finishImageChoice(): void { choosingImage = false; },
-    showImageError(message: string): void {
+    showImageStatus(message: string): void {
       if (!opened || !allowImage) return;
       imageError.textContent = message;
       invalidateAppearance();

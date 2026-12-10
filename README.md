@@ -11,14 +11,19 @@ one stable view link the first time an editor requests it.
 Committed edits are stored in the artboard’s Cloudflare Durable Object and reach
 other open editors over WebSocket. Camera, selection, and drag previews are local.
 Undo applies to your own edits. A tab retries unacknowledged edits with the same
-request ID, including after a reload in that tab. Image imports are available in
-the playground. Shared boards currently support document paints and bundled icons.
+request ID, including after a reload in that tab. Shared boards also support image
+fills on rectangles and frames. Choose **Image** in the Fill picker to upload a PNG,
+JPEG, or WebP. Editors and live viewers can see it as soon as the fill is committed.
+The image bytes live in a private R2 bucket. The document stores the asset ID and
+placement. Each file can be up to 8 MiB, with 64 MiB of distinct uploads per board.
+Replacing a fill retains its previous image for duplicates and undo.
 
 ### Editing from an agent
 
-In a browser, open the artboard and follow **Agent instructions** for its available
-endpoints. You can also append `?view=agent` to the artboard URL to open the guide
-directly. A view link shows read-only instructions.
+The artboard advertises its agent guide through a `rel="help"` HTTP link and
+HTML metadata. The JSON response includes `agentGuideUrl`. You can also append
+`?view=agent` to the artboard URL to open the guide directly. A view link shows
+read-only instructions.
 
 Fetch the edit URL with `Accept: application/json` to get the layer outline and
 links to the full scene, edit endpoint, and JSON Schema. To obtain a view link,
@@ -46,6 +51,19 @@ Send a new request ID for each batch. Reuse it for a retry. An optional
 revision returns HTTP 409. Use `set` to change fields, including a layer’s
 position or fill, `move` for parenting and sibling order, and `delete` to remove
 a layer. All edits in a batch commit together.
+
+To upload an image, POST its raw bytes to the edit link's `assetsUrl`. This example uploads `cover.png`.
+
+```sh
+curl -fsS -H 'Content-Type: image/png' --data-binary @cover.png "$BOARD_URL/assets"
+```
+
+Use the returned `assetId` in a rectangle or frame fill, for example
+`{"type":"image","assetId":"<returned ID>","fit":"contain","position":{"x":0.5,"y":0.5}}`.
+A `set` or `create` batch attaches the image to the scene. Re-uploading identical
+bytes on the same board reuses the asset. Either link can GET the bytes at its
+own `assetsUrl/{assetId}`. Assets belong to the board and count toward its
+storage allowance even after a layer is deleted.
 
 ### Renderer playground
 
@@ -568,8 +586,9 @@ Keyboard focus exposes buttons and native range controls for the same actions.
 For a rectangle or frame, choose **Image** in the Fill picker and select a local image file.
 Click an existing image fill to preview it and choose **Replace image…**. Importing
 preserves fill opacity and commits one undo step. Each replacement affects only the
-selected layer, even when other layers use the same artwork. Images stay
-available to Undo and Redo for the editor session.
+selected layer, even when other layers use the same artwork. Shared artboards
+retain uploaded images across sessions. The playground keeps images in memory
+for the current session.
 
 In the image picker, **Fill** covers the shape and crops any overflow.
 **Fit** shows the whole image and leaves any extra space transparent. The nine
@@ -927,7 +946,9 @@ bun run build   # Check and build to .cloudflare/output/
 Use `bun run deploy` to build and publish Pigment at [dpeek.com/pigment](https://dpeek.com/pigment/). Run
 `bun run deploy:check` to build and check the deployment without uploading it.
 The Cloudflare CLI needs Node.js to load `cloudflare.config.ts` and Cloudflare
-credentials for the configured account.
+credentials for the configured account. The Worker uses the `BOARD_IMAGES`
+binding for the private `pigment-board-images` R2 bucket. The local dev server
+uses emulated R2 and Durable Object storage.
 The deployment disables `workers.dev` and its preview URLs. To open an existing
 board after deployment, copy the `/b/…` path and its query string from the old URL
 to `https://dpeek.com/pigment`, keeping the same board ID and access token.

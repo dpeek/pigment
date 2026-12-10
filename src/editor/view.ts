@@ -65,6 +65,7 @@ export type EditorActions = {
   beginAppearanceEdit(): number | null;
   previewAppearanceEdit(change: AppearanceChange): void;
   importFillImage?(file: File, sessionId: number, signal?: AbortSignal): Promise<boolean>;
+  imageFileTypes?: readonly string[];
   beginBackgroundEdit(): number | null;
   previewBackgroundEdit(change: PaintPickerChange): void;
 };

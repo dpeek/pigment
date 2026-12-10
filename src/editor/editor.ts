@@ -1,6 +1,7 @@
 import { IDENTITY, compose, invert, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
 import { diffBoardScenes, type BoardOperation } from '../board/document.ts';
+import { BOARD_IMAGE_TYPES } from '../board/image-assets.ts';
 import { rebaseBoardEdit } from './board-edit.ts';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
@@ -89,7 +90,7 @@ export type EditorOptions = {
   clock?: FrameClock;
   initialCamera?: Camera;
   initialCollapsedFrameIds?: readonly string[];
-  /** Register a fresh asset ID. Accepted IDs stay available to the document and its history. */
+  /** Return an immutable asset ID that the document and its history can reuse. */
   importImage?(file: File, signal: AbortSignal): Promise<string>;
   /** Discard an upload that finished after its edit was superseded. */
   removeImage?(assetId: string): void;
@@ -138,6 +139,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit,
     importFillImage: options.board && !options.importImage ? undefined : importFillImage, endPropertyEdit,
+    imageFileTypes: options.board ? BOARD_IMAGE_TYPES : undefined,
     beginBackgroundEdit, previewBackgroundEdit,
     previewText, endTextEdit, setTextSizing, setFrameClipContent, setFontFamily, setIcon,
     setFrameLayoutMode, setFrameLayoutAlignment, setStackFill,

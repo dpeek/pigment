@@ -172,6 +172,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
 }
 
 export type Renderer = {
+  readonly maxTextureDimension2D: number;
   render(scene: Scene, overlay?: UiOverlay, camera?: Camera, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>): void;
   /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
@@ -406,6 +407,7 @@ export async function createRenderer(
   }
 
   return {
+    maxTextureDimension2D: device.limits.maxTextureDimension2D,
     registerImage: imageAssets.register,
     removeImage: imageAssets.remove,
     render(scene, overlay, camera = DEFAULT_CAMERA, glyphRuns) {

@@ -336,7 +336,7 @@ test('choosing Image defers changing a color fill until import succeeds and keep
     { idPrefix: 'fill', allowImage: true, chooseImage: () => requests++ });
   button('image').dispatchEvent(new Event('click'));
   picker.finishImageChoice();
-  picker.showImageError('Couldn’t load this image.');
+  picker.showImageStatus('Couldn’t load this image.');
   assert.equal(requests, 1);
   assert.equal(paint().type, 'solid');
   assert.deepEqual(changes, []);
