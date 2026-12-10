@@ -3,15 +3,19 @@ import { compose, invert, rotation, transformPoint, translation } from '../src/c
 import { roundedRectDistance } from '../src/core/shapes';
 import type { SolidPaint } from '../src/core/paint';
 import { createRenderer } from '../src/renderer';
-import type { FrameNode, RectNode, SceneNode } from '../src/scene';
+import { localizeGeometry, type FrameNode, type RectNode, type SceneNode } from '../src/scene';
 import { sizeTextNode } from '../src/text-layout';
 import type { UiOverlay } from '../src/ui';
 
 const solid = (r: number, g: number, b: number): SolidPaint => ({ type: 'solid', color: { r, g, b, a: 1 } });
 const black = solid(0, 0, 0), red = solid(1, 0, 0), blue = solid(0, 0, 1), green = solid(0, 1, 0);
 const flood: RectNode = { type: 'rect', id: 'flood', x: -200, y: -200, width: 400, height: 400, fill: red };
-const frame: FrameNode = { type: 'frame', id: 'frame', x: 16, y: 12, width: 62, height: 48,
-  cornerRadius: 16, clipContent: true, children: [flood] };
+const frameOrigin = { x: 16, y: 12 };
+const frame: FrameNode = localizeGeometry({ type: 'frame' as const, id: 'frame', ...frameOrigin, width: 62, height: 48,
+  cornerRadius: 16, clipContent: true, children: [flood] });
+function inFrame<T extends Exclude<SceneNode, FrameNode>>(node: T): T {
+  return { ...node, x: node.x - frameOrigin.x, y: node.y - frameOrigin.y };
+}
 
 function checkPixel(image: ImageData, x: number, y: number, rgb: ArrayLike<number>, label: string) {
   const i = 4 * (y * image.width + x);
@@ -54,13 +58,14 @@ export async function verifyFrameClipRendering(): Promise<void> {
     if (edgePixels < 8) throw new Error('Frame clip lacks an antialiased edge');
 
     const border = { width: 5, paint: blue };
-    const geometry = { x: frame.x, y: frame.y, width: frame.width, height: frame.height, cornerRadius: frame.cornerRadius };
+    const geometry = { ...frameOrigin, width: frame.width, height: frame.height, cornerRadius: frame.cornerRadius };
     const emptyRect: RectNode = { type: 'rect', id: 'reference', ...geometry, fill: red, stroke: border };
     const reference = capture([emptyRect]);
     const patch: RectNode = { ...flood, x: 34, y: 22, width: 20, height: 20, fill: green };
+    const localPatch = inFrame(patch);
     const withPatch = capture([emptyRect, patch]);
     for (const clipContent of [true, false]) {
-      const painted = capture([{ ...frame, clipContent, fill: red, stroke: border, children: [patch] }]);
+      const painted = capture([{ ...frame, clipContent, fill: red, stroke: border, children: [localPatch] }]);
       for (let y = 0; y < painted.height; y++) for (let x = 0; x < painted.width; x++) {
         const i = 4 * (y * painted.width + x);
         checkPixel(painted, x, y, withPatch.data.subarray(i, i + 3), 'frame fill and border coverage');
@@ -77,10 +82,10 @@ export async function verifyFrameClipRendering(): Promise<void> {
       }
     }
 
-    const shadowed: FrameNode = { ...frame, fill: green, children: [patch],
+    const shadowed: FrameNode = { ...frame, fill: green, children: [localPatch],
       dropShadow: { offsetX: 12, offsetY: 2, blur: 0, color: red.color } };
     checkPixel(capture([shadowed]), 84 * dpr, 35 * dpr, [255, 0, 0], 'own shadow extends beyond content clip');
-    checkPixel(capture([{ ...frame, id: 'parent', width: 66, children: [shadowed] }]), 84 * dpr, 35 * dpr, [0, 0, 0],
+    checkPixel(capture([{ ...frame, id: 'parent', width: 66, children: [{ ...shadowed, transform: undefined }] }]), 84 * dpr, 35 * dpr, [0, 0, 0],
       'ancestor clips frame shadow');
 
     // Clipped content already contains the backdrop. Blending it over that
@@ -96,15 +101,15 @@ export async function verifyFrameClipRendering(): Promise<void> {
     const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray([255, 0, 0, 255]), 1, 1));
     try { renderer.registerImage('pixel', bitmap); } finally { bitmap.close(); }
     const fitted: FrameNode = { ...frame, fill: { type: 'image', assetId: 'pixel', fit: 'contain', position: { x: 1, y: 0 } },
-      children: [patch] };
+      children: [localPatch] };
     const imageFill = capture([fitted]);
     checkPixel(imageFill, 20 * dpr, 40 * dpr, [0, 0, 0], 'frame image Fit leaves transparent margin');
     checkPixel(imageFill, 65 * dpr, 40 * dpr, [255, 0, 0], 'frame image Fit aligns to right');
-    const innerTransform = compose(translation(7, 8), rotation(-0.4));
-    const outerTransform = compose(translation(20, 10), rotation(0.25));
-    const inner: FrameNode = { ...frame, id: 'inner', x: 3, y: 3, width: 52, height: 31,
+    const innerTransform = compose(translation(7, 8), compose(rotation(-0.4), translation(3, 3)));
+    const outerTransform = compose(translation(20, 10), compose(rotation(0.25), translation(2, 1)));
+    const inner: FrameNode = { ...frame, id: 'inner', width: 52, height: 31,
       transform: innerTransform, children: [{ ...flood, fill: { type: 'image', assetId: 'pixel' } }] };
-    const outer: FrameNode = { ...frame, x: 2, y: 1, width: 40, height: 40, transform: outerTransform, children: [inner] };
+    const outer: FrameNode = { ...frame, width: 40, height: 40, transform: outerTransform, children: [inner] };
     const camera = { x: 4, y: 5, zoom: 1.15 };
     const nested = capture([outer], camera);
     const outerToScreen = compose(cameraTransform(camera), outerTransform);
@@ -128,7 +133,7 @@ export async function verifyFrameClipRendering(): Promise<void> {
     const before = [{ ...flood, fill: blue }, stripe];
     const after = { ...flood, id: 'later', x: 10, y: 28, width: 20, height: 8 };
     const children = [glass, label, icon];
-    const glassFrame = capture([...before, { ...frame, fill: glass.fill, children: [patch] }]);
+    const glassFrame = capture([...before, { ...frame, fill: glass.fill, children: [localPatch] }]);
     const glassRect = capture([...before, { ...emptyRect, fill: glass.fill, stroke: undefined }, patch]);
     for (let i = 0; i < glassRect.data.length; i += 4) {
       checkPixel(glassFrame, (i / 4) % glassRect.width, Math.floor(i / 4 / glassRect.width), glassRect.data.subarray(i, i + 3),
@@ -137,8 +142,8 @@ export async function verifyFrameClipRendering(): Promise<void> {
     // A magnifying glass border reads a child stripe that lies outside the border itself.
     const glassBorder = { width: 8, paint: { type: 'liquid-glass', color: { r: 1, g: 1, b: 1, a: 1 },
       lens: { bend: 0, zoom: 1.5, rim: 0 } } } as const;
-    const childStripe = { ...stripe, x: frame.x + 11, width: 10 };
-    const magnifiedBorder: FrameNode = { ...frame, fill: blue, stroke: glassBorder, children: [childStripe] };
+    const childStripe = { ...stripe, x: frameOrigin.x + 11, width: 10 };
+    const magnifiedBorder: FrameNode = { ...frame, fill: blue, stroke: glassBorder, children: [inFrame(childStripe)] };
     const borderResult = capture([magnifiedBorder]);
     const emptyGlassFrame = capture([{ ...magnifiedBorder, children: [] }]);
     checkPixel(emptyGlassFrame, 19 * dpr, 36 * dpr, [0, 0, 255], 'glass border sees empty frame fill');
@@ -150,9 +155,9 @@ export async function verifyFrameClipRendering(): Promise<void> {
 
     const unmasked = capture([...before, ...children, after]);
     const withoutFrame = capture([...before, after]);
-    const clipped = capture([...before, { ...frame, children }, after]);
+    const clipped = capture([...before, { ...frame, children: children.map(inFrame) }, after]);
     for (let y = 0; y < clipped.height; y++) for (let x = 0; x < clipped.width; x++) {
-      const distance = roundedRectDistance({ x: (x + 0.5) / dpr - frame.x, y: (y + 0.5) / dpr - frame.y },
+      const distance = roundedRectDistance({ x: (x + 0.5) / dpr - frameOrigin.x, y: (y + 0.5) / dpr - frameOrigin.y },
         frame.width, frame.height, frame.cornerRadius);
       if (Math.abs(distance) < 2) continue;
       const i = 4 * (y * clipped.width + x);
@@ -168,7 +173,7 @@ export async function verifyFrameClipRendering(): Promise<void> {
       ],
       labels: [], icons: [],
     };
-    const innerClip = { ...frame, x: 12, y: 0, width: 70, height: 50, cornerRadius: 14 };
+    const innerClip = { ...frame, transform: translation(12, 0), width: 70, height: 50, cornerRadius: 14 };
     const referenceChrome = capture([], undefined, black, chrome);
     const foreground = capture([], undefined, black, {
       ...chrome,

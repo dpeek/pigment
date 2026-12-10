@@ -31,7 +31,11 @@ const ref = (name: string): Schema => ({ $ref: '#/$defs/' + name });
 const nullable = (value: Schema): Schema => ({ anyOf: [value, { type: 'null' }] });
 const object = (properties: Record<string, Schema>, required = Object.keys(properties)): Schema =>
   ({ type: 'object', properties, required, additionalProperties: false });
-const geometry = { x: number, y: number, width: size, height: size };
+const geometry = {
+  x: { ...number, description: 'X coordinate of the top-left in the parent. Setting it moves the layer and its descendants.' },
+  y: { ...number, description: 'Y coordinate of the top-left in the parent. Setting it moves the layer and its descendants.' },
+  width: size, height: size,
+};
 const common = { ...geometry, name: { type: 'string', maxLength: 1024 } as Schema, transform: ref('transform'), fillEnabled: bool };
 const appearance = {
   layoutFill: bool, cornerRadius: size, fill: ref('paint'), fillAlternate: ref('paint'),
@@ -65,7 +69,8 @@ const node = (type: Exclude<FieldTarget, 'scene'>, extras: Record<string, Schema
 const unit: Schema = { type: 'number', minimum: 0, maximum: 1 };
 const definitions: Record<string, Schema> = {
   color: object({ r: unit, g: unit, b: unit, a: unit }),
-  transform: object({ a: number, b: number, c: number, d: number, tx: number, ty: number }),
+  transform: { ...object({ a: number, b: number, c: number, d: number }),
+    description: 'Linear transform about the top-left. Set x and y for translation.' },
   point: object({ x: number, y: number }),
   solid: object({ type: values('solid'), color: ref('color') }),
   gradient: object({ type: values('linear-gradient'), start: ref('point'), end: ref('point'),
@@ -90,7 +95,7 @@ const allFields = { ...common, ...frame, ...text, ...icon, ...appearance, ...sce
 const patchFields = Object.fromEntries(Object.entries(allFields).map(([key, schema]) => [key, nullable(schema)]));
 const operationSchemas: Record<string, Schema> = {
   create: { ...object({ op: values('create'), ...placement, node: nodeType }, ['op', 'parentId', 'node']),
-    description: 'Insert before a sibling, or append. Parent null is the canvas. Create frame children in subsequent operations. A rectangle defaults to (0, 0), 100 × 100 and blue fill. Explicit null fill makes it unfilled.' },
+    description: 'Insert before a sibling, or append. Parent null is the canvas. Create frame children in subsequent operations, with positions measured from the frame’s top-left. A rectangle defaults to (0, 0), 100 × 100 and blue fill. Explicit null fill makes it unfilled.' },
   move: { ...object({ op: values('move'), id, ...placement }, ['op', 'id', 'parentId']),
     description: 'Move a layer or frame subtree to a new parent or sibling position. Geometry stays in parent-local coordinates. Use set for x, y or transform.' },
   set: { ...object({ op: values('set'), id: nullable(id),
@@ -99,9 +104,11 @@ const operationSchemas: Record<string, Schema> = {
   delete: { ...object({ op: values('delete'), id }), description: 'Remove a layer and its descendants.' },
 };
 
+export const BOARD_SCHEMA_VERSION = 2;
+
 export const boardOperationSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
-  $id: 'urn:pigment:board-operation:v1',
+  $id: `urn:pigment:board-operation:v${BOARD_SCHEMA_VERSION}`,
   $defs: definitions,
   oneOf: Object.values(operationSchemas),
 };

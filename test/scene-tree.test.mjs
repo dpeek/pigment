@@ -153,7 +153,7 @@ test('world edits convert nested nodes to parent space and moving a frame carrie
   assert.equal(replaceWorldNodes(singular, [translateNode(rect('child'), { x: 1, y: 1 })]), singular);
 });
 
-test('frame rotation carries the subtree while frame resizing changes bounds only', () => {
+test('frame rotation and resizing preserve child offsets from its top-left', () => {
   const input = scene(frame('outer', [frame('inner', [rect('leaf')], rotation(Math.PI / 5))], translation(200, 100)));
   const before = worlds(input);
   const outer = before.get('outer');
@@ -166,8 +166,9 @@ test('frame rotation carries the subtree while frame resizing changes bounds onl
     assert.notEqual(resized, outer);
     assert.equal(resized.children, outer.children);
     const changed = replaceWorldNodes(input, [resized]);
-    sameGeometry(worlds(changed).get('inner'), before.get('inner'));
-    sameGeometry(worlds(changed).get('leaf'), before.get('leaf'));
+    const delta = { x: resized.transform.tx - outer.transform.tx, y: resized.transform.ty - outer.transform.ty };
+    sameGeometry(worlds(changed).get('inner'), translateNode(before.get('inner'), delta));
+    sameGeometry(worlds(changed).get('leaf'), translateNode(before.get('leaf'), delta));
   }
   assert.equal(hitTestNode(outer, { x: 230, y: 130 }), true);
   assert.equal(hitTestNode(outer, { x: 199, y: 130 }), false);

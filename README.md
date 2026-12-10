@@ -1,6 +1,6 @@
 # Pigment
 
-Open `/` to create an empty shared artboard. In **Share**, choose **Copy edit link**
+Open `/pigment/` to create an empty shared artboard. In **Share**, choose **Copy edit link**
 to invite someone to edit in Pigment or through the HTTP API. Choose **Copy view
 link** to show the live canvas. Both links work without accounts.
 
@@ -30,8 +30,16 @@ to the site origin. For example, after setting `BOARD_URL` to your edit link:
 curl -fsS -H 'Accept: application/json' "$BOARD_URL"
 curl -fsS -X POST "$BOARD_URL/operations" \
   -H 'Content-Type: application/json' -H 'Prefer: return=minimal' \
-  -d '{"requestId":"first-card-1","operations":[{"op":"create","parentId":null,"node":{"id":"card","type":"rect","name":"Card","x":320,"y":160,"width":180,"height":100}}]}'
+  -d '{"requestId":"first-card-1","operations":[
+    {"op":"create","parentId":null,"node":{"id":"card","type":"frame","name":"Card","x":320,"y":160,"width":180,"height":100}},
+    {"op":"create","parentId":"card","node":{"id":"accent","type":"rect","x":16,"y":16,"width":40,"height":8}}
+  ]}'
 ```
+
+Layer `x` and `y` are measured from the top-left of the parent frame, or from
+the canvas origin for a root layer. Setting a frame’s `x` or `y` carries its
+children. The optional `transform` supplies `a`, `b`, `c`, and `d` for rotation,
+scale, or skew about the layer’s top-left. Use `x` and `y` for translation.
 
 Send a new request ID for each batch. Reuse it for a retry. An optional
 `baseRevision` makes a batch conditional on the revision you read. A stale
@@ -41,7 +49,7 @@ a layer. All edits in a batch commit together.
 
 ### Renderer playground
 
-Open `/playground` for **Afterglow**, an editable album page for Pigment. The title, artist, release details, and Play button sit over the
+Open `/pigment/playground` for **Afterglow**, an editable album page for Pigment. The title, artist, release details, and Play button sit over the
 full-bleed cover, with glass Back, Share, and More controls in the upper corners.
 Below the artwork, a two-line album note introduces eight tracks, with the last row
 partly visible at the bottom edge. Three dots mark the playing track in the number column. Circular Home and
@@ -58,7 +66,7 @@ The editor supports frames, rectangles, text, and icons from the shared catalogu
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
 
-Open `/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
+Open `/pigment/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
 card, pill, or orb across the colorful artwork to see the background bend through it.
 To apply the effect to your own rectangle or frame, choose **Glass** in its
 Fill or Stroke picker. The shader adapts [Glissé](https://glisse.kelvinzhang.com/)'s
@@ -87,7 +95,7 @@ The flat interior keeps fine detail. A curved rim that compresses lettering
 averages the pixels along that bend. The material's blur radius controls
 additional frost in local pixels, so the appearance follows the artwork when zooming.
 Reloading restores the demo, and **Reset** restores its initial scene through the usual
-undo history. Open `/playground` to return to Afterglow. Reset restores the original album
+undo history. Open `/pigment/playground` to return to Afterglow. Reset restores the original album
 document and opening camera; the zoom percentage button still returns to 100%.
 
 Use the **Editor / Icons / Components / Text** icon buttons in the floating top-left glass toolbar to switch screens; hover
@@ -100,7 +108,7 @@ All icons are stored as editable path data. Each card shows one icon and its
 lower-kebab-case ID, such as `corner-radius` or `align-center-x`. Components and
 layouts reference these same IDs, checked by the `IconId` type and resolved through
 the shared `iconCatalog` in `src/icons/index.ts`.
-Open `/#text` to edit a resizable, zoomable paragraph. Drag its blue right edge
+Open `/pigment/#text` to edit a resizable, zoomable paragraph. Drag its blue right edge
 to change the width. The focused handle also accepts arrow keys, with Shift for
 ten-pixel increments. The Text properties panel controls Katagami family, weight,
 size, line height, and guides. Pigment uses the bundled face to measure and shape
@@ -332,7 +340,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open the local URL printed by Vite to create an artboard. For the playground at `/playground`, edit `src/example-scene.ts` to change the
+Open the local URL printed by Vite to create an artboard. For the playground at `/pigment/playground`, edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
 
@@ -701,7 +709,8 @@ retain their relative order. Expand or collapse frames with their disclosure arr
 Left/Right collapses, expands, or navigates between parents and children.
 Double-click a frame on the canvas to edit inside it, or select a child in Layers.
 New shapes are created in the frame being edited. **Escape** returns to its parent.
-Moving or rotating a frame carries its contents. Resizing changes its fixed bounds.
+Moving or rotating a frame carries its contents. Resizing from the top or left
+keeps free-positioned children at the same offset from the frame’s top-left.
 In **Properties → Layout**, choose **Row** or **Column** to arrange its children.
 Set the gap, horizontal and vertical padding, and cross-axis alignment. Use
 **Stretch** to size axis-aligned child rectangles and frames across the stack.
@@ -915,13 +924,15 @@ bun run test    # Run the suite with per-file isolation
 bun run build   # Check and build to .cloudflare/output/
 ```
 
-Use `bun run deploy` to build and publish to the existing
-[Pigment Worker](https://pigment.twitchy.workers.dev/). Run
+Use `bun run deploy` to build and publish Pigment at [dpeek.com/pigment](https://dpeek.com/pigment/). Run
 `bun run deploy:check` to build and check the deployment without uploading it.
 The Cloudflare CLI needs Node.js to load `cloudflare.config.ts` and Cloudflare
 credentials for the configured account.
+The deployment disables `workers.dev` and its preview URLs. To open an existing
+board after deployment, copy the `/b/…` path and its query string from the old URL
+to `https://dpeek.com/pigment`, keeping the same board ID and access token.
 
-With the dev server running, open `/test/gpu.html` to compare actual GPU transform,
+With the dev server running, open `/pigment/test/gpu.html` to compare actual GPU transform,
 paint, rounded-shape, and stroke calculations against the CPU references. This page reports failures when WebGPU is
 unavailable and reads results back from the GPU; it does not emulate the shader.
 It checks representative finite inputs, not universal equivalence. Shape comparisons
@@ -930,15 +941,15 @@ The same page also checks rendered gradient and shadow pixels, their local avera
 color, and consistency across frames.
 
 Icons use **Slug direct rendering** by default, preparing paths in TypeScript and
-evaluating coverage with WGSL in the final WebGPU render target. Open `/#icons`
+evaluating coverage with WGSL in the final WebGPU render target. Open `/pigment/#icons`
 for the catalogue. Compound icons combine coverage before applying tint and
 opacity once, avoiding per-icon mask textures and their resolution cap, including
-under rotation and shear. For comparison, `/?paths=canvas` selects Canvas2D masks,
-`/?paths=slug` selects Slug masks, and `/?paths=slug-direct` explicitly selects the
+under rotation and shear. For comparison, `/pigment/?paths=canvas` selects Canvas2D masks,
+`/pigment/?paths=slug` selects Slug masks, and `/pigment/?paths=slug-direct` explicitly selects the
 default. Ordinary editor/UI text still uses browser layout and rasterization in
 all three modes.
 
-Open `/test/slug.html` for the three-way fixture deck, zoom/rotation/opacity controls,
+Open `/pigment/test/slug.html` for the three-way fixture deck, zoom/rotation/opacity controls,
 magnified edges, shaped Inter glyphs, correctness checks and bounded CPU/GPU benchmarks.
 GPU timings use optional asynchronous timestamp queries and explicitly report
 unavailability; they sum render-pass execution, excluding transfers and presentation.

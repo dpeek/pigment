@@ -2,7 +2,7 @@ import type { Color } from './core/color.ts';
 import { samplePaint } from './core/paint.ts';
 import type { LinearGradientPaint, SolidPaint } from './core/paint.ts';
 import type { IconId } from './icons/index.ts';
-import type { FrameLayout, FrameNode, IconNode, RectNode, Scene, SceneNode, TextNode } from './scene.ts';
+import { localizeGeometry, type FrameLayout, type FrameNode, type IconNode, type Scene, type SceneNode, type TextNode } from './scene.ts';
 import { reflowScene } from './frame-layout.ts';
 
 export const AFTERGLOW_COVER_ID = 'afterglow-cover';
@@ -27,11 +27,11 @@ const icon = (id: string, name: string, iconId: IconId, size: number, hex: numbe
 
 type FrameStyle = Pick<FrameNode, 'fill' | 'cornerRadius' | 'dropShadow' | 'clipContent' | 'layoutFill'>;
 const stack = (id: string, name: string, width: number, height: number, layout: FrameLayout,
-  children: SceneNode[], style?: FrameStyle): FrameNode => ({
-  type: 'frame', id, name, x: 0, y: 0, width, height, layout, children, ...style,
+  children: SceneNode[], style?: FrameStyle): FrameNode => localizeGeometry({
+  type: 'frame' as const, id, name, x: 0, y: 0, width, height, layout, children, ...style,
 });
-const spacer = (id: string, name: string): FrameNode => ({
-  type: 'frame', id, name, x: 0, y: 0, width: 1, height: 1, children: [], layoutFill: true,
+const spacer = (id: string, name: string): FrameNode => localizeGeometry({
+  type: 'frame' as const, id, name, x: 0, y: 0, width: 1, height: 1, children: [], layoutFill: true,
 });
 const centered = (id: string, name: string, height: number, child: SceneNode): FrameNode =>
   stack(id, name, width, height, { direction: 'column', align: 'center' }, [child]);
@@ -158,9 +158,9 @@ export const AFTERGLOW_COLLAPSED_FRAMES = [
   ...footer.children.map(({ id }) => id), playbackLabels.id,
 ];
 
-const glassCircle = (id: string, name: string, x: number, y: number, diameter: number): RectNode => ({
-  type: 'rect', id, name, x, y, width: diameter, height: diameter, cornerRadius: diameter / 2,
-  fill: { type: 'liquid-glass', color: color(0xffffff) },
+const glassCircle = (id: string, name: string, x: number, y: number, diameter: number) => localizeGeometry({
+  type: 'rect' as const, id, name, x, y, width: diameter, height: diameter, cornerRadius: diameter / 2,
+  fill: { type: 'liquid-glass' as const, color: color(0xffffff) },
 });
 const glassCircles = [
   glassCircle('album-title-lens', 'Title lens', 48, 158, 160),
@@ -169,7 +169,8 @@ const glassCircles = [
 ];
 
 /** The initial camera fits the page and the glass extending onto the canvas. */
-export const EXAMPLE_SCENE_BOUNDS = { x: 0, y: 0, width: Math.max(width, ...glassCircles.map((lens) => lens.x + lens.width)), height };
+export const EXAMPLE_SCENE_BOUNDS = { x: 0, y: 0,
+  width: Math.max(width, ...glassCircles.map((lens) => (lens.transform?.tx ?? 0) + lens.width)), height };
 
 export const scene: Scene = reflowScene({
   background: gradient(0x151b29, 0x2b394a, 1200, 900),

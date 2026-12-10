@@ -25,6 +25,7 @@ export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: str
     <h2>Edit the artboard</h2>
     <ol>
       <li>Read the <a href="${schemaUrl}">edit batch schema</a> for supported layer types, fields, and example JSON. The operations are <code>create</code>, <code>set</code>, <code>move</code>, and <code>delete</code>.</li>
+      <li>Use <code>x</code> and <code>y</code> to position a layer in its parent. A child at <code>(16, 16)</code> sits 16 pixels from its frame’s top-left on each axis. Setting the frame’s position moves its children with it.</li>
       <li>Send a POST to the outline's <code>operationsUrl</code> with <code>Content-Type: application/json</code> and a body containing a unique <code>requestId</code>, the revision you read as <code>baseRevision</code>, and an <code>operations</code> array. The batch applies atomically.</li>
       <li>Reuse the same request ID when retrying an identical batch. If the revision changed, reload the outline or scene and prepare a fresh batch.</li>
     </ol>` : ''}

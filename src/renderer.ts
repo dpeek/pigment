@@ -97,8 +97,8 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
   }
 
   function paintFrame(node: FrameNode, world: Affine2D, transform: Affine2D, clips: readonly FrameNode[]) {
-    const { id, x, y, width, height, cornerRadius } = node;
-    const rect = { type: 'rect', id, x, y, width, height, cornerRadius, transform } as const;
+    const { id, width, height, cornerRadius } = node;
+    const rect = { type: 'rect', id, x: 0, y: 0, width, height, cornerRadius, transform } as const;
     const fill = node.fillEnabled === false ? undefined : node.fill;
     const stroke = node.strokeEnabled !== false && node.stroke && node.stroke.width > 0 ? node.stroke : undefined;
     const shadow = node.dropShadow?.enabled === false ? undefined : node.dropShadow;
@@ -113,7 +113,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
     }
     let contents = clips;
     if (node.clipContent) {
-      if (width <= 0 || height <= 0 || !invert(transform) || !intersectRects(transformBounds(transform, node), viewport)) return;
+      if (width <= 0 || height <= 0 || !invert(transform) || !intersectRects(transformBounds(transform, rect), viewport)) return;
       contents = [...clips, { ...node, transform: world }];
     }
     if (fill) {
@@ -468,7 +468,7 @@ export async function createRenderer(
       }
       const cameraMatrix = cameraTransform(camera);
       for (const [frame, index] of clipInstances) {
-        writeRect(index, frame.x, frame.y, frame.width, frame.height, undefined,
+        writeRect(index, 0, 0, frame.width, frame.height, undefined,
           compose(cameraMatrix, frame.transform ?? IDENTITY), frame.cornerRadius);
       }
       occluders.forEach(({ rect }, index) => {

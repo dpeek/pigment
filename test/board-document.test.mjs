@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBoardOperations, diffBoardScenes, emptyBoardScene } from '../src/board/document.ts';
+import { decodeBoardScene, encodeBoardScene } from '../src/board/scene.ts';
+import { getRectCorners } from '../src/editor/geometry.ts';
+import { resolveScene } from '../src/editor/scene-tree.ts';
 
 const create = (node, parentId = null, beforeId = null) => ({ op: 'create', parentId, beforeId, node });
 const rect = (id) => ({ id, type: 'rect' });
@@ -43,6 +46,32 @@ test('diff round-trips nested reparenting while adding and removing frames', () 
   assert.deepEqual(applyBoardOperations(before, diffBoardScenes(before, after)), after);
   assert.deepEqual(applyBoardOperations(after, diffBoardScenes(after, before)), before);
   assert.deepEqual(applyBoardOperations(emptyBoardScene(), diffBoardScenes(emptyBoardScene(), after)), after);
+});
+
+test('board x and y place a frame and its descendants using one transform', () => {
+  const quarterTurn = { a: 0, b: 1, c: -1, d: 0 };
+  const before = applyBoardOperations(emptyBoardScene(), [
+    create({ ...frame('card'), x: 352, y: 84, transform: quarterTurn }),
+    create({ ...rect('child'), x: 36, y: 32 }, 'card'),
+  ]);
+  assert.equal(before.children[0].x, 0);
+  assert.equal(before.children[0].y, 0);
+  assert.deepEqual(before.children[0].transform, { ...quarterTurn, tx: 352, ty: 84 });
+  const childPosition = (scene) => getRectCorners(resolveScene(scene)[1].world).nw;
+  assert.deepEqual(childPosition(before), { x: 320, y: 120 });
+
+  const move = { op: 'set', id: 'card', values: { x: 420 } };
+  const after = applyBoardOperations(before, [move]);
+  assert.deepEqual(childPosition(after), { x: 388, y: 120 });
+  assert.deepEqual(diffBoardScenes(before, after), [move]);
+  const snapshot = encodeBoardScene(after);
+  assert.deepEqual(snapshot.children[0].transform, quarterTurn);
+  assert.equal(snapshot.children[0].x, 420);
+  assert.equal(snapshot.children[0].children[0].x, 36);
+  assert.deepEqual(decodeBoardScene(snapshot), after);
+
+  const reset = applyBoardOperations(after, [{ op: 'set', id: 'card', values: { transform: null } }]);
+  assert.deepEqual(childPosition(reset), { x: 456, y: 116 });
 });
 
 test('moving a single layer to either end emits one anchored placement operation', () => {

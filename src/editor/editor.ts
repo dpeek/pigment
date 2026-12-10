@@ -1103,6 +1103,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     altHeld = Boolean(event.altKey);
     let next: SceneNode;
     if (kind === 'draw') {
+      if (original.type === 'frame') return;
       const bounds = getDrawBounds(start, point, event.shiftKey || original.type === 'icon');
       if (original.type === 'text') {
         const dragged = Math.hypot(point.x - start.x, point.y - start.y) * camera.zoom >= 3;

@@ -1,7 +1,9 @@
 import ReconnectingWebSocket from 'partysocket/ws';
 import { createMergeableStore } from 'tinybase/mergeable-store';
 import { createWsSynchronizer } from 'tinybase/synchronizers/synchronizer-ws-client';
-import { applyBoardOperations, type BoardOperation } from './document.ts';
+import { basePath } from '../base-path.ts';
+import { BOARD_SCHEMA_VERSION, applyBoardOperations, type BoardOperation } from './document.ts';
+import { decodeBoardScene, type BoardScene } from './scene.ts';
 import { readBoardStore, type BoardSnapshot } from './store.ts';
 import type { Scene } from '../scene.ts';
 
@@ -11,6 +13,10 @@ export type Board = EditableBoard | ViewBoard;
 type ConnectionState = 'connecting' | 'live' | 'reconnecting';
 type Batch = { requestId: string; operations: BoardOperation[] };
 
+function decodeSnapshot({ scene, revision }: { scene: BoardScene; revision: number }): BoardSnapshot {
+  return { scene: decodeBoardScene(scene), revision };
+}
+
 async function boardRequest(url: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(url, { cache: 'no-store', ...init, headers: { Accept: 'application/json', ...init?.headers } });
   if (!response.ok) throw new Error(response.status === 404 ? 'This artboard link is invalid.'
@@ -19,17 +25,17 @@ async function boardRequest(url: string, init?: RequestInit): Promise<Response> 
 }
 
 export async function openBoard(): Promise<Board | undefined> {
-  if (location.pathname === '/' && !location.hash && !new URLSearchParams(location.search).has('demo')) {
-    const creation = await boardRequest('/api/boards', { method: 'POST' });
+  if (location.pathname === `${basePath}/` && !location.hash && !new URLSearchParams(location.search).has('demo')) {
+    const creation = await boardRequest(`${basePath}/api/boards`, { method: 'POST' });
     const { url } = await creation.json();
     history.replaceState(null, '', url + location.search);
   }
-  if (!location.pathname.startsWith('/b/')) return;
+  if (!location.pathname.startsWith(`${basePath}/b/`)) return;
   const board = await (await boardRequest(location.pathname + '?view=scene')).json();
-  const { access, scene, revision, syncUrl, operationsUrl, viewLinkUrl } = board;
-  if (access === 'view') return { access, scene, revision, syncUrl };
+  const { access, syncUrl, operationsUrl, viewLinkUrl } = board;
+  if (access === 'view') return { access, ...decodeSnapshot(board), syncUrl };
   if (access === 'edit' && typeof operationsUrl === 'string' && typeof viewLinkUrl === 'string') {
-    return { access, scene, revision, syncUrl, operationsUrl, viewLinkUrl };
+    return { access, ...decodeSnapshot(board), syncUrl, operationsUrl, viewLinkUrl };
   }
   throw new Error('The artboard returned an unknown access mode.');
 }
@@ -107,7 +113,8 @@ export function subscribeBoardView(board: ViewBoard, publish: (scene: Scene) => 
 export function connectBoard(board: EditableBoard, publish: (scene: Scene) => void, status: (message: string) => void, signal: AbortSignal) {
   if (board.access !== 'edit') throw new Error('An edit link is required to change this artboard.');
   let confirmed: BoardSnapshot = board;
-  const storageKey = 'pigment.pending.' + location.pathname.split('/')[2];
+  const boardId = location.pathname.slice(`${basePath}/b/`.length).split('/')[0];
+  const storageKey = `pigment.pending.v${BOARD_SCHEMA_VERSION}.${boardId}`;
   let pending: Batch[] = [];
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]');
@@ -147,13 +154,13 @@ export function connectBoard(board: EditableBoard, publish: (scene: Scene) => vo
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending[0]), signal,
         });
         if (response.ok) {
-          receive(await response.json());
+          receive(decodeSnapshot(await response.json()));
         } else {
           if (response.status >= 500 || response.status === 429 || response.status === 408) throw new Error('Retry');
           const result = await response.json();
           rejection = `Edit wasn’t saved. ${result.error || 'The layer changed.'}`;
           // An edit can be rejected when someone removes its target while a gesture is in progress.
-          receive(await (await boardRequest(location.pathname + '?view=scene', { signal })).json());
+          receive(decodeSnapshot(await (await boardRequest(location.pathname + '?view=scene', { signal })).json()));
         }
         pending.shift();
         saveQueue();

@@ -300,11 +300,13 @@ for (const kind of ['rect', 'frame']) test(`resizing a ${kind} keeps its fill an
     type: 'linear-gradient', start: { x: 10, y: 12 }, end: { x: 90, y: 48 },
     colors: [{ r: 1, g: 0, b: 0, a: 1 }, { r: 0, g: 0, b: 1, a: 1 }],
   };
-  const node = { ...rect, type: kind, ...(kind === 'frame' ? { children: [rect] } : {}), fill: gradient, cornerRadius: 18,
+  const geometry = kind === 'frame' ? { x: 0, y: 0, transform: translation(rect.x, rect.y), children: [rect] } : {};
+  const node = { ...rect, ...geometry, type: kind, fill: gradient, cornerRadius: 18,
     stroke: { width: 4, paint: { ...gradient, start: { x: 0, y: 30 }, end: { x: 100, y: 30 } } } };
   // Dragging the northwest corner changes origin as well as the dimensions.
   const result = resizeNode(node, 'nw', { x: -90, y: 50 });
-  approximately(result, { x: -90, y: 50, width: 200, height: 30, cornerRadius: 18 });
+  approximately(getRectCorners(result).nw, { x: -90, y: 50 });
+  approximately(result, { width: 200, height: 30, cornerRadius: 18 });
   assert.deepEqual(result.fill.start, { x: 20, y: 6 });
   assert.deepEqual(result.fill.end, { x: 180, y: 24 });
   assert.equal(result.fill.colors, gradient.colors);
@@ -312,8 +314,11 @@ for (const kind of ['rect', 'frame']) test(`resizing a ${kind} keeps its fill an
   assert.deepEqual(result.stroke.paint.end, { x: 200, y: 15 });
   assert.equal(result.stroke.paint.colors, gradient.colors);
   assert.equal(result.stroke.width, 4);
-  assert.equal(result.transform, node.transform);
-  if (kind === 'frame') assert.equal(result.children, node.children);
+  if (kind === 'frame') {
+    assert.equal(result.x, 0);
+    assert.equal(result.y, 0);
+    assert.equal(result.children, node.children);
+  } else assert.equal(result.transform, node.transform);
 });
 
 test('zoom-aware resizing keeps smaller existing edges stable and clamps ordinary edges to eight screen pixels', () => {

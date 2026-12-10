@@ -36,7 +36,7 @@ function installGlobal(t, key, value) {
 
 test('a view session ignores queued edits and catches up after a reconnect', async (t) => {
   const origin = 'https://pigment.test';
-  const pathname = '/b/board/view-token';
+  const pathname = '/pigment/b/board/view-token';
   installGlobal(t, 'location', new URL(pathname, origin));
   const pending = JSON.stringify([{ requestId: 'old-edit', operations: [{ op: 'delete', id: 'shape' }] }]);
   const storageCalls = [];
@@ -87,10 +87,10 @@ test('a view session ignores queued edits and catches up after a reconnect', asy
 
 test('requesting a view link uses the edit capability and returns an absolute same-origin URL', async (t) => {
   const origin = 'https://pigment.test';
-  installGlobal(t, 'location', new URL('/b/board/edit-token', origin));
-  const board = { access: 'edit', viewLinkUrl: '/b/board/edit-token/view-link' };
+  installGlobal(t, 'location', new URL('/pigment/b/board/edit-token', origin));
+  const board = { access: 'edit', viewLinkUrl: '/pigment/b/board/edit-token/view-link' };
   const requests = [];
-  let url = '/b/board/view-token';
+  let url = '/pigment/b/board/view-token';
   installGlobal(t, 'fetch', async (endpoint, options) => {
     requests.push([endpoint, options.method]);
     return Response.json({ url });
@@ -99,4 +99,22 @@ test('requesting a view link uses the edit capability and returns an absolute sa
   assert.deepEqual(requests, [[origin + board.viewLinkUrl, 'POST']]);
   url = 'https://elsewhere.test/b/id/token';
   await assert.rejects(requestViewLink(board), /different site/);
+});
+
+test('opening the mounted homepage creates a board and keeps the query string', async (t) => {
+  const location = new URL('https://pigment.test/pigment/?paths=slug');
+  const url = '/pigment/b/board/edit-token';
+  const scene = emptyBoardScene();
+  const snapshot = { access: 'edit', scene, revision: 0, syncUrl: `${url}/sync`,
+    operationsUrl: `${url}/operations`, viewLinkUrl: `${url}/view-link` };
+  installGlobal(t, 'location', location);
+  installGlobal(t, 'history', { replaceState(_state, _title, path) { location.href = new URL(path, location); } });
+  const requests = [];
+  installGlobal(t, 'fetch', async (endpoint, options) => {
+    requests.push([endpoint, options.method ?? 'GET']);
+    return Response.json(options.method === 'POST' ? { url } : snapshot);
+  });
+  assert.deepEqual(await openBoard(), snapshot);
+  assert.equal(location.pathname + location.search, `${url}?paths=slug`);
+  assert.deepEqual(requests, [['/pigment/api/boards', 'POST'], [`${url}?view=scene`, 'GET']]);
 });

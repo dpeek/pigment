@@ -1,14 +1,17 @@
 import { createMergeableStore, type MergeableContent, type MergeableStore } from 'tinybase/mergeable-store';
 import { createCustomPersister, type Persists } from 'tinybase/persisters';
 import { WsServerDurableObject } from 'tinybase/synchronizers/synchronizer-ws-server-durable-object';
-import { applyBoardOperations, boardOperationSchema, emptyBoardScene } from '../src/board/document.ts';
+import { basePath } from '../src/base-path.ts';
+import { BOARD_SCHEMA_VERSION, applyBoardOperations, boardOperationSchema, emptyBoardScene } from '../src/board/document.ts';
+import { encodeBoardScene } from '../src/board/scene.ts';
 import { readBoardStore, writeBoardStore } from '../src/board/store.ts';
 import type { SceneNode } from '../src/scene.ts';
 import { agentGuide } from './agent-guide.ts';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const boardRoute = new RegExp(`^/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link))?$`);
-const schemaUrl = '/api/boards/schema';
+const boardRoute = new RegExp(`^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link))?$`);
+const boardsUrl = `${basePath}/api/boards`;
+const schemaUrl = `${boardsUrl}/schema`;
 const maxOperations = 512;
 const maxBodyBytes = 512 * 1024;
 type Receipt = { digest: string; revision: number };
@@ -54,8 +57,10 @@ const batchSchema = {
     baseRevision: { type: 'integer', minimum: 0 },
     operations: { type: 'array', minItems: 1, maxItems: maxOperations, items: boardOperationSchema },
   },
-  examples: [{ requestId: 'insert-title-1', operations: [{ op: 'create', parentId: null,
-    node: { id: 'card', type: 'rect', x: 32, y: 32, width: 160, height: 96 } }] }],
+  examples: [{ requestId: 'insert-card-1', operations: [
+    { op: 'create', parentId: null, node: { id: 'card', type: 'frame', x: 320, y: 160, width: 180, height: 100 } },
+    { op: 'create', parentId: 'card', node: { id: 'card-accent', type: 'rect', x: 16, y: 16, width: 40, height: 8 } },
+  ] }],
 };
 
 /** A single board serializes all accepted writes. WebSocket peers subscribe to its committed state. */
@@ -91,7 +96,7 @@ export class Artboard extends WsServerDurableObject<Env> {
       token = crypto.randomUUID();
       this.ctx.storage.kv.put('viewToken', token);
     }
-    return json({ url: `/b/${boardId}/${token}` });
+    return json({ url: `${basePath}/b/${boardId}/${token}` });
   }
 
   initialize(editToken: string): void {
@@ -128,7 +133,7 @@ export class Artboard extends WsServerDurableObject<Env> {
     const linkHeader = access === 'edit' ? `<${schemaUrl}>; rel="describedby"` : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
     const accept = request.headers.get('accept');
     if (url.searchParams.get('format') !== 'json' && accept?.includes('text/html') && !accept.includes('application/json')) {
-      const html = await this.env.ASSETS.fetch(new Request(new URL('/', url), { headers: { Accept: 'text/html' } }));
+      const html = await this.env.ASSETS.fetch(new Request(new URL(`${basePath}/`, url), { headers: { Accept: 'text/html' } }));
       const response = new Response(html.body, html);
       response.headers.set('Vary', 'Accept');
       response.headers.set('Link', `${linkHeader}, <${url.pathname}?view=agent>; rel="help"; type="text/html"`);
@@ -137,9 +142,9 @@ export class Artboard extends WsServerDurableObject<Env> {
       return new HTMLRewriter().on('#board-header', { element: element => { element.removeAttribute('hidden'); } }).transform(response);
     }
     const snapshot = readBoardStore(this.live)!;
-    return json({ schemaVersion: 1, access, revision: snapshot.revision, sceneUrl, syncUrl: `${url.pathname}/sync`,
+    return json({ schemaVersion: BOARD_SCHEMA_VERSION, access, revision: snapshot.revision, sceneUrl, syncUrl: `${url.pathname}/sync`,
       ...(access === 'edit' && { operationsUrl: `${url.pathname}/operations`, viewLinkUrl: `${url.pathname}/view-link`, schemaUrl }),
-      ...(view === 'scene' ? { scene: snapshot.scene } : { layers: outline(snapshot.scene.children) }),
+      ...(view === 'scene' ? { scene: encodeBoardScene(snapshot.scene) } : { layers: outline(snapshot.scene.children) }),
     }, 200, { ETag: `"${snapshot.revision}"`, Vary: 'Accept', Link: linkHeader });
   }
 
@@ -165,7 +170,7 @@ export class Artboard extends WsServerDurableObject<Env> {
     const minimal = request.headers.get('Prefer')?.split(',').some(preference => preference.trim() === 'return=minimal');
     const existing = this.ctx.storage.kv.get<Receipt>(key);
     if (existing) return existing.digest === digest
-      ? json({ revision: snapshot.revision, ...(!minimal && { scene: snapshot.scene }), appliedRevision: existing.revision })
+      ? json({ revision: snapshot.revision, ...(!minimal && { scene: encodeBoardScene(snapshot.scene) }), appliedRevision: existing.revision })
       : json({ error: 'requestId already used with different operations.', revision: snapshot.revision }, 409);
     if (baseRevision !== undefined && baseRevision !== snapshot.revision) return json({ error: 'Revision changed.', revision: snapshot.revision }, 409);
     let scene;
@@ -189,23 +194,33 @@ export class Artboard extends WsServerDurableObject<Env> {
       throw error;
     }
     this.live.applyMergeableChanges(content);
-    return json({ revision, ...(!minimal && { scene }), appliedRevision: revision });
+    return json({ revision, ...(!minimal && { scene: encodeBoardScene(scene) }), appliedRevision: revision });
   }
 }
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (pathname === basePath) {
+      url.pathname = `${basePath}/`;
+      return Response.redirect(url, 308);
+    }
+    if (!pathname.startsWith(`${basePath}/`)) {
+      // On the production Route, fetch reaches the site's Custom Domain Worker.
+      return url.hostname === 'dpeek.com' ? fetch(request) : new Response('Not found.', { status: 404 });
+    }
     const boards = (ctx.exports as { Artboard: DurableObjectNamespace<Artboard> }).Artboard;
-    if (pathname === '/api/boards' && request.method === 'POST') {
+    if (pathname === boardsUrl && request.method === 'POST') {
       const id = crypto.randomUUID(), token = crypto.randomUUID();
       await boards.getByName(id).initialize(token);
-      return json({ url: `/b/${id}/${token}` }, 201, { Location: `/b/${id}/${token}` });
+      const boardUrl = `${basePath}/b/${id}/${token}`;
+      return json({ url: boardUrl }, 201, { Location: boardUrl });
     }
     if (pathname === schemaUrl && request.method === 'GET') return json(batchSchema);
     const match = boardRoute.exec(pathname);
     if (match) return boards.getByName(match[1]).fetch(request);
-    if (pathname.startsWith('/api/') || pathname.startsWith('/b/')) return json({ error: 'Not found.' }, 404);
+    if (pathname.startsWith(`${basePath}/api/`) || pathname.startsWith(`${basePath}/b/`)) return json({ error: 'Not found.' }, 404);
     return env.ASSETS.fetch(request);
   },
 };

@@ -7,7 +7,7 @@ export type FontSpecimen = { text: string; glyphs: SpecimenGlyph[]; advance: num
 
 /** Font outlines and shaping only: no Canvas2D, CSS font measurement or DOM wrapping. */
 export async function loadFontSpecimen(text = 'office · A\u0308 e\u0301 · Pigment'): Promise<FontSpecimen> {
-  const response = await fetch('/fonts/Inter-variable.ttf');
+  const response = await fetch(`${import.meta.env.BASE_URL}fonts/Inter-variable.ttf`);
   if (!response.ok) throw new Error(`Unable to load bundled Inter font (${response.status})`);
   const font = Font.load(await response.arrayBuffer());
   const run = createGlyphFace(font).layout(text, font.unitsPerEm);

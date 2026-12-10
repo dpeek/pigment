@@ -89,7 +89,7 @@ async function compare(ratio: number, run: GlyphRun) {
 
 async function verify() {
   const [fonts, response] = await Promise.all([document.fonts.load(defaultFont(size, 400), sample),
-    fetch('/fonts/pigment-sans-latin.woff2')]);
+    fetch(`${import.meta.env.BASE_URL}fonts/pigment-sans-latin.woff2`)]);
   if (!fonts.length || !response.ok) throw new Error('The bundled Pigment Sans face is required.');
   const face = await loadGlyphFace(await response.arrayBuffer());
   const run = face.layout(sample, size);

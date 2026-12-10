@@ -2571,7 +2571,7 @@ test('child edits convert world-space movement into a rotated parent and undo co
   assert.equal(getRectCorners(resolved(editor, 'child-a')).nw.y, 120);
 });
 
-test('frame edge resizing changes bounds without moving or scaling its children', (t) => {
+test('frame edge resizing moves free-positioned children with its origin', (t) => {
   const { editor, view, pointer } = fixture(t, nestedScene);
   view.actions.select('frame');
   const before = getRectCorners(resolved(editor, 'child-a'));
@@ -2579,9 +2579,11 @@ test('frame edge resizing changes bounds without moving or scaling its children'
   pointer('pointerdown', 500, 250);
   pointer('pointermove', 480, 250, { altKey: true });
   pointer('pointerup', 480, 250, { altKey: true });
-  assert.equal(editor.scene.children[0].y, 20);
+  assert.equal(editor.scene.children[0].y, 0);
+  assert.equal(editor.scene.children[0].transform.tx, 480);
   assert.equal(editor.scene.children[0].height, 180);
-  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), before);
+  const moved = Object.fromEntries(Object.entries(before).map(([corner, point]) => [corner, { x: point.x - 20, y: point.y }]));
+  assertCornersNear(getRectCorners(resolved(editor, 'child-a')), moved);
   assert.deepEqual(findNode(editor.scene, 'child-a'), nestedScene.children[0].children[0]);
 });
 

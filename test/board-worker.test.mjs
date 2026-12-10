@@ -24,7 +24,8 @@ test('edit and view links share durable board updates and enforce role-specific 
       'index.js': { type: 'esm', contents: await files.outputs[0].text() },
     } },
     exports: { Artboard: { type: 'durable-object', storage: 'sqlite' } },
-    env: { ASSETS: { type: 'node-handler', handler(_request, response) {
+    env: { ASSETS: { type: 'node-handler', handler(request, response) {
+      if (request.url !== '/pigment/') { response.writeHead(404).end(); return; }
       response.setHeader('Content-Type', 'text/html');
       response.end(appHtml);
     } } },
@@ -48,12 +49,21 @@ test('edit and view links share durable board updates and enforce role-specific 
   const post = (path, body) => fetch(origin + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const browse = (path) => fetch(origin + path, { headers: { Accept: 'text/html' } });
   try {
-    const create = await post('/api/boards');
+    const home = await fetch(origin + '/pigment?demo=glass', { redirect: 'manual' });
+    expect(home.status).toBe(308);
+    expect(home.headers.get('location')).toBe(origin + '/pigment/?demo=glass');
+    expect((await post('/api/boards')).status).toBe(404);
+    const create = await post('/pigment/api/boards');
     expect(create.status).toBe(201);
     const { url } = await create.json();
+    expect(url).toMatch(/^\/pigment\/b\//);
+    expect(create.headers.get('location')).toBe(url);
     const snapshot = await (await fetch(origin + url)).json();
+    expect(snapshot.schemaVersion).toBe(2);
     expect(snapshot.access).toBe('edit');
     expect(snapshot.layers).toEqual([]);
+    expect(snapshot.schemaUrl).toBe('/pigment/api/boards/schema');
+    expect((await fetch(origin + snapshot.schemaUrl)).status).toBe(200);
     const otherToken = url.slice(0, url.lastIndexOf('/') + 1) + crypto.randomUUID();
     expect((await fetch(origin + otherToken)).status).toBe(404);
     expect((await post(otherToken + '/operations', {})).status).toBe(404);
@@ -76,6 +86,7 @@ test('edit and view links share durable board updates and enforce role-specific 
     const [firstShare, secondShare] = await Promise.all([post(snapshot.viewLinkUrl), post(snapshot.viewLinkUrl)]);
     const { url: viewerUrl } = await firstShare.json();
     expect(await secondShare.json()).toEqual({ url: viewerUrl });
+    expect(viewerUrl).toMatch(/^\/pigment\/b\//);
     expect(viewerUrl).not.toBe(url);
     const viewer = await (await fetch(origin + viewerUrl)).json();
     expect(viewer).toMatchObject({ access: 'view', layers: [] });
@@ -96,11 +107,17 @@ test('edit and view links share durable board updates and enforce role-specific 
     expect(await (await browse(viewer.sceneUrl + '&format=json')).json()).toMatchObject({ access: 'view', scene: { children: [] } });
     expect((await post(viewerUrl + '/view-link')).status).toBe(403);
     await connect(viewer.syncUrl);
-    const insert = { requestId: 'insert', baseRevision: 0, operations: [{ op: 'create', parentId: null, node: { type: 'rect', id: 'card' } }] };
+    const insert = { requestId: 'insert', baseRevision: 0, operations: [
+      { op: 'create', parentId: null, node: { type: 'frame', id: 'card-frame', x: 320, y: 160, width: 180, height: 100 } },
+      { op: 'create', parentId: 'card-frame', node: { type: 'rect', id: 'card', x: 16, y: 16 } },
+    ] };
     const { operationsUrl } = snapshot;
     expect((await post(viewerUrl + '/operations', insert)).status).toBe(403);
-    expect((await post(operationsUrl, insert)).status).toBe(200);
+    const inserted = await post(operationsUrl, insert);
+    expect(inserted.status).toBe(200);
+    expect((await inserted.json()).scene.children[0]).toMatchObject({ x: 320, y: 160, children: [{ x: 16, y: 16 }] });
     await waitFor(() => store.getCell('layers', ':card', 'width') === 100);
+    expect(store.getCell('layers', ':card-frame', 'transform')).toMatchObject({ tx: 320, ty: 160 });
     expect((await post(operationsUrl, insert)).status).toBe(200);
     expect((await post(operationsUrl, { ...insert, requestId: 'stale' })).status).toBe(409);
     const edits = [{ x: 48 }, { name: 'Label' }];
@@ -109,8 +126,8 @@ test('edit and view links share durable board updates and enforce role-specific 
     })));
     expect(concurrent.map(response => response.status)).toEqual([200, 200]);
     const { scene } = await (await fetch(origin + snapshot.sceneUrl)).json();
-    expect(scene.children[0]).toMatchObject({ x: 48, name: 'Label' });
-    const remove = { requestId: 'remove', operations: [{ op: 'delete', id: 'card' }] };
+    expect(scene.children[0].children[0]).toMatchObject({ x: 48, name: 'Label' });
+    const remove = { requestId: 'remove', operations: [{ op: 'delete', id: 'card-frame' }] };
     expect((await post(operationsUrl, { ...remove, requestId: 'insert' })).status).toBe(409);
     const invalid = { requestId: 'bad', operations: [...remove.operations, { op: 'delete', id: 'missing' }] };
     expect((await post(operationsUrl, invalid)).status).toBe(422);

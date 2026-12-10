@@ -1,6 +1,6 @@
 import { IDENTITY, compose, invert, transformBounds, translation } from '../core/geometry.ts';
 import type { Affine2D, Rect } from '../core/geometry.ts';
-import type { FrameNode, Scene, SceneNode } from '../scene.ts';
+import { localizeGeometry, type FrameNode, type Scene, type SceneNode } from '../scene.ts';
 
 export type ResolvedNode = {
   node: SceneNode;
@@ -306,13 +306,12 @@ export function frameSelection(scene: Scene, ids: readonly string[], frameId: st
   const bounds = frameBounds(selection);
   if (!bounds) return undefined;
   const { x: left, y: top, width, height } = bounds;
-  const frame: FrameNode = {
-    type: 'frame', id: frameId, x: 0, y: 0, width, height,
-    transform: translation(left, top),
+  const frame: FrameNode = localizeGeometry({
+    type: 'frame' as const, id: frameId, x: left, y: top, width, height,
     children: selection.selected.map(({ node }) => ({
       ...node, transform: compose(translation(-left, -top), node.transform ?? IDENTITY),
     })),
-  };
+  });
   const selectedIds = new Set(frame.children.map((node) => node.id));
   const lastId = frame.children[frame.children.length - 1].id;
   const children = selection.nodes.flatMap((node) => node.id === lastId ? [frame]

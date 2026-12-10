@@ -119,10 +119,11 @@ test('editable glass circles sit above the artwork and extend across the page ed
     assert.equal(lens.width, lens.height);
     assert.equal(lens.cornerRadius, lens.width / 2);
   }
-  assert.ok(intersectRects(title, worldBounds('album-title')));
-  assert.ok(intersectRects(play, worldBounds('album-play')));
-  assert.ok(intersectRects(play, title));
-  const outsidePage = { x: page.x + page.width + 12, y: edge.y + edge.height / 2 };
+  const titleLens = worldBounds(title.id), playLens = worldBounds(play.id), edgeLens = worldBounds(edge.id);
+  assert.ok(intersectRects(titleLens, worldBounds('album-title')));
+  assert.ok(intersectRects(playLens, worldBounds('album-play')));
+  assert.ok(intersectRects(playLens, titleLens));
+  const outsidePage = { x: page.x + page.width + 12, y: edgeLens.y + edgeLens.height / 2 };
   assert.equal(pickNode(scene.children, outsidePage)?.id, edge.id);
 });
 

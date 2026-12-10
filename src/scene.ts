@@ -1,4 +1,4 @@
-import type { Affine2D, Rect } from './core/geometry';
+import { IDENTITY, type Affine2D, type Rect } from './core/geometry';
 import type { Color } from './core/color';
 import type { Paint, RectFill, SolidPaint } from './core/paint';
 import type { Stroke } from './core/stroke';
@@ -26,6 +26,19 @@ type NodeBounds = Rect & {
   /** Omitted means identity. Transforms act about the local origin. */
   transform?: Affine2D;
 };
+
+export type LinearTransform = Pick<Affine2D, 'a' | 'b' | 'c' | 'd'>;
+export type NodePlacement = { x: number; y: number; transform?: LinearTransform };
+type Localized<T> = T extends NodePlacement ? Omit<T, keyof NodePlacement> & { x: 0; y: 0; transform?: Affine2D } : never;
+
+/** Turn parent-relative placement into a transform around zero-based local geometry. */
+export function localizeGeometry<T extends NodePlacement>({ x, y, transform, ...fields }: T): Localized<T> {
+  const { a, b, c, d } = transform ?? IDENTITY;
+  return {
+    ...fields, x: 0 as const, y: 0 as const,
+    ...(x !== 0 || y !== 0 || a !== 1 || b !== 0 || c !== 0 || d !== 1 ? { transform: { a, b, c, d, tx: x, ty: y } } : {}),
+  } as Localized<T>;
+}
 
 type BoxBounds = NodeBounds & {
   /** In a parent stack, use a share of the remaining space along its main axis. */
@@ -92,9 +105,11 @@ export type FrameLayout = {
   paddingY?: number;
 };
 
-/** Fixed bounds around a subtree. Children inherit the frame's transform. */
+/** The frame's bounds and its children share the top-left origin. */
 export type FrameNode = BoxBounds & BoxAppearance & {
   type: 'frame';
+  x: 0;
+  y: 0;
   /** Arranges children in scene order. Omit for free positioning. */
   layout?: FrameLayout;
   /** Clip descendants to the frame outline. Defaults to false. */

@@ -29,7 +29,7 @@
   </head>
   <body data-status="loading">
     <h1>Canvas2D / Slug masks / Slug direct</h1>
-    <p>All three panes use Pigment’s WebGPU renderer. Canvas2D and Slug masks cache icon coverage textures; Slug direct evaluates paths in the final render pass. Rectangles retain their existing shaders. Drag any pane to pan. Click a fixture to inspect its edges below. Open the catalogue with <a href="/?paths=slug#icons">Slug masks</a> or <a href="/?paths=slug-direct#icons">Slug direct</a>.</p>
+    <p>All three panes use Pigment’s WebGPU renderer. Canvas2D and Slug masks cache icon coverage textures; Slug direct evaluates paths in the final render pass. Rectangles retain their existing shaders. Drag any pane to pan. Click a fixture to inspect its edges below. Open the catalogue with <a href="%BASE_URL%?paths=slug#icons">Slug masks</a> or <a href="%BASE_URL%?paths=slug-direct#icons">Slug direct</a>.</p>
     <div class="controls">
       <label>Zoom <input id="zoom" type="range" min="10" max="800" value="100" /><output id="zoom-value">100%</output></label>
       <label>Rotation <input id="rotation" type="range" min="-180" max="180" value="0" /><output id="rotation-value">0°</output></label>
@@ -38,7 +38,7 @@
       <button id="verify">Run correctness checks</button>
     </div>
     <p id="status" role="status">Loading three backends and the bundled Inter specimen…</p>
-    <p>Backing scale: <a href="/test/slug.html?dpr=1">DPR 1</a> · <a href="/test/slug.html?dpr=2">DPR 2</a> · <a href="/test/slug.html">Display default</a>. Correctness checks exercise both DPR 1 and 2.</p>
+    <p>Backing scale: <a href="?dpr=1">DPR 1</a> · <a href="?dpr=2">DPR 2</a> · <a href="slug.html">Display default</a>. Correctness checks exercise both DPR 1 and 2.</p>
     <div class="comparison">
       <figure><figcaption><h2>Canvas2D reference</h2><span id="reference-time"></span></figcaption><canvas id="reference" aria-label="Canvas2D reference fixtures"></canvas></figure>
       <figure><figcaption><h2>Slug masks</h2><span id="slug-time"></span></figcaption><canvas id="slug" aria-label="Slug mask vector fixtures"></canvas></figure>
@@ -68,7 +68,7 @@
     </div>
     <pre id="stroke-bench-results">No fixed-size stroke benchmark run. This separates Slug geometry preparation, mask encoding and cached-frame CPU costs.</pre>
     <div class="stats"><pre id="reference-stats"></pre><pre id="slug-stats"></pre><pre id="direct-stats"></pre></div>
-    <p>Inter font © The Inter Project Authors, <a href="/fonts/Inter-OFL.txt">SIL Open Font License 1.1</a>. Font shaping uses text-shaper; neither Slug specimen uses Canvas2D to generate glyph coverage. Editor text outside this outline specimen remains browser-rendered. Canvas2D readback is used for the magnified comparison and correctness checks.</p>
+    <p>Inter font © The Inter Project Authors, <a href="%BASE_URL%fonts/Inter-OFL.txt">SIL Open Font License 1.1</a>. Font shaping uses text-shaper; neither Slug specimen uses Canvas2D to generate glyph coverage. Editor text outside this outline specimen remains browser-rendered. Canvas2D readback is used for the magnified comparison and correctness checks.</p>
     <script type="module" src="/test/slug.ts"></script>
   </body>
 </html>

@@ -4,7 +4,7 @@ import {
 import type { Point } from '../core/geometry.ts';
 import { roundedRectDistance } from '../core/shapes.ts';
 import type { LinearGradientPaint } from '../core/paint.ts';
-import type { BoxNode, RectNode, SceneNode } from '../scene.ts';
+import type { BoxNode, FrameNode, RectNode, SceneNode } from '../scene.ts';
 import { layoutOutlineText, layoutText, sizeTextNode } from '../text-layout.ts';
 
 export type Corner = 'nw' | 'ne' | 'se' | 'sw';
@@ -292,9 +292,14 @@ export function resizeNodeGeometry(node: SceneNode, width: number, height: numbe
   return resized;
 }
 
+function resizeFrameOrigin(frame: FrameNode, x: number, y: number): FrameNode {
+  if (x === 0 && y === 0) return frame;
+  return { ...frame, transform: compose(frame.transform ?? IDENTITY, translation(x, y)) };
+}
+
 /**
- * Change local geometry around the opposite corner, leaving the existing affine
- * transform, corner radius, and stroke width intact. Gradient coordinates follow
+ * Change local geometry around the opposite corner. A frame's origin follows its
+ * top-left so its children keep their offsets. Gradient coordinates follow
  * the new dimensions. Evaluate each drag against its original node to avoid drift.
  * The minimum edge length is in document units; pass a screen minimum / camera zoom.
  * Existing shorter edges retain their starting minimum so precise typed sizes do
@@ -337,11 +342,10 @@ export function resizeNode(
   if (!Number.isFinite(sx) || !Number.isFinite(sy)) return node;
   const width = node.width * sx;
   const height = node.height * sy;
-  return {
-    ...resizeNodeGeometry(node, width, height, true),
-    x: corner === 'nw' || corner === 'sw' ? anchor.x - width : anchor.x,
-    y: corner === 'nw' || corner === 'ne' ? anchor.y - height : anchor.y,
-  };
+  const resized = resizeNodeGeometry(node, width, height, true);
+  const x = corner === 'nw' || corner === 'sw' ? anchor.x - width : anchor.x;
+  const y = corner === 'nw' || corner === 'ne' ? anchor.y - height : anchor.y;
+  return resized.type === 'frame' ? resizeFrameOrigin(resized, x, y) : { ...resized, x, y };
 }
 
 /** Square views scale about the opposite edge midpoint. Other nodes resize on one axis. */
@@ -365,6 +369,7 @@ export function resizeNodeEdge(
   const resized = resizeNodeGeometry(node, width, height, !horizontal);
   const x = edge === 'w' ? node.x + node.width - width : node.x;
   const y = edge === 'n' ? node.y + node.height - height : node.y;
+  if (resized.type === 'frame') return resizeFrameOrigin(resized, x, y);
   return {
     ...resized,
     x: node.type === 'icon' && !horizontal ? x + (node.width - resized.width) / 2 : x,

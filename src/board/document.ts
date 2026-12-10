@@ -1,11 +1,13 @@
-import type { RectNode, Scene, SceneNode } from '../scene.ts';
+import { localizeGeometry, type LinearTransform, type RectNode, type Scene, type SceneNode } from '../scene.ts';
 import { validateOperation, validatePatch } from './operation-schema.ts';
-export { boardOperationSchema } from './operation-schema.ts';
+import { boardLayer, boardPosition, type BoardNode } from './scene.ts';
+export { BOARD_SCHEMA_VERSION, boardOperationSchema } from './operation-schema.ts';
 
-type NewRect = Pick<RectNode, 'id' | 'type'> & Partial<Omit<RectNode, 'fill'>> & { fill?: RectNode['fill'] | null };
+type BoardRect = Extract<BoardNode, { type: 'rect' }>;
+type NewRect = Pick<BoardRect, 'id' | 'type'> & Partial<Omit<BoardRect, 'fill'>> & { fill?: BoardRect['fill'] | null };
 type Placement = { parentId: string | null; beforeId?: string | null };
 export type BoardOperation =
-  | ({ op: 'create'; node: SceneNode | NewRect } & Placement)
+  | ({ op: 'create'; node: BoardNode | NewRect } & Placement)
   | ({ op: 'move'; id: string } & Placement)
   | { op: 'set'; id: string | null; values: Record<string, unknown> }
   | { op: 'delete'; id: string };
@@ -29,11 +31,11 @@ function indexScene(scene: Scene): Map<string, Layer> {
   return byId;
 }
 
-function materialize(source: SceneNode | NewRect): SceneNode {
-  if (source.type === 'frame') return { ...source, children: [] };
-  if (source.type !== 'rect') return source;
+function materialize(source: BoardNode | NewRect): SceneNode {
+  if (source.type === 'frame') return localizeGeometry({ ...source, children: [] });
+  if (source.type !== 'rect') return localizeGeometry(source);
   const { fill, ...props } = source;
-  const rect: RectNode = { x: 0, y: 0, width: 100, height: 100, ...props };
+  const rect: RectNode = localizeGeometry({ x: 0, y: 0, width: 100, height: 100, ...props });
   if (fill !== null) rect.fill = fill ?? { type: 'solid', color: { r: 0.4, g: 0.75, b: 1, a: 1 } };
   return rect;
 }
@@ -69,8 +71,19 @@ export function applyBoardOperations(scene: Scene, ops: readonly unknown[]): Sce
     if (op.op === 'set') {
       const target = op.id === null ? draft : getLayer(op.id).node;
       validatePatch('type' in target ? target.type : 'scene', op.values);
+      const { x, y, transform, ...values } = op.values;
+      if ('type' in target && (x !== undefined || y !== undefined || transform !== undefined)) {
+        const position = boardPosition(target);
+        const placement = localizeGeometry({
+          x: typeof x === 'number' ? x : position.x,
+          y: typeof y === 'number' ? y : position.y,
+          transform: transform === undefined ? position.transform : (transform as LinearTransform | null) ?? undefined,
+        });
+        delete target.transform;
+        Object.assign(target, placement);
+      }
       const props = target as Record<string, unknown>;
-      for (const [key, value] of Object.entries(op.values)) {
+      for (const [key, value] of Object.entries(values)) {
         if (value === null) delete props[key];
         else props[key] = value;
       }
@@ -132,8 +145,9 @@ function retainedSiblings(children: SceneNode[], parentId: string | null, before
 }
 
 /** Creation sends one layer at a time. Its descendants have their own identities and positions. */
-function newLayer(node: SceneNode): SceneNode | NewRect {
-  const value = node.type === 'frame' ? { ...node, children: [] } : node;
+function newLayer(node: SceneNode): BoardNode | NewRect {
+  const layer = boardLayer(node);
+  const value = layer.type === 'frame' ? { ...layer, children: [] } : layer;
   if (value.type === 'rect' && value.fill === undefined) return { ...value, fill: null };
   return value;
 }
@@ -147,7 +161,8 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 function addPatch(ops: BoardOperation[], id: string | null, from: SceneNode | Scene, to: SceneNode | Scene): void {
-  const left = from as Record<string, unknown>, right = to as Record<string, unknown>;
+  const left = ('type' in from ? boardLayer(from) : from) as Record<string, unknown>;
+  const right = ('type' in to ? boardLayer(to) : to) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
     if (key === 'children' || key === 'type' || key === 'id') continue;
