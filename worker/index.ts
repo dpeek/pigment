@@ -4,6 +4,7 @@ import { WsServerDurableObject } from 'tinybase/synchronizers/synchronizer-ws-se
 import { applyBoardOperations, boardOperationSchema, emptyBoardScene } from '../src/board/document.ts';
 import { readBoardStore, writeBoardStore } from '../src/board/store.ts';
 import type { SceneNode } from '../src/scene.ts';
+import { agentGuide } from './agent-guide.ts';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const boardRoute = new RegExp(`^/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link))?$`);
@@ -121,19 +122,21 @@ export class Artboard extends WsServerDurableObject<Env> {
       return route === 'view-link' ? this.viewLink(match[1]) : this.applyBatch(request);
     }
     if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET' });
+    const view = url.searchParams.get('view');
+    if (view === 'agent') return agentGuide(url.pathname, access, schemaUrl);
     const sceneUrl = `${url.pathname}?view=scene`;
     const linkHeader = access === 'edit' ? `<${schemaUrl}>; rel="describedby"` : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
-    if (request.headers.get('accept')?.includes('text/html') && !request.headers.get('accept')?.includes('application/json')) {
+    const accept = request.headers.get('accept');
+    if (url.searchParams.get('format') !== 'json' && accept?.includes('text/html') && !accept.includes('application/json')) {
       const html = await this.env.ASSETS.fetch(new Request(new URL('/', url), { headers: { Accept: 'text/html' } }));
       const response = new Response(html.body, html);
       response.headers.set('Vary', 'Accept');
-      response.headers.set('Link', linkHeader);
+      response.headers.set('Link', `${linkHeader}, <${url.pathname}?view=agent>; rel="help"; type="text/html"`);
       response.headers.set('Cache-Control', 'no-store');
       response.headers.set('Referrer-Policy', 'no-referrer');
-      return response;
+      return new HTMLRewriter().on('#board-header', { element: element => { element.removeAttribute('hidden'); } }).transform(response);
     }
     const snapshot = readBoardStore(this.live)!;
-    const view = url.searchParams.get('view');
     return json({ schemaVersion: 1, access, revision: snapshot.revision, sceneUrl, syncUrl: `${url.pathname}/sync`,
       ...(access === 'edit' && { operationsUrl: `${url.pathname}/operations`, viewLinkUrl: `${url.pathname}/view-link`, schemaUrl }),
       ...(view === 'scene' ? { scene: snapshot.scene } : { layers: outline(snapshot.scene.children) }),

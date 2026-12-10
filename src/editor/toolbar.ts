@@ -19,7 +19,7 @@ const BUTTON_IDS: Record<ToolbarAction, string> = {
   undo: 'editor-undo', redo: 'editor-redo', reset: 'editor-reset',
 };
 
-/** Two editor surfaces share pointer ownership, keyboard navigation, and tooltips. */
+/** Both editor toolbars use icon-only native buttons in visual navigation order. */
 export function createToolbar(surface: HTMLElement, actions: EditorActions, motion?: Motion, resetViewOnly = false) {
   let state: EditorViewState = { canUndo: false, canRedo: false, hasSelection: false,
     selectionCount: 0, tool: 'select', snapEnabled: true, gesture: null };
@@ -45,8 +45,7 @@ export function createToolbar(surface: HTMLElement, actions: EditorActions, moti
     buttons.get(action)!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+${shift}${bracket}`);
   }
   const toolbar = createActionToolbar(surface, {
-    id: 'ui-toolbar', buttons, defaultAction: 'select', motion,
-    nativeActions: ['duplicate'],
+    id: 'ui-toolbar', buttons, defaultAction: 'select', motion, input: 'native',
     semanticGroups: [document.getElementById('editor-toolbar')!, document.getElementById('editor-selection-toolbar')!],
     layout,
     activate(action) {

@@ -17,6 +17,7 @@ async function waitFor(check) {
 test('edit and view links share durable board updates and enforce role-specific HTTP access', async () => {
   const files = await Bun.build({ entrypoints: ['worker/index.ts'], target: 'browser', external: ['cloudflare:workers'] });
   if (!files.success) throw new AggregateError(files.logs, 'Could not bundle worker');
+  const appHtml = await Bun.file('index.html').text();
   const config = {
     name: 'pigment', compatibilityDate: '2026-12-02',
     manifest: { mainModule: 'index.js', modulesRoot: process.cwd(), modules: {
@@ -25,7 +26,7 @@ test('edit and view links share durable board updates and enforce role-specific 
     exports: { Artboard: { type: 'durable-object', storage: 'sqlite' } },
     env: { ASSETS: { type: 'node-handler', handler(_request, response) {
       response.setHeader('Content-Type', 'text/html');
-      response.end('<html><body>Pigment test</body></html>');
+      response.end(appHtml);
     } } },
   };
   const directory = await mkdtemp(join(tmpdir(), 'pigment-worker-'));
@@ -45,6 +46,7 @@ test('edit and view links share durable board updates and enforce role-specific 
     sync = undefined;
   }
   const post = (path, body) => fetch(origin + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const browse = (path) => fetch(origin + path, { headers: { Accept: 'text/html' } });
   try {
     const create = await post('/api/boards');
     expect(create.status).toBe(201);
@@ -55,6 +57,19 @@ test('edit and view links share durable board updates and enforce role-specific 
     const otherToken = url.slice(0, url.lastIndexOf('/') + 1) + crypto.randomUUID();
     expect((await fetch(origin + otherToken)).status).toBe(404);
     expect((await post(otherToken + '/operations', {})).status).toBe(404);
+    expect((await browse(otherToken + '?view=agent')).status).toBe(404);
+    const editHtml = await browse(url);
+    expect(editHtml.headers.get('link')).toContain(`<${url}?view=agent>; rel="help"`);
+    expect(await editHtml.text()).toContain('<div id="board-header">');
+    const editGuide = await browse(url + '?view=agent');
+    expect(editGuide.headers.get('content-type')).toContain('text/html');
+    expect(editGuide.headers.get('referrer-policy')).toBe('no-referrer');
+    const instructions = await editGuide.text();
+    expect(instructions).toContain('This link grants edit access');
+    expect(instructions).toContain(`href="${snapshot.schemaUrl}"`);
+    expect(instructions).toContain('operationsUrl');
+    expect(instructions).toContain(`href="${url}?format=json"`);
+    expect(await (await browse(url + '?format=json')).json()).toEqual(snapshot);
     await connect(snapshot.syncUrl);
     await waitFor(() => store.getValue('revision') === 0);
     await disconnect();
@@ -67,10 +82,18 @@ test('edit and view links share durable board updates and enforce role-specific 
     expect(viewer.operationsUrl).toBeUndefined();
     expect(viewer.viewLinkUrl).toBeUndefined();
     expect(JSON.stringify(viewer)).not.toContain(url.split('/').pop());
-    const html = await fetch(origin + viewerUrl, { headers: { Accept: 'text/html' } });
+    const html = await browse(viewerUrl);
     expect(html.status).toBe(200);
     expect(html.headers.get('content-type')).toContain('text/html');
     expect(html.headers.get('link')).not.toContain(url.split('/').pop());
+    expect(html.headers.get('link')).toContain(`<${viewerUrl}?view=agent>; rel="help"`);
+    expect(await html.text()).toContain('href="?view=agent"');
+    const viewerGuide = await (await browse(viewerUrl + '?view=agent')).text();
+    expect(viewerGuide).toContain('This link grants read-only access');
+    expect(viewerGuide).toContain(`href="${viewerUrl}?view=scene&amp;format=json"`);
+    expect(viewerGuide).not.toContain('operationsUrl');
+    expect(viewerGuide).not.toContain(url.split('/').pop());
+    expect(await (await browse(viewer.sceneUrl + '&format=json')).json()).toMatchObject({ access: 'view', scene: { children: [] } });
     expect((await post(viewerUrl + '/view-link')).status).toBe(403);
     await connect(viewer.syncUrl);
     const insert = { requestId: 'insert', baseRevision: 0, operations: [{ op: 'create', parentId: null, node: { type: 'rect', id: 'card' } }] };

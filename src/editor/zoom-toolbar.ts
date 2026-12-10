@@ -17,7 +17,7 @@ export function createZoomToolbar(surface: HTMLElement, actions: ZoomActions, mo
   const prefix = options.semanticPrefix ?? 'editor';
   const semantics = document.createElement('div');
   semantics.id = `${prefix}-zoom-toolbar`;
-  semantics.className = 'visually-hidden';
+  semantics.className = 'zoom-toolbar';
   semantics.setAttribute('role', 'toolbar');
   semantics.setAttribute('aria-label', 'Zoom controls');
   const buttons = new Map<ZoomAction, HTMLButtonElement>();
@@ -29,11 +29,12 @@ export function createZoomToolbar(surface: HTMLElement, actions: ZoomActions, mo
     semantics.append(button);
     buttons.set(action, button);
   }
-  // The editor surface is SVG; keep native HTML controls in its owning screen.
+  // Each screen owns its zoom controls so switching screens also hides their hit targets.
   (options.parent ?? document.querySelector<HTMLElement>('#editor-screen') ?? surface.parentElement ?? document.body).append(semantics);
   let zoom = 1;
   const toolbar = createActionToolbar(surface, {
     id: options.id ?? 'ui-zoom-toolbar', buttons, defaultAction: 'zoom-reset', motion,
+    input: 'native', semanticGroups: [semantics],
     layout: () => options.layout?.(zoom) ?? layoutZoomToolbar(surface.clientWidth, surface.clientHeight, zoom),
     activate(action) {
       if (action === 'zoom-in') actions.zoomIn();
@@ -43,12 +44,10 @@ export function createZoomToolbar(surface: HTMLElement, actions: ZoomActions, mo
   });
 
   return {
+    element: semantics,
     update(nextZoom: number, blocked = false): void {
       zoom = Number.isFinite(nextZoom) ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom)) : 1;
       const percent = `${Math.round(zoom * 100)}%`;
-      buttons.get('zoom-out')!.textContent = 'Zoom out';
-      buttons.get('zoom-reset')!.textContent = percent;
-      buttons.get('zoom-in')!.textContent = 'Zoom in';
       toolbar.update([
         { action: 'zoom-out', icon: 'minus', label: 'Zoom out', hidden: zoom <= MIN_ZOOM },
         { action: 'zoom-reset', text: percent, label: `Reset zoom to 100% (current: ${percent})` },

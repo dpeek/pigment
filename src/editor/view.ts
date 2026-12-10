@@ -188,7 +188,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   const arrangement = createArrangementPanel(surface, actions, options.motion, toolbar.layout);
   const controls = [toolbar, zoomToolbar, properties, arrangement, layers];
   const events = new AbortController();
-  const headings = [layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!];
+  const nativeControls = [
+    layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!,
+    document.getElementById('editor-toolbar')!, document.getElementById('editor-selection-toolbar')!, zoomToolbar.element,
+  ];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
   let propertyTarget: Scene | SceneNode | undefined;
   let propertyStack: StackChildGeometry | undefined;
@@ -196,6 +199,9 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   let propertyDisabled = false;
   let propertyEditId: number | undefined;
   let active = true;
+  function hasUiPointer(): boolean {
+    return pointerOwner !== undefined || zoomToolbar.pointerId !== undefined;
+  }
   function pointFromEvent(event: MouseEvent): Point {
     const bounds = surface.getBoundingClientRect();
     return {
@@ -206,16 +212,15 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   function updateProperties(): void {
     properties.update(active ? propertyTarget : undefined, propertyDisabled, propertyEditId, propertyStack);
   }
-  // Native accordion buttons sit above the input surface. Cut the open GPU popup out of
-  // their hit regions so covered options and any exposed part of a header both work.
+  // Let the surface receive input wherever a GPU popup covers a native control.
   let previousClip = '';
-  function updateHeaderHits(): void {
+  function updatePopupClip(): void {
     const popup = properties.popupBounds;
     const clip = popup
       ? `path(evenodd, "M0 0 H${surface.clientWidth} V${surface.clientHeight} H0 Z M${popup.x} ${popup.y} h${popup.width} v${popup.height} h${-popup.width} Z")`
       : '';
     if (clip !== previousClip) {
-      for (const heading of headings) heading.style.clipPath = clip;
+      for (const control of nativeControls) control.style.clipPath = clip;
       previousClip = clip;
     }
   }
@@ -227,7 +232,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   }
   return {
     surface,
-    get hasUiPointer() { return pointerOwner !== undefined; },
+    get hasUiPointer() { return hasUiPointer(); },
     get isLayerDragging() { return layers.isDragging; },
     cancelLayerDrag() {
       const canceled = layers.cancelDrag();
@@ -237,7 +242,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     get overlay() {
       if (!active) return { rectangles: [], labels: [], icons: [] };
       updateProperties();
-      updateHeaderHits();
+      updatePopupClip();
       const selection = toolbarState ? drawSelection(selectionNodes, toolbarState, camera, showHandles) : [];
       const text = textInput?.decoration;
       return {
@@ -276,8 +281,9 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       const point = pointFromEvent(event);
       // A captured UI press never moves the document camera. Pinch/modified
       // wheel over controls also stays local rather than zooming the browser.
-      if (!pointerOwner && properties.hitPopup(point)) return properties.handleWheel(event);
-      if (pointerOwner || toolbar.hit(point) || zoomToolbar.hit(point)
+      const captured = hasUiPointer();
+      if (!captured && properties.hitPopup(point)) return properties.handleWheel(event);
+      if (captured || toolbar.hit(point) || zoomToolbar.hit(point)
         || ((event.ctrlKey || event.metaKey) && layers.hit(point))) {
         event.preventDefault();
         return true;

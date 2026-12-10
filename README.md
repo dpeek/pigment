@@ -16,6 +16,10 @@ the playground. Shared boards currently support document paints and bundled icon
 
 ### Editing from an agent
 
+In a browser, open the artboard and follow **Agent instructions** for its available
+endpoints. You can also append `?view=agent` to the artboard URL to open the guide
+directly. A view link shows read-only instructions.
+
 Fetch the edit URL with `Accept: application/json` to get the layer outline and
 links to the full scene, edit endpoint, and JSON Schema. To obtain a view link,
 POST to the returned `viewLinkUrl` and read `url` from the response. Fetching

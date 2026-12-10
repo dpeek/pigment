@@ -10,20 +10,25 @@
   </head>
   <body>
     <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
-    <div id="board-controls" hidden>
-      <div id="board-share">
-        <button type="button" id="share-board" aria-expanded="false" aria-controls="share-options">Share</button>
-        <div id="share-options" role="group" aria-label="Sharing options" hidden>
-          <button type="button" id="copy-view-link">Copy view link</button>
-          <button type="button" id="copy-edit-link">Copy edit link</button>
-          <input id="share-link" aria-label="Link to copy" readonly hidden />
-          <output id="share-message" aria-live="polite"></output>
+    <div id="board-header" hidden>
+      <div id="board-controls" hidden>
+        <div id="board-share">
+          <button type="button" id="share-board" aria-expanded="false" aria-controls="share-options">Share</button>
+          <div id="share-options" role="group" aria-label="Sharing options" hidden>
+            <button type="button" id="copy-view-link">Copy view link</button>
+            <button type="button" id="copy-edit-link">Copy edit link</button>
+            <input id="share-link" aria-label="Link to copy" readonly hidden />
+            <output id="share-message" aria-live="polite"></output>
+          </div>
         </div>
+        <output id="board-status" aria-label="Save status" aria-live="polite"></output>
       </div>
-      <output id="board-status" aria-label="Save status" aria-live="polite"></output>
+      <output id="viewer-status" aria-label="Viewer connection" aria-live="polite" hidden>Connecting…</output>
+      <a id="board-agent-help" href="?view=agent" aria-label="Agent instructions (API)">
+        <span>Agent instructions</span><span>API</span>
+      </a>
     </div>
     <div id="viewer-controls" hidden>
-      <output id="viewer-status" aria-label="Viewer connection" aria-live="polite">Connecting…</output>
       <div role="group" aria-label="View controls" class="viewer-toolbar">
         <button type="button" id="viewer-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
         <button type="button" id="viewer-fit">Fit to content</button>
@@ -33,25 +38,25 @@
     <nav id="screen-navigation" aria-label="Workspace"></nav>
     <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
     <div id="editor-surface" aria-label="Scene editor" role="group" tabindex="0"></div>
-    <div id="editor-toolbar" class="visually-hidden" role="toolbar" aria-label="Editor modes">
-      <button id="editor-select-tool" type="button" aria-pressed="true">Select</button>
-      <button id="editor-rectangle-tool" type="button" aria-pressed="false">Rectangle</button>
-      <button id="editor-text-tool" type="button" aria-pressed="false" aria-keyshortcuts="T">Text</button>
-      <button id="editor-icon-tool" type="button" aria-pressed="false" aria-keyshortcuts="I">Icon</button>
-      <button id="editor-snap" type="button" aria-pressed="true">Snap to shapes</button>
+    <div id="editor-toolbar" role="toolbar" aria-label="Editor modes">
+      <button id="editor-select-tool" type="button" aria-pressed="true" hidden disabled>Select</button>
+      <button id="editor-rectangle-tool" type="button" aria-pressed="false" hidden disabled>Rectangle</button>
+      <button id="editor-text-tool" type="button" aria-pressed="false" aria-keyshortcuts="T" hidden disabled>Text</button>
+      <button id="editor-icon-tool" type="button" aria-pressed="false" aria-keyshortcuts="I" hidden disabled>Icon</button>
+      <button id="editor-snap" type="button" aria-pressed="true" hidden disabled>Snap to shapes</button>
     </div>
     <div id="editor-selection-toolbar" role="toolbar" aria-label="Selection actions and history">
-      <button class="visually-hidden" id="editor-frame-selection" type="button" hidden disabled>Frame selection</button>
-      <button class="visually-hidden" id="editor-unframe-selection" type="button" hidden disabled>Unframe selection</button>
+      <button id="editor-frame-selection" type="button" hidden disabled>Frame selection</button>
+      <button id="editor-unframe-selection" type="button" hidden disabled>Unframe selection</button>
       <button id="editor-duplicate" type="button" hidden disabled>Duplicate selection</button>
-      <button class="visually-hidden" id="editor-delete" type="button" hidden disabled>Delete</button>
-      <button class="visually-hidden" id="editor-send-to-back" type="button" hidden disabled>Send to back</button>
-      <button class="visually-hidden" id="editor-send-backward" type="button" hidden disabled>Send backward</button>
-      <button class="visually-hidden" id="editor-bring-forward" type="button" hidden disabled>Bring forward</button>
-      <button class="visually-hidden" id="editor-bring-to-front" type="button" hidden disabled>Bring to front</button>
-      <button class="visually-hidden" id="editor-undo" type="button" hidden disabled>Undo</button>
-      <button class="visually-hidden" id="editor-redo" type="button" hidden disabled>Redo</button>
-      <button class="visually-hidden" id="editor-reset" type="button">Reset</button>
+      <button id="editor-delete" type="button" hidden disabled>Delete</button>
+      <button id="editor-send-to-back" type="button" hidden disabled>Send to back</button>
+      <button id="editor-send-backward" type="button" hidden disabled>Send backward</button>
+      <button id="editor-bring-forward" type="button" hidden disabled>Bring forward</button>
+      <button id="editor-bring-to-front" type="button" hidden disabled>Bring to front</button>
+      <button id="editor-undo" type="button" hidden disabled>Undo</button>
+      <button id="editor-redo" type="button" hidden disabled>Redo</button>
+      <button id="editor-reset" type="button" hidden disabled>Reset</button>
     </div>
     <aside id="editor-inspector" aria-label="Scene layers">
       <div id="editor-layers" class="visually-hidden" aria-label="Layers"></div>

@@ -52,7 +52,11 @@ class ElementStub extends EventTarget {
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   removeAttribute(name) { this.attributes.delete(name); }
   classList = { add() {} };
-  matches(selector) { return selector === ':focus-visible' && this.focusVisible === true && document.activeElement === this; }
+  matches(selector) {
+    if (selector === ':hover') return this.hovered === true;
+    if (selector === ':active') return this.active === true;
+    return selector === ':focus-visible' && this.focusVisible === true && document.activeElement === this;
+  }
   contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   closest(selector) {
     return selector.split(',').some((part) => part.startsWith('#') ? this.id === part.slice(1) : this.tagName === part)
@@ -93,6 +97,26 @@ const outlineOrigins = (editor, id) => ['nw', 'ne', 'se', 'sw'].map((corner) => 
   return { x: tx, y: ty };
 });
 const orderingShapes = (ids) => [...ids].map((id) => ({ type: 'rect', id, x: 100, y: 100, width: 200, height: 120 }));
+function nativeBounds(button) {
+  const { left, top, width, height } = button.style;
+  return { x: parseFloat(left), y: parseFloat(top), width: parseFloat(width), height: parseFloat(height) };
+}
+
+function assertIconOnlySelectionToolbar(editor, duplicateButton) {
+  const toolbar = editor.overlay.layers.find((layer) => layer.rectangles.some(({ id }) => id === 'ui-toolbar-secondary'));
+  assert.deepEqual(toolbar.labels, []);
+  const bounds = toolbar.rectangles.find(({ id }) => id === 'ui-toolbar-duplicate');
+  const icon = toolbar.icons.find(({ source }) => source === iconCatalog.duplicate);
+  assert.ok(icon, 'the duplicate glyph is painted');
+  assert.equal(icon.x + icon.width / 2, bounds.x + bounds.width / 2);
+  assert.equal(icon.y + icon.height / 2, bounds.y + bounds.height / 2);
+  assert.equal(duplicateButton.getAttribute('aria-label'), 'Duplicate selection');
+  assert.equal(duplicateButton.getAttribute('aria-keyshortcuts'), 'Meta+D');
+  const target = toolbar.tooltipTargets.find(({ id }) => id === duplicateButton.id);
+  assert.equal(target.label, 'Duplicate selection');
+  assert.equal(target.shortcut, '⌘D');
+}
+
 function emit(target, type, extra = {}) {
   const event = Object.assign(new Event(type, { cancelable: true }), type === 'input' ? { inputType: '' } : {}, extra);
   target.dispatchEvent(event); return event;
@@ -439,14 +463,15 @@ test('phone inspector popovers clear the selection and history tools as the righ
   assert.ok(rightColumn().y < initial.y);
   emit(element('editor-properties-trigger'), 'click');
   checkClearance('properties');
+  assertIconOnlySelectionToolbar(editor, element('editor-duplicate'));
   const duplicate = rect('ui-toolbar-duplicate'), remove = rect('ui-toolbar-delete');
   assert.equal(duplicate.height, 32);
   assert.equal(duplicate.x, remove.x);
   assert.ok(duplicate.y + duplicate.height < remove.y);
-  assert.deepEqual(element('editor-duplicate').style, {
-    setProperty: element('editor-duplicate').style.setProperty,
-    left: `${duplicate.x}px`, top: `${duplicate.y}px`, width: `${duplicate.width}px`, height: `${duplicate.height}px`,
-  });
+  const duplicateHit = nativeBounds(element('editor-duplicate'));
+  assert.equal(duplicateHit.x, rightColumn().x);
+  assert.equal(duplicateHit.width, rightColumn().width);
+  assert.equal(duplicateHit.y + duplicateHit.height, (duplicate.y + duplicate.height + remove.y) / 2);
   tap(duplicate);
   assert.equal(editor.scene.children.length, 3, 'the canvas pointer path does not activate the native button');
   emit(element('editor-duplicate'), 'click');
@@ -454,7 +479,9 @@ test('phone inspector popovers clear the selection and history tools as the righ
   assert.equal(rect('editor-properties-trigger-popover'), undefined);
   emit(element('editor-properties-trigger'), 'click');
   checkClearance('properties');
-  tap(rect('ui-toolbar-undo'));
+  const undo = rect('ui-toolbar-undo');
+  emit(window, 'pointerdown', { clientX: undo.x + undo.width / 2, clientY: undo.y + undo.height / 2 });
+  emit(element('editor-undo'), 'click');
   assert.equal(editor.scene.children.length, 3);
   assert.ok(rect('ui-toolbar-redo'));
   assert.equal(rect('editor-properties-trigger-popover'), undefined);
@@ -1403,9 +1430,8 @@ test('pointer ordering uses available selection toolbar actions and updates canv
   const toolbar = overlayRect('ui-toolbar-secondary');
   assert.ok(button.x >= toolbar.x && button.x + button.width <= toolbar.x + toolbar.width);
   assert.ok(button.y >= toolbar.y && button.y + button.height <= toolbar.y + toolbar.height);
-  const point = [button.x + button.width / 2, button.y + button.height / 2];
   const camera = { ...editor.camera };
-  pointer('pointerdown', ...point); pointer('pointerup', ...point);
+  emit(element('editor-send-to-back'), 'click');
   assert.deepEqual(editor.scene.children.map((node) => node.id), ['c', 'a', 'b']);
   assert.equal(surface.dataset.selectedId, 'c');
   available('send-to-back', false);
@@ -1570,6 +1596,10 @@ test('the custom icon menu owns pointer and wheel input, cancels locally, and cl
   const panel = popup();
   assert.ok(panel);
   assert.equal(panel.occludesForeground, true);
+  for (const id of ['editor-toolbar', 'editor-selection-toolbar']) {
+    assert.ok(element(id).style.clipPath.includes(`M${panel.x} ${panel.y} h${panel.width} v${panel.height}`),
+      'the native hit surface leaves the open menu reachable');
+  }
   const x = panel.x + panel.width / 2, y = panel.y + panel.height / 2;
   assert.equal(pointer('pointerdown', x, y).defaultPrevented, true);
   pointer('pointermove', 500, 500);
@@ -1592,6 +1622,7 @@ test('the custom icon menu owns pointer and wheel input, cancels locally, and cl
   assert.equal(surface.dataset.selectedId, icon.id, 'Escape closes the menu without deselecting the icon');
   assert.deepEqual(editor.scene.children.at(-1), icon);
   assert.equal(popup(), undefined);
+  for (const id of ['editor-toolbar', 'editor-selection-toolbar']) assert.equal(element(id).style.clipPath, '');
   emit(chooser, 'click');
   assert.equal(chooser.attributes.get('aria-expanded'), 'true');
   pointer('pointerdown', 180, 160); pointer('pointerup', 180, 160);
@@ -1686,6 +1717,7 @@ test('history actions appear only when available and restore focus when they dis
   }
   assertHistory(false, false);
   select('a');
+  assertIconOnlySelectionToolbar(editor, element('editor-duplicate'));
   emit(element('editor-duplicate'), 'click');
   assert.equal(editor.scene.children.length, 2);
   assertHistory(true, false);
@@ -1697,6 +1729,23 @@ test('history actions appear only when available and restore focus when they dis
   assert.equal(editor.scene.children.length, 2);
   assertHistory(true, false);
   assert.equal(document.activeElement, element('editor-select-tool'));
+});
+
+test('pointer clicks return focus to the canvas while keyboard and assistive clicks keep toolbar navigation', (t) => {
+  const { element, surface } = setup(t);
+  const snap = element('editor-snap');
+  // Browsers focus the native button before dispatching a pointer-generated click.
+  snap.focus();
+  emit(snap, 'click', { detail: 1 });
+  assert.equal(snap.getAttribute('aria-pressed'), 'false');
+  assert.equal(document.activeElement, surface);
+
+  snap.focus();
+  emit(snap, 'click', { detail: 0 });
+  assert.equal(snap.getAttribute('aria-pressed'), 'true');
+  assert.equal(document.activeElement, snap);
+  emit(snap, 'keydown', { key: 'ArrowLeft' });
+  assert.equal(document.activeElement, element('editor-icon-tool'));
 });
 
 test('the snap toolbar toggle controls move and resize snapping and reflects temporary Alt bypass', (t) => {
@@ -1714,11 +1763,7 @@ test('the snap toolbar toggle controls move and resize snapping and reflects tem
   emit(window, 'blur');
   assert.equal(pressed(), 'true');
 
-  const button = layoutToolbar(surface.clientWidth, surface.clientHeight).buttons.find(({ action }) => action === 'snap');
-  assert.equal(button.icon, 'snap');
-  const x = button.x + button.width / 2, y = button.y + button.height / 2;
-  pointer('pointerdown', x, y);
-  pointer('pointerup', x, y);
+  emit(snap, 'click');
   assert.equal(pressed(), 'false');
   assert.equal(surface.dataset.tool, 'select');
   assert.equal(element('editor-undo').disabled, true);
@@ -1803,42 +1848,81 @@ test('the marquee paints a translucent fill and one-pixel outline during a drag'
   assert.equal(foregroundRect(editor, 'selection-marquee'), undefined);
 });
 
-test('toolbar gaps share hover and activation boundaries without starting canvas gestures', (t) => {
-  const { editor, surface, pointer, overlayRect } = dragFixture(t, 'a');
-  const select = overlayRect('ui-toolbar-select');
-  const rectangle = overlayRect('ui-toolbar-rectangle');
-  const boundary = (select.x + select.width + rectangle.x) / 2;
-  const y = rectangle.y + rectangle.height / 2;
-  const before = structuredClone(editor.scene);
-  const hovered = () => editor.overlay.layers.flatMap((layer) => layer.tooltipTargets ?? [])
-    .find((target) => target.hovered)?.id;
-
-  pointer('pointermove', boundary - 0.5, y, { buttons: 0 });
-  assert.equal(hovered(), 'editor-select-tool');
-  pointer('pointermove', boundary, y, { buttons: 0 });
-  assert.equal(hovered(), 'editor-rectangle-tool', 'the exact midpoint has one unambiguous owner');
-  pointer('pointerdown', boundary, y);
-  assert.equal(surface.dataset.gesture, '', 'a gap press belongs to the toolbar');
-  pointer('pointerup', boundary, y);
-  assert.equal(surface.dataset.tool, 'rectangle');
-  assert.deepEqual(editor.scene, before);
-
-  pointer('pointerdown', boundary - 0.5, y);
-  pointer('pointerup', boundary + 0.5, y);
-  assert.equal(surface.dataset.tool, 'rectangle', 'releasing over a different action cancels the press');
-  pointer('pointerdown', boundary - 0.5, y);
-  pointer('pointercancel', boundary - 0.5, y);
-  pointer('pointerup', boundary - 0.5, y);
-  assert.equal(surface.dataset.tool, 'rectangle', 'cancellation cannot activate a gap hit');
-  assert.equal(surface.captures.size, 0);
-
+test('native bottom toolbar buttons own the spaces between icons and expose native interaction state', (t) => {
+  const { editor, surface, element, overlayRect } = dragFixture(t, 'a');
+  const select = element('editor-select-tool'), rectangle = element('editor-rectangle-tool');
   const panel = overlayRect('ui-toolbar');
-  pointer('pointermove', panel.x + 1, panel.y + 1, { buttons: 0 });
-  assert.equal(hovered(), 'editor-select-tool', 'outer padding belongs to the nearest tool');
-  pointer('pointerdown', panel.x + 1, panel.y + 1);
-  pointer('pointerup', panel.x + 1, panel.y + 1);
+  const selectPaint = overlayRect('ui-toolbar-select'), rectanglePaint = overlayRect('ui-toolbar-rectangle');
+  const boundary = (selectPaint.x + selectPaint.width + rectanglePaint.x) / 2;
+  const selectHit = nativeBounds(select), rectangleHit = nativeBounds(rectangle);
+  assert.equal(selectHit.x, panel.x, 'the first button includes the outer padding');
+  assert.equal(selectHit.x + selectHit.width, boundary);
+  assert.equal(rectangleHit.x, boundary, 'native button cells meet at the visual midpoint');
+  assert.equal(rectangleHit.y, panel.y);
+  assert.equal(rectangleHit.height, panel.height);
+  const before = structuredClone(editor.scene);
+  const targets = () => editor.overlay.layers.flatMap((layer) => layer.tooltipTargets ?? []);
+  rectangle.hovered = true;
+  const tooltip = targets().find((target) => target.hovered);
+  assert.equal(tooltip.id, rectangle.id);
+  assert.deepEqual(tooltip.anchor, { x: rectanglePaint.x, width: rectanglePaint.width, y: panel.y, height: panel.height });
+  const hoverAlpha = overlayRect('ui-toolbar-rectangle').fill.color.a;
+  rectangle.active = true;
+  emit(rectangle, 'pointerdown', { pointerId: 1, button: 0 });
+  assert.ok(overlayRect('ui-toolbar-rectangle').fill.color.a > hoverAlpha);
+  assert.equal(surface.captures.size, 0);
+  assert.equal(surface.dataset.gesture, '');
   assert.equal(surface.dataset.tool, 'select');
+  rectangle.active = false;
+  emit(rectangle, 'pointerup', { pointerId: 1, button: 0 });
+  assert.equal(surface.dataset.tool, 'select', 'only a native click activates the action');
+  emit(rectangle, 'click');
+  assert.equal(surface.dataset.tool, 'rectangle');
+  assert.equal(rectangle.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(overlayRect('ui-toolbar-rectangle').fill.color, themeColor('accent'));
   assert.deepEqual(editor.scene, before);
+});
+
+test('crossing between native toolbar buttons cancels a touch click and leaves the next tap or keyboard click usable', (t) => {
+  const { element, surface } = setup(t, [], false, undefined, { viewportWidth: 390 });
+  const group = element('editor-toolbar'), rectangle = element('editor-rectangle-tool'), text = element('editor-text-tool');
+  const boundary = nativeBounds(text).x;
+  const { y, height } = nativeBounds(rectangle);
+  const clientY = y + height / 2;
+  document.elementFromPoint = (x, y) => group.children.find(button => {
+    const bounds = nativeBounds(button);
+    return !button.hidden && x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+  });
+  function pointer(type, target, clientX, pointerType = 'touch') {
+    const event = Object.assign(new Event(type, { bubbles: true }), { isPrimary: true, button: 0, pointerType, pointerId: 1, clientX, clientY });
+    // Dispatch to the listening ancestor while preserving the button target.
+    Object.defineProperty(event, 'target', { value: target });
+    (type === 'pointerup' ? window : group).dispatchEvent(event);
+  }
+
+  for (const clickTarget of [text, rectangle]) {
+    pointer('pointerdown', rectangle, boundary - 2);
+    pointer('pointerup', rectangle, boundary + 2); // Implicit touch capture still targets Rectangle.
+    emit(clickTarget, 'click', { detail: 1 });
+    assert.equal(surface.dataset.tool, 'select');
+  }
+
+  pointer('pointerdown', text, boundary + 2);
+  pointer('pointerup', text, boundary + 2);
+  emit(text, 'click', { detail: 1 });
+  assert.equal(surface.dataset.tool, 'text');
+  assert.equal(document.activeElement, surface);
+
+  pointer('pointerdown', rectangle, boundary - 2, 'mouse');
+  assert.equal(emit(window, 'keydown', { key: 'Escape' }).defaultPrevented, true);
+  pointer('pointerup', rectangle, boundary - 2, 'mouse');
+  emit(rectangle, 'click', { detail: 1 });
+  assert.equal(surface.dataset.tool, 'text', 'Escape cancels a held toolbar press before it can change tools');
+
+  rectangle.focus();
+  emit(rectangle, 'click', { detail: 0 });
+  assert.equal(surface.dataset.tool, 'rectangle');
+  assert.equal(document.activeElement, rectangle);
 });
 
 test('the gap between toolbar panels allows canvas drawing and wheel gestures', (t) => {
@@ -1848,6 +1932,9 @@ test('the gap between toolbar panels allows canvas drawing and wheel gestures', 
   const x = (modes.x + modes.width + selection.x) / 2;
   const y = modes.y + modes.height / 2;
   const camera = { ...editor.camera };
+  for (const group of ['editor-toolbar', 'editor-selection-toolbar']) {
+    assert.equal(emit(element(group), 'wheel', { deltaY: 80, ctrlKey: true }).defaultPrevented, true);
+  }
   wheel(modes.x + modes.width / 2, y);
   wheel(selection.x + selection.width / 2, y);
   assert.deepEqual(editor.camera, camera, 'each toolbar panel consumes wheel events');
@@ -1871,7 +1958,13 @@ test('the focused toolbar button supplies the app tooltip and only its surface m
   assert.equal(panels.length, 2);
   const button = element('editor-rectangle-tool');
   const paintedButton = () => editor.overlay.layers.flatMap((layer) => layer.rectangles).find((rect) => rect.id === 'ui-toolbar-rectangle');
-  button.focus();
+  const first = element('editor-select-tool'), last = element('editor-reset');
+  first.focus();
+  assert.equal(emit(first, 'keydown', { key: 'ArrowLeft' }).defaultPrevented, true);
+  assert.equal(document.activeElement, last, 'focus wraps from the modes to the available selection actions');
+  emit(last, 'keydown', { key: 'Home' });
+  emit(first, 'keydown', { key: 'ArrowRight' });
+  assert.equal(document.activeElement, button);
   assert.equal(paintedButton().shadow, undefined);
   button.focusVisible = true;
   assert.equal(paintedButton().shadow, 'focus');
@@ -1891,35 +1984,36 @@ test('the focused toolbar button supplies the app tooltip and only its surface m
 });
 
 test('zoom controls own pointer and wheel input, mask selection, and preserve the drawing tool', (t) => {
-  const { editor, surface, select, element, pointer, wheel, overlayRect } = dragFixture(t, 'a');
+  const { editor, surface, select, element, wheel, overlayRect } = dragFixture(t, 'a');
   select('a');
   emit(element('editor-rectangle-tool'), 'click');
   const scene = structuredClone(editor.scene);
   const center = { x: surface.clientWidth / 2, y: surface.clientHeight / 2 };
   const anchor = screenToWorld(editor.camera, center);
-  const point = (id) => {
-    const bounds = overlayRect(`ui-zoom-toolbar-${id}`);
-    return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
-  };
-  const panel = overlayRect('ui-zoom-toolbar');
+  const panel = overlayRect('ui-zoom-toolbar'), group = element('editor-zoom-toolbar');
+  const button = element('editor-zoom-in'), reset = element('editor-zoom-reset');
   assert.equal(panel.fill.type, 'liquid-glass');
-  assert.equal(element('editor-zoom-toolbar').attributes.get('role'), 'toolbar');
+  assert.equal(group.getAttribute('role'), 'toolbar');
   assert.equal(panel.occludesForeground, true);
+  const hit = nativeBounds(button);
+  assert.equal(hit.y, panel.y);
+  assert.equal(hit.height, panel.height);
+  assert.equal(hit.x + hit.width, panel.x + panel.width);
 
   for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
-    assert.equal(wheel(...point('zoom-reset'), modifiers).defaultPrevented, true);
+    assert.equal(emit(group, 'wheel', { deltaY: 80, ...modifiers }).defaultPrevented, true);
   }
   assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 });
-  pointer('pointerdown', ...point('zoom-in'));
-  assert.equal(surface.captures.size, 1);
-  assert.equal(surface.dataset.gesture, '');
-  const layers = overlayRect('ui-layers-panel');
-  pointer('pointermove', layers.x + 20, layers.y + 20);
-  pointer('pointerup', layers.x + 20, layers.y + 20);
+  button.focus();
+  emit(group, 'pointerdown', { pointerId: 1, isPrimary: true, button: 0 });
+  wheel(center.x, center.y, { ctrlKey: true });
+  assert.deepEqual(editor.camera, { x: 0, y: 0, zoom: 1 }, 'a held zoom button also blocks wheel input over the canvas');
+  emit(window, 'pointercancel', { pointerId: 1 });
   assert.equal(surface.captures.size, 0);
-  assert.equal(editor.camera.zoom, 1, 'a release over another panel cancels the zoom press');
-  pointer('pointerdown', ...point('zoom-in'));
-  pointer('pointerup', ...point('zoom-in'));
+  assert.equal(surface.dataset.gesture, '');
+  assert.equal(editor.camera.zoom, 1, 'a canceled native press leaves zoom unchanged');
+  emit(button, 'click', { detail: 1 });
+  assert.equal(document.activeElement, surface);
   assert.equal(editor.camera.zoom, 1.25);
   assert.deepEqual(screenToWorld(editor.camera, center), anchor);
   assert.equal(surface.dataset.tool, 'rectangle');
@@ -1927,7 +2021,9 @@ test('zoom controls own pointer and wheel input, mask selection, and preserve th
   assert.deepEqual(editor.scene, scene);
   assert.equal(element('editor-undo').hidden, true);
   assert.equal(surface.captures.size, 0);
-  emit(element('editor-zoom-reset'), 'click');
+  reset.focus();
+  emit(reset, 'click', { detail: 0 });
+  assert.equal(document.activeElement, reset);
   assert.equal(editor.camera.zoom, 1);
   assert.equal(surface.dataset.tool, 'rectangle');
   assert.deepEqual(editor.scene, scene);

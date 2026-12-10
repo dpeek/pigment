@@ -53,6 +53,7 @@ function showError(error: unknown): void {
 
 async function start(): Promise<void> {
   const board = await openBoard();
+  if (board) document.querySelector<HTMLElement>('#board-header')!.hidden = false;
   loadThemeOverrides();
   const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!;
   const editorScreen = document.querySelector<HTMLElement>('#editor-screen')!;
@@ -131,6 +132,7 @@ async function start(): Promise<void> {
     document.body.dataset.screen = 'viewer';
     document.querySelector<HTMLElement>('#viewer-controls')!.hidden = false;
     const status = document.querySelector<HTMLOutputElement>('#viewer-status')!;
+    status.hidden = false;
     const viewer = createBoardViewer(canvas, board.scene, clock.invalidate, {
       zoomIn: document.querySelector<HTMLButtonElement>('#viewer-zoom-in')!,
       zoomOut: document.querySelector<HTMLButtonElement>('#viewer-zoom-out')!,

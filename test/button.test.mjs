@@ -23,21 +23,26 @@ globalThis.OffscreenCanvas = class {
 const bounds = { x: 10, y: 20, width: 120, height: 32 };
 const props = { id: 'button', bounds, icon: 'rectangle' };
 
-test('a clipped live button keeps its full name and uses the same bounds for focus and activation', (t) => {
+function nativeElement() {
   const attributes = new Map();
-  const element = Object.assign(new EventTarget(), {
+  return Object.assign(new EventTarget(), {
     id: 'duplicate', style: {}, classList: { add() {} },
-    getAttribute: (name) => attributes.get(name),
+    getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute: (name, value) => attributes.set(name, value),
+    removeAttribute: (name) => attributes.delete(name),
     matches: (selector) => selector === ':focus-visible',
   });
+}
+
+test('a clipped live button keeps its full name and uses the same bounds for focus and activation', (t) => {
+  const element = nativeElement();
   let activations = 0;
   const button = createButton(() => activations++, element);
   t.after(() => button.destroy());
   const content = { label: 'Duplicate selection', icon: 'duplicate', bounds: { ...bounds, width: 78 } };
   button.update(content, { x: 4, y: 5 });
   assert.equal(element.type, 'button');
-  assert.equal(attributes.get('aria-label'), content.label);
+  assert.equal(element.getAttribute('aria-label'), content.label);
   assert.deepEqual(element.style, { left: '6px', top: '15px', width: '78px', height: '32px' });
   const drawing = button.render();
   assert.ok(drawing.labels[0].text.endsWith('…'));
@@ -48,11 +53,51 @@ test('a clipped live button keeps its full name and uses the same bounds for foc
   assert.equal(activations, 1);
   button.update({ bounds, icon: 'duplicate', accessibleLabel: 'Duplicate selection', disabled: true });
   assert.equal(element.disabled, true);
-  assert.equal(attributes.get('aria-label'), content.label);
+  assert.equal(element.getAttribute('aria-label'), content.label);
   assert.equal(button.render().labels.length, 0);
   assert.equal(button.render().rectangles[0].shadow, undefined);
   element.dispatchEvent(new Event('click'));
   assert.equal(activations, 1);
+});
+
+test('a native toggle uses its full hit area and paints selection at the visual bounds', (t) => {
+  const element = nativeElement();
+  const button = createButton(() => {}, element);
+  t.after(() => button.destroy());
+  const content = { bounds: { x: 17, y: 28, width: 32, height: 32 }, icon: 'snap', accessibleLabel: 'Snap',
+    hitBounds: { x: 10, y: 21, width: 46, height: 46 } };
+  const origin = { x: 4, y: 5 };
+  for (const selected of [false, true]) {
+    button.update({ ...content, selected }, origin);
+    assert.equal(element.getAttribute('aria-pressed'), String(selected));
+    assert.deepEqual(element.style, { left: '6px', top: '16px', width: '46px', height: '46px' });
+    const { x, y, width, height, fill, shadow } = button.render().rectangles[0];
+    assert.deepEqual({ x, y, width, height }, content.bounds);
+    assert.equal(fill.color, themeColor(selected ? 'accent' : 'surface'));
+    assert.equal(shadow, 'focus');
+  }
+  button.update({ ...content, hitBounds: undefined }, origin);
+  assert.equal(element.getAttribute('aria-pressed'), null);
+  assert.deepEqual(element.style, { left: '13px', top: '23px', width: '32px', height: '32px' });
+  assert.equal(button.render().rectangles[0].fill.color, themeColor('surface'));
+  button.update({ ...content, bounds: { ...content.bounds, width: 0 } }, origin);
+  assert.equal(element.hidden, true, 'an empty painted slot cannot receive native input');
+});
+
+test('native text and mixed buttons can announce more than their painted label', (t) => {
+  const element = nativeElement();
+  const button = createButton(() => {}, element);
+  t.after(() => button.destroy());
+  for (const icon of [undefined, 'reset']) {
+    button.update({ bounds, icon, label: '72%', accessibleLabel: 'Reset zoom to 100% (current: 72%)' });
+    assert.equal(element.getAttribute('aria-label'), 'Reset zoom to 100% (current: 72%)');
+    const drawing = button.render();
+    assert.deepEqual(drawing.labels.map(({ text }) => text), ['72%']);
+    assert.equal(drawing.icons.length, icon ? 1 : 0);
+  }
+  button.update({ bounds, label: 'Reset' });
+  assert.equal(element.getAttribute('aria-label'), 'Reset');
+  assert.deepEqual(button.render().labels.map(({ text }) => text), ['Reset']);
 });
 
 test('button states share theme colors with explicit precedence and disabled interaction', () => {

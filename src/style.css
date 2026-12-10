@@ -89,11 +89,19 @@ canvas {
 
 #editor-inspector,
 #editor-properties,
-#editor-selection-toolbar {
+#editor-toolbar,
+#editor-selection-toolbar,
+.zoom-toolbar {
   position: fixed;
   inset: 0;
   z-index: 2;
   pointer-events: none;
+}
+
+#editor-toolbar,
+#editor-selection-toolbar,
+.zoom-toolbar {
+  touch-action: none;
 }
 
 .gpu-button {
@@ -249,18 +257,31 @@ canvas {
 #specimen-properties { position: absolute; }
 #specimen-properties > label { position: absolute; cursor: pointer; }
 
-#board-controls:not([hidden]) {
+#board-header:not([hidden]), #board-controls:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#board-header:not([hidden]) {
   position: fixed;
   z-index: 5;
   top: 16px;
   left: 16px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
   max-width: calc(100vw - 172px);
   min-height: 36px;
   font-size: 13px;
 }
+#board-controls, #board-status { min-width: 0; }
+#board-status { overflow-wrap: anywhere; }
+#board-agent-help {
+  flex: none;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--theme-canvas-background, #161616);
+  color: var(--theme-text, white);
+  text-underline-offset: 3px;
+}
+#board-agent-help span + span { display: none; }
 #share-board, .viewer-toolbar {
   flex-shrink: 0;
   padding: 9px 14px;
@@ -278,8 +299,13 @@ canvas {
   background: var(--theme-canvas-background, #161616);
   color: var(--theme-text-muted, #bdbdbd);
 }
+@media (max-width: 560px) {
+  #board-agent-help span:first-child { display: none; }
+  #board-agent-help span + span { display: inline; }
+}
 @media (max-width: 420px) {
-  #board-controls:not([hidden]) { top: 8px; left: 8px; gap: 4px; }
+  #board-header:not([hidden]) { top: 8px; left: 8px; max-width: calc(100vw - 160px); }
+  #board-header:not([hidden]), #board-controls:not([hidden]) { gap: 4px; }
 }
 
 #board-share { position: relative; }
@@ -308,25 +334,21 @@ canvas {
 #share-message:not(:empty) { padding: 5px 12px; color: var(--theme-text-muted); }
 body[data-screen="viewer"] canvas { touch-action: none; cursor: grab; }
 body[data-screen="viewer"] canvas:active { cursor: grabbing; }
-.viewer-toolbar, #viewer-status {
+.viewer-toolbar {
   position: fixed;
   z-index: 2;
-  font-size: 13px;
-}
-.viewer-toolbar {
   left: 50%;
   bottom: max(16px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
   padding: 3px;
+  font-size: 13px;
   cursor: default;
 }
 .viewer-toolbar button { min-height: 38px; min-width: 40px; padding: 0 10px; white-space: nowrap; }
 .viewer-toolbar button:disabled { opacity: .45; cursor: default; }
 #viewer-status {
-  top: max(12px, env(safe-area-inset-top));
-  left: max(12px, env(safe-area-inset-left));
   padding: 6px 10px;
   border-radius: 14px;
   background: var(--theme-surface);

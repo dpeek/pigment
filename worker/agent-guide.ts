@@ -1,0 +1,38 @@
+export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: string): Response {
+  // The board route matches the path as two UUIDs before it reaches this template.
+  return new Response(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent instructions · Pigment</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.6 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.2; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="${path}">Back to artboard</a>
+    <h1>Artboard agent instructions</h1>
+    <p>${access === 'edit' ? 'This link grants edit access to the artboard.' : 'This link grants read-only access to the artboard.'}</p>
+    <h2>Read the artboard</h2>
+    <ol>
+      <li>Open the <a href="${path}?format=json">layer outline and API links</a> to get the current revision, layer IDs, and available endpoints. An HTTP client can also GET the original artboard URL with <code>Accept: application/json</code>.</li>
+      <li>Open the <a href="${path}?view=scene&amp;format=json">full scene</a> to inspect layer geometry, text, and appearance.</li>
+    </ol>${access === 'edit' ? `
+    <h2>Edit the artboard</h2>
+    <ol>
+      <li>Read the <a href="${schemaUrl}">edit batch schema</a> for supported layer types, fields, and example JSON. The operations are <code>create</code>, <code>set</code>, <code>move</code>, and <code>delete</code>.</li>
+      <li>Send a POST to the outline's <code>operationsUrl</code> with <code>Content-Type: application/json</code> and a body containing a unique <code>requestId</code>, the revision you read as <code>baseRevision</code>, and an <code>operations</code> array. The batch applies atomically.</li>
+      <li>Reuse the same request ID when retrying an identical batch. If the revision changed, reload the outline or scene and prepare a fresh batch.</li>
+    </ol>` : ''}
+  </main>
+</body>
+</html>`, { headers: {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+  } });
+}

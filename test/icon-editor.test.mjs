@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setMaxListeners } from 'node:events';
+import { ElementStub, descendants, installWorkspaceDom } from './workspace-dom.mjs';
 import { createMotion } from '../src/core/motion.ts';
 
 const { createIconEditor } = await import('../src/screens/icon-editor.ts');
@@ -16,59 +17,8 @@ const fixtureGraphic = () => ({
   stroke: { width: 2, cap: 'round', join: 'round' } }],
 });
 
-class ElementStub extends EventTarget {
-  constructor(tagName = 'section') {
-    super(); this.tagName = tagName; this.style = { setProperty(name, value) { this[name] = value; } }; this.dataset = {}; this.children = [];
-    this.attributes = new Map(); this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800;
-  }
-  append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
-  remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
-  setAttribute(name, value) { this.attributes.set(name, value); }
-  removeAttribute(name) { this.attributes.delete(name); }
-  matches() { return false; }
-  contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
-  closest(selector) {
-    const matches = selector.split(',').some((part) => {
-      if (part === 'button') return this.tagName === 'button';
-      if (part === '[role="toolbar"]') return this.attributes.get('role') === 'toolbar';
-      if (part === 'button:not([data-path-point])') return this.tagName === 'button' && !this.dataset.pathPoint;
-      if (part === '[contenteditable=true]') return this.attributes.get('contenteditable') === 'true';
-      if (part.startsWith('#')) return this.id === part.slice(1);
-      return this.tagName === part;
-    });
-    return matches ? this : this.parent?.closest(selector) ?? null;
-  }
-  focus() { globalThis.document.activeElement = this; this.dispatchEvent(new Event('focus')); }
-  blur() {
-    if (globalThis.document.activeElement === this) {
-      globalThis.document.activeElement = undefined;
-      this.dispatchEvent(new Event('blur'));
-    }
-  }
-  select() { this.selectionStart = 0; this.selectionEnd = this.value?.length ?? 0; }
-  getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
-  setPointerCapture(id) { this.captures.add(id); }
-  hasPointerCapture(id) { return this.captures.has(id); }
-  releasePointerCapture(id) {
-    this.captures.delete(id);
-    this.dispatchEvent(Object.assign(new Event('lostpointercapture'), { pointerId: id }));
-  }
-}
-
-function descendants(element) { return element.children.flatMap((child) => [child, ...descendants(child)]); }
-
 function setup(t, motion, viewportWidth = 1000) {
-  const globals = { Element: ElementStub, HTMLElement: ElementStub, window: new EventTarget(),
-    WheelEvent: { DOM_DELTA_PIXEL: 0, DOM_DELTA_LINE: 1, DOM_DELTA_PAGE: 2 }, OffscreenCanvas: class { getContext() {
-    return { measureText(text) {
-      const size = Number(/([\d.]+)px/.exec(this.font)?.[1]) || 14;
-      return { width: text.length * size / 2, actualBoundingBoxAscent: size * 0.7 };
-    } };
-  } }, document: {
-    body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
-  } };
-  const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
-  Object.assign(globalThis, globals);
+  const restoreDom = installWorkspaceDom();
   const before = iconCatalog.select.graphic;
   const drawing = fixtureGraphic();
   updateIconGraphic('select', drawing);
@@ -148,10 +98,7 @@ function setup(t, motion, viewportWidth = 1000) {
   t.after(() => {
     editor.destroy();
     updateIconGraphic('select', before);
-    for (const [key, descriptor] of old) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete globalThis[key];
-    }
+    restoreDom();
   });
   return { surface, editor, drawing, anchor, layout: current, scale: current.scale,
     get backRequests() { return backRequests; },
@@ -504,10 +451,18 @@ test('HUD wheel input and active point, pen, appearance and toolbar captures can
 test('icon zoom limits hide unavailable controls and reset returns to a fitted view without changing path history', (t) => {
   const { editor, surface, drawing, wheel, zoom, rect, layout } = setup(t);
   const center = { x: layout.body.x + layout.body.width / 2, y: layout.body.y + layout.body.height / 2 };
-  const percent = () => uiLayers(editor.overlay).find((layer) => layer.rectangles.some((item) => item.id === 'icon-zoom-toolbar')).labels[0].text;
+  const resetButton = appearanceControl(surface, 'icon-editor-zoom-reset');
+  function percent() {
+    const layer = uiLayers(editor.overlay).find(layer => layer.rectangles.some(item => item.id === 'icon-zoom-toolbar'));
+    const value = layer.labels[0].text;
+    assert.equal(resetButton.getAttribute('aria-label'), `Reset zoom to 100% (current: ${value})`);
+    return value;
+  }
+  appearanceControl(surface, 'icon-editor-zoom-in').focus();
   for (let index = 0; index < 2; index++) wheel(center, { ctrlKey: true, deltaY: -1000 });
   assert.equal(editor.camera.zoom, 8);
   assert.equal(percent(), '800%');
+  assert.equal(document.activeElement, resetButton);
   assert.equal(appearanceControl(surface, 'icon-editor-zoom-in').hidden, true);
   assert.equal(rect('icon-zoom-toolbar-zoom-in'), undefined);
   for (let index = 0; index < 3; index++) wheel(center, { metaKey: true, deltaY: 1000 });

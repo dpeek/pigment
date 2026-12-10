@@ -166,7 +166,8 @@ export function createTextWorkspace(surface: HTMLElement, fonts: ReturnType<type
   const pinch = createPinchZoom(surface, {
     pointFromEvent: point,
     canStart(event, at) {
-      return active && !previewInput.composing && !overChrome(at) && event.target !== handle && gesture?.kind !== 'width';
+      return active && !previewInput.composing && zoomToolbar.pointerId === undefined
+        && !overChrome(at) && event.target !== handle && gesture?.kind !== 'width';
     },
     begin() { zoomMotion.stop(); finishGesture(); return camera; },
     update(next) { camera = next; reveal = false; updateCursor(); invalidate(); },
@@ -176,7 +177,7 @@ export function createTextWorkspace(surface: HTMLElement, fonts: ReturnType<type
   surface.addEventListener('pointerdown', (event) => {
     if (!active || !event.isPrimary || gesture || pinch.active) return;
     hover = point(event);
-    if (zoomToolbar.handlePointer(event) || controls.hit(hover, viewport())) return;
+    if (zoomToolbar.pointerId !== undefined || overChrome(hover)) return;
     if (previewInput.composing || (event.button !== 0 && event.button !== 1)) return;
     zoomMotion.stop();
     const id = event.pointerId;
@@ -237,7 +238,6 @@ export function createTextWorkspace(surface: HTMLElement, fonts: ReturnType<type
   surface.addEventListener('pointermove', (event) => {
     if (!active || gesture || pinch.active) return;
     hover = point(event);
-    zoomToolbar.handlePointer(event);
     updateCursor();
     invalidate();
   }, { signal });
@@ -254,14 +254,9 @@ export function createTextWorkspace(surface: HTMLElement, fonts: ReturnType<type
   window.addEventListener('pointercancel', (event) => {
     if (gesture?.id === event.pointerId) finishGesture();
   }, { capture: true, signal });
-  for (const type of ['pointercancel', 'lostpointercapture'] as const) surface.addEventListener(type, (event) => {
-    zoomToolbar.handlePointer(event);
-  }, { signal });
-  surface.addEventListener('pointerup', (event) => { if (zoomToolbar.pointerId !== undefined) zoomToolbar.handlePointer(event); }, { signal });
   surface.addEventListener('pointerleave', () => {
     if (gesture) return;
     hover = undefined;
-    zoomToolbar.clearHover();
     updateCursor();
     invalidate();
   }, { signal });
@@ -270,7 +265,7 @@ export function createTextWorkspace(surface: HTMLElement, fonts: ReturnType<type
     if (!active) return;
     event.preventDefault();
     const at = point(event);
-    if (gesture || pinch.active || previewInput.composing || overChrome(at)) return;
+    if (gesture || pinch.active || previewInput.composing || zoomToolbar.pointerId !== undefined || overChrome(at)) return;
     zoomMotion.stop();
     reveal = false;
     const dx = event.deltaX * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1);
@@ -391,7 +386,7 @@ export function createTextWorkspace(surface: HTMLElement, fonts: ReturnType<type
     deactivate() {
       if (!active) return;
       active = false; input.blur(); spaceHeld = false; hover = undefined;
-      pinch.reset(); finishGesture(); zoomMotion.stop(); controls.close(); zoomToolbar.clearHover();
+      pinch.reset(); finishGesture(); zoomMotion.stop(); controls.close();
     },
     get camera() { return camera; },
     glyphRuns, scene,

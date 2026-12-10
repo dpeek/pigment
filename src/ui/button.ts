@@ -106,13 +106,19 @@ export function renderButton(props: ButtonProps, state: ButtonState = {}, colors
   };
 }
 
-type ButtonLabel = { label: string; icon?: IconId }
+type ButtonLabel = { label: string; icon?: IconId; accessibleLabel?: string }
   | { label?: undefined; icon: IconId; accessibleLabel: string };
 
-type ButtonLayout = Omit<ButtonProps, 'text' | 'icon' | 'id'> & ButtonLabel & { id?: string; disabled?: boolean };
+type ButtonLayout = Omit<ButtonProps, 'text' | 'icon' | 'id'> & ButtonLabel & {
+  id?: string;
+  /** Native target in the same coordinate space as the painted bounds. */
+  hitBounds?: Rect;
+  selected?: boolean;
+  disabled?: boolean;
+};
 
-/** A native button supplies interaction and semantics at the bounds painted by Pigment. */
-export function createButton(onActivate: () => void, element = document.createElement('button')) {
+/** A native button supplies interaction and semantics for a Pigment control. */
+export function createButton(onActivate: (event: MouseEvent) => void, element = document.createElement('button')) {
   const events = new AbortController();
   element.type = 'button';
   element.classList.add('gpu-button');
@@ -120,8 +126,9 @@ export function createButton(onActivate: () => void, element = document.createEl
   element.disabled = true;
   let props: ButtonProps | undefined;
   let position: Rect | undefined;
-  element.addEventListener('click', () => {
-    if (!element.disabled && !element.hidden) onActivate();
+  let selected: boolean | undefined;
+  element.addEventListener('click', (event) => {
+    if (!element.disabled && !element.hidden) onActivate(event);
   }, { signal: events.signal });
   element.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
@@ -130,16 +137,21 @@ export function createButton(onActivate: () => void, element = document.createEl
   return {
     element,
     update(next: ButtonLayout, origin?: Point) {
-      const name = 'accessibleLabel' in next ? next.accessibleLabel : next.label;
-      const { label, id = element.id, disabled = false, ...layout } = next;
+      const name = next.label === undefined ? next.accessibleLabel : next.accessibleLabel ?? next.label;
+      const { label, id = element.id, disabled = false, hitBounds = next.bounds, selected: nextSelected, ...layout } = next;
       if (element.getAttribute('aria-label') !== name) element.setAttribute('aria-label', name);
-      const { x, y, width, height } = layout.bounds;
+      if (nextSelected !== selected) {
+        selected = nextSelected;
+        if (selected === undefined) element.removeAttribute('aria-pressed');
+        else element.setAttribute('aria-pressed', String(selected));
+      }
+      const { x, y, width, height } = hitBounds;
       const left = x - (origin?.x ?? 0), top = y - (origin?.y ?? 0);
       if (!position || position.x !== left || position.y !== top || position.width !== width || position.height !== height) {
         Object.assign(element.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
         position = { x: left, y: top, width, height };
       }
-      element.hidden = width <= 0 || height <= 0;
+      element.hidden = width <= 0 || height <= 0 || layout.bounds.width <= 0 || layout.bounds.height <= 0;
       element.disabled = disabled || element.hidden;
       props = { ...layout, id, text: label };
     },
@@ -147,6 +159,7 @@ export function createButton(onActivate: () => void, element = document.createEl
       if (!props || element.hidden) return { rectangles: [], icons: [], labels: [] };
       return paint(props, {
         disabled: element.disabled,
+        selected,
         hovered: element.matches(':hover'),
         pressed: element.matches(':active'),
         focused: element.matches(':focus-visible'),
