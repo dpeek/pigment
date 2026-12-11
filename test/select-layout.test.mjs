@@ -6,17 +6,23 @@ import { scrollTrackWidth } from '../src/ui/scroll-container.ts';
 const viewport = { x: 0, y: 0, width: 1000, height: 800 };
 const anchor = { x: 764, y: 100, width: 220, height: 32 };
 
-test('menus fit their measured options on either side of the anchor width and reserve room for scrolling', () => {
+test('menus fit the trigger or the widest option and reserve room for scrolling', () => {
   const rowHeight = resolveSelectSize().height, optionWidth = 80;
   const layout = layoutSelectPopup(anchor, viewport, 30, 0, rowHeight, optionWidth);
-  const width = optionWidth + 8 + scrollTrackWidth;
-  assert.deepEqual(layout.panel, { x: anchor.x + anchor.width - width, y: 136, width, height: 264 });
-  assert.equal(layout.rows[0].bounds.width, optionWidth);
-  assert.equal(layout.scroll.viewport.height, 8 * resolveSelectSize().height);
+  assert.deepEqual(layout.panel, { x: anchor.x, y: 136, width: anchor.width, height: 264 });
+  assert.equal(layout.rows[0].bounds.width, anchor.width - 8 - scrollTrackWidth);
+  assert.equal(layout.scroll.viewport.height, 8 * rowHeight);
   assert.deepEqual(layout.rows.map(({ index }) => index), [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.ok(layout.scroll.thumb);
-  const short = layoutSelectPopup({ ...anchor, width: 40 }, viewport, 2, 0, rowHeight, optionWidth);
-  assert.equal(short.panel.x + short.panel.width, anchor.x + 40);
+
+  const narrowAnchor = { ...anchor, width: 40 };
+  const scrollable = layoutSelectPopup(narrowAnchor, viewport, 30, 0, rowHeight, optionWidth);
+  const width = optionWidth + 8 + scrollTrackWidth;
+  assert.deepEqual(scrollable.panel, { x: narrowAnchor.x + narrowAnchor.width - width, y: 136, width, height: 264 });
+  assert.equal(scrollable.rows[0].bounds.width, optionWidth);
+
+  const short = layoutSelectPopup(narrowAnchor, viewport, 2, 0, rowHeight, optionWidth);
+  assert.equal(short.panel.x + short.panel.width, narrowAnchor.x + narrowAnchor.width);
   assert.equal(short.panel.width, optionWidth + 8);
   assert.equal(short.rows[0].bounds.width, optionWidth);
   assert.equal(short.panel.height, 72);

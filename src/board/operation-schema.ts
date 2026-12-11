@@ -1,11 +1,13 @@
 import { fontFamilies } from '../font.ts';
 import { iconIds } from '../icons/index.ts';
 import { BOARD_IMAGE_ID_PATTERN } from './image-assets.ts';
-import { STACK_ALIGNMENTS, STACK_DIRECTIONS, TEXT_SIZING_MODES } from '../scene.ts';
+import { STACK_ALIGNMENTS, STACK_DIRECTIONS, TEXT_SIZING_MODES, type Scene, type SceneNode } from '../scene.ts';
+import { SELECT_COMPONENT_VERSION, SELECT_LABEL_LIMIT, SELECT_OPTION_LIMIT, SELECT_VALUE_LIMIT } from '../select-component.ts';
+import { CHECKBOX_COMPONENT_VERSION, CHECKBOX_LABEL_LIMIT } from '../checkbox-component.ts';
 
 type Schema = {
   type?: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
-  enum?: readonly string[];
+  enum?: readonly (string | number)[];
   anyOf?: Schema[];
   $ref?: string;
   properties?: Record<string, Schema>;
@@ -49,6 +51,8 @@ const text = {
   fontSize: size, lineHeight: size, sizing: values(...TEXT_SIZING_MODES), fill: ref('solid'),
 };
 const icon = { iconId: values(...iconIds), fill: ref('solid') };
+const componentProps = { select: ref('selectProps'), checkbox: ref('checkboxProps') };
+const component = { ...geometry, name: common.name, transform: common.transform, props: { anyOf: Object.values(componentProps) } };
 const scene = { background: ref('paint'), backgroundAlternate: ref('paint') };
 const fields = {
   scene,
@@ -56,6 +60,7 @@ const fields = {
   frame: { ...common, ...appearance, ...frame },
   text: { ...common, ...text },
   icon: { ...common, ...icon },
+  component,
 };
 export type FieldTarget = keyof typeof fields;
 
@@ -63,10 +68,15 @@ const requiredFields = {
   scene: ['background'], rect: Object.keys(geometry), frame: Object.keys(geometry),
   text: [...Object.keys(geometry), 'text', 'fontSize', 'fill'],
   icon: [...Object.keys(geometry), 'iconId', 'fill'],
+  component: [...Object.keys(geometry), 'props'],
 };
 const node = (type: Exclude<FieldTarget, 'scene'>, extras: Record<string, Schema> = {}): Schema =>
   object({ type: values(type), id, ...fields[type], ...extras },
     ['type', 'id', ...(type === 'rect' ? [] : requiredFields[type])]);
+const componentNode = (kind: keyof typeof componentProps, version: number): Schema => object({
+  type: values('component'), id, ...component,
+  component: values(kind), version: { enum: [version] }, props: componentProps[kind],
+}, ['type', 'id', 'component', 'version', ...requiredFields.component]);
 
 const unit: Schema = { type: 'number', minimum: 0, maximum: 1 };
 const definitions: Record<string, Schema> = {
@@ -94,10 +104,26 @@ const definitions: Record<string, Schema> = {
   rect: node('rect', { fill: nullable(ref('boxFill')) }),
   frame: node('frame', { children: { type: 'array', maxItems: 0 } }),
   text: node('text'), icon: node('icon'),
+  selectProps: object({
+    label: { type: 'string', minLength: 1, maxLength: SELECT_LABEL_LIMIT },
+    options: { type: 'array', maxItems: SELECT_OPTION_LIMIT, items: object({
+      label: { type: 'string', minLength: 1, maxLength: SELECT_LABEL_LIMIT },
+      value: { type: 'string', minLength: 1, maxLength: SELECT_VALUE_LIMIT },
+      icon: values(...iconIds),
+    }, ['label', 'value']) },
+    initialValue: { type: 'string', minLength: 1, maxLength: SELECT_VALUE_LIMIT },
+    placeholder: { type: 'string', minLength: 1, maxLength: SELECT_LABEL_LIMIT },
+    showIcons: bool, disabled: bool,
+  }, ['label', 'options']),
+  checkboxProps: object({
+    label: { type: 'string', minLength: 1, maxLength: CHECKBOX_LABEL_LIMIT },
+    initialChecked: bool, disabled: bool,
+  }, ['label']),
+  component: { anyOf: [componentNode('select', SELECT_COMPONENT_VERSION), componentNode('checkbox', CHECKBOX_COMPONENT_VERSION)] },
 };
-const nodeType = { anyOf: [ref('rect'), ref('frame'), ref('text'), ref('icon')] };
+const nodeType = { anyOf: [ref('rect'), ref('frame'), ref('text'), ref('icon'), ref('component')] };
 const placement = { parentId: nullable(id), beforeId: nullable(id) };
-const allFields = { ...common, ...frame, ...text, ...icon, ...appearance, ...scene };
+const allFields = { ...common, ...frame, ...text, ...icon, ...appearance, ...scene, props: component.props };
 const patchFields = Object.fromEntries(Object.entries(allFields).map(([key, schema]) => [key, nullable(schema)]));
 const operationSchemas: Record<string, Schema> = {
   create: { ...object({ op: values('create'), ...placement, node: nodeType }, ['op', 'parentId', 'node']),
@@ -110,7 +136,7 @@ const operationSchemas: Record<string, Schema> = {
   delete: { ...object({ op: values('delete'), id }), description: 'Remove a layer and its descendants.' },
 };
 
-export const BOARD_SCHEMA_VERSION = 2;
+export const BOARD_SCHEMA_VERSION = 3;
 
 export const boardOperationSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -127,7 +153,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 function matches(value: unknown, schema: Schema): boolean {
   if (schema.$ref) return matches(value, definitions[schema.$ref.slice('#/$defs/'.length)]);
   if (schema.anyOf) return schema.anyOf.some((alternative) => matches(value, alternative));
-  if (schema.enum) return typeof value === 'string' && schema.enum.includes(value);
+  if (schema.enum) return schema.enum.some((option) => option === value);
   switch (schema.type) {
     case 'number': return typeof value === 'number' && Number.isFinite(value)
       && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
@@ -156,11 +182,13 @@ export function validateOperation(value: unknown): void {
   if (!matches(value, operationSchemas[value.op])) throw new Error('Invalid ' + value.op + ' operation');
 }
 
-export function validatePatch(target: FieldTarget, patch: Record<string, unknown>): void {
-  const allowed: Record<string, Schema> = fields[target];
+export function validatePatch(target: SceneNode | Scene, patch: Record<string, unknown>): void {
+  const type = 'type' in target ? target.type : 'scene';
+  const allowed: Record<string, Schema> = 'component' in target
+    ? { ...component, props: componentProps[target.component] } : fields[type];
   for (const [key, val] of Object.entries(patch)) {
-    if (!Object.hasOwn(allowed, key) || (val === null ? requiredFields[target].includes(key) : !matches(val, allowed[key]))) {
-      throw new Error('Invalid ' + target + ' field: ' + key);
+    if (!Object.hasOwn(allowed, key) || (val === null ? requiredFields[type].includes(key) : !matches(val, allowed[key]))) {
+      throw new Error('Invalid ' + type + ' field: ' + key);
     }
   }
 }

@@ -28,7 +28,7 @@ export type SelectPopupLayout = {
   rows: { index: number; bounds: Rect }[];
 };
 
-/** Fit the widest option and render only the rows intersecting the menu viewport. */
+/** Fit the trigger and widest option, then render only the rows intersecting the menu viewport. */
 export function layoutSelectPopup(anchor: Rect, viewport: Rect, count: number, offset = 0,
   rowHeight = resolveSelectSize().height, optionWidth?: number): SelectPopupLayout {
   const viewportWidth = Math.max(0, viewport.width), viewportHeight = Math.max(0, viewport.height);
@@ -46,7 +46,7 @@ export function layoutSelectPopup(anchor: Rect, viewport: Rect, count: number, o
   const contentHeight = itemCount * rowHeight;
   const rowAreaHeight = Math.max(0, height - 2 * popupInset);
   const trackWidth = rowAreaHeight > 0 && contentHeight > rowAreaHeight ? scrollTrackWidth : 0;
-  const preferredWidth = optionWidth === undefined ? anchor.width : optionWidth + 2 * popupInset + trackWidth;
+  const preferredWidth = optionWidth === undefined ? anchor.width : Math.max(anchor.width, optionWidth + 2 * popupInset + trackWidth);
   const width = Math.max(0, Math.min(preferredWidth, right - left));
   const panel = {
     x: clamp(anchor.x + anchor.width - width, left, right - width),

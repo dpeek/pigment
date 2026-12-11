@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setMaxListeners } from 'node:events';
+import { createBoardComponentPlayback } from '../src/board/component-playback.ts';
+import { IDENTITY, transformBounds } from '../src/core/geometry.ts';
 
 const { createSelect } = await import('../src/ui/select.ts');
 const { createMotion } = await import('../src/core/motion.ts');
@@ -14,7 +16,7 @@ const { resetTypography, updateTypography } = await import('../src/ui/typography
 class ElementStub extends EventTarget {
   constructor(tagName = 'div') {
     super(); this.tagName = tagName; this.style = {}; this.children = []; this.attributes = new Map();
-    this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800; this.focusVisible = false;
+    this.captures = new Set(); this.clientWidth = 1000; this.clientHeight = 800; this.focusVisible = false; this.dataset = {};
   }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
@@ -49,7 +51,7 @@ function pointerEvent(type, point, extra = {}) {
 const descendants = (element) => element.children.flatMap((child) => [child, ...descendants(child)]);
 const center = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 
-function setup(t, items = options, initial = items[0]?.value, popupViewport, motion, labelShaper, labelForUnlistedValue) {
+function installDom(t) {
   setMaxListeners(1000);
   const globals = { Element: ElementStub, window: new EventTarget(), document: {
     body: new ElementStub('body'), createElement: (tag) => new ElementStub(tag),
@@ -59,6 +61,15 @@ function setup(t, items = options, initial = items[0]?.value, popupViewport, mot
   } }; } } };
   const old = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   Object.assign(globalThis, globals);
+  t.after(() => {
+    for (const [key, descriptor] of old) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+    }
+  });
+}
+
+function setup(t, items = options, initial = items[0]?.value, popupViewport, motion, labelShaper, labelForUnlistedValue) {
+  installDom(t);
   const surface = new ElementStub('svg'), changes = [], opens = [];
   const select = createSelect(surface, { id: 'fruit', label: 'Fruit', options: items, popupViewport, motion, labelShaper, labelForUnlistedValue,
     placeholder: 'Choose a fruit', onChange: (value) => changes.push(value), onOpen: () => opens.push(true) });
@@ -87,14 +98,97 @@ function setup(t, items = options, initial = items[0]?.value, popupViewport, mot
   };
   const active = () => select.trigger.attributes.get('aria-activedescendant');
   const open = () => { select.trigger.focus(); key('Enter'); assert.equal(select.isOpen, true); };
-  t.after(() => {
-    select.destroy();
-    for (const [key, descriptor] of old) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
-    }
-  });
+  t.after(select.destroy);
   return { select, surface, changes, opens, element, key, pointer, wheel, rows, rowPoint, active, open };
 }
+
+test('board Select menus scale their rows, icons, and labels with the artboard and pick at painted coordinates', (t) => {
+  installDom(t);
+  const canvas = new ElementStub('canvas');
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const controls = createBoardComponentPlayback(canvas, () => {}, controller.signal);
+  const fill = { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } };
+  const boardOptions = [...options, ...Array.from({ length: 5 }, (_, index) => ({
+    value: `item-${index}`, label: `Item ${index}`,
+  }))];
+  const scene = { background: fill, children: [{
+    id: 'fruit', type: 'component', component: 'select', version: 1, x: 80, y: 80, width: 160, height: 32, fill,
+    props: { label: 'Fruit', options: boardOptions, initialValue: options[0].value },
+  }] };
+  const click = (point) => {
+    canvas.dispatchEvent(pointerEvent('pointerdown', point));
+    canvas.dispatchEvent(pointerEvent('pointerup', point));
+  };
+  for (const zoom of [2, 0.5]) {
+    const camera = { x: 24, y: 40, zoom };
+    controls.render(scene, camera);
+    click({ x: 160 * zoom + camera.x, y: 96 * zoom + camera.y });
+    const { overlay } = controls.render(scene, camera);
+    const [panel, , row] = overlay.layers;
+    const rowRect = row.rectangles[0];
+    assert.equal(panel.rectangles[0].width, 160 * zoom);
+    assert.equal(rowRect.height, resolveSelectSize().height * zoom);
+    assert.equal(transformBounds(row.icons[0].transform ?? IDENTITY, row.icons[0]).width, resolveSelectSize().iconSize * zoom);
+    assert.equal(row.labels[0].transform?.a, zoom);
+
+    const point = center(rowRect);
+    const wheel = Object.assign(new Event('wheel', { cancelable: true }), {
+      clientX: point.x, clientY: point.y, deltaMode: 0, deltaY: 16,
+    });
+    canvas.dispatchEvent(wheel);
+    assert.equal(wheel.defaultPrevented, true);
+    const scrolled = controls.render(scene, camera).overlay.layers.flatMap((layer) => layer.rectangles);
+    assert.equal(scrolled.find(({ id }) => id === rowRect.id).y, rowRect.y - 16);
+    const index = zoom > 1 ? 1 : 2;
+    click(center(scrolled.find(({ id }) => id.endsWith(`-row-${index}`))));
+    const result = controls.render(scene, camera);
+    assert.equal(result.playback.get('fruit').value, boardOptions[index].value);
+    assert.equal(result.overlay.layers.length, 0);
+  }
+});
+
+test('board playback keeps Checkbox and Select choices local and seeds a new session from their defaults', (t) => {
+  installDom(t);
+  const canvas = new ElementStub('canvas');
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const fill = { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } };
+  const scene = { background: fill, children: [
+    { id: 'fruit', type: 'component', component: 'select', version: 1, x: 80, y: 80, width: 160, height: 32,
+      props: { label: 'Fruit', options, initialValue: options[0].value } },
+    { id: 'updates', type: 'component', component: 'checkbox', version: 1, x: 80, y: 160, width: 160, height: 32,
+      props: { label: 'Send updates', initialChecked: true } },
+    { id: 'disabled', type: 'component', component: 'checkbox', version: 1, x: 80, y: 200, width: 160, height: 32,
+      props: { label: 'Unavailable', disabled: true } },
+  ] };
+  const authored = structuredClone(scene);
+  const camera = { x: 20, y: 10, zoom: 1.5 };
+  const click = (x, y) => {
+    const point = { x: x * camera.zoom + camera.x, y: y * camera.zoom + camera.y };
+    canvas.dispatchEvent(pointerEvent('pointerdown', point));
+    canvas.dispatchEvent(pointerEvent('pointerup', point));
+  };
+  const session = new AbortController();
+  t.after(() => session.abort());
+  const controls = createBoardComponentPlayback(canvas, () => {}, session.signal);
+  const state = () => controls.render(scene, camera).playback;
+  assert.equal(state().get('updates').appearance.checked, true);
+  click(220, 174);
+  click(220, 214);
+  assert.equal(state().get('updates').appearance.checked, false);
+  assert.equal(state().get('disabled').appearance.checked, false);
+  const select = descendants(document.body).find((element) => element.dataset.componentId === 'fruit');
+  select.dispatchEvent(new Event('click'));
+  descendants(document.body).find((element) => element.id === `${select.id}-option-1`).dispatchEvent(new Event('click'));
+  assert.equal(state().get('fruit').value, options[1].value);
+  assert.deepEqual(scene, authored);
+  session.abort();
+  assert.equal(descendants(document.body).some((element) => element.dataset.componentId), false);
+  const reopened = createBoardComponentPlayback(canvas, () => {}, controller.signal).render(scene, camera).playback;
+  assert.equal(reopened.get('fruit').value, options[0].value);
+  assert.equal(reopened.get('updates').appearance.checked, true);
+});
 
 test('a select in a pane positions its open menu and hit region inside the current pane bounds', (t) => {
   let pane = { x: 300, y: 50, width: 320, height: 420 };

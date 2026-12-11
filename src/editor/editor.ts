@@ -2,6 +2,8 @@ import { IDENTITY, compose, invert, intersectRects } from '../core/geometry';
 import type { Point, Rect } from '../core/geometry';
 import { diffBoardScenes, type BoardOperation } from '../board/document.ts';
 import { BOARD_IMAGE_TYPES } from '../board/image-assets.ts';
+import { defaultSelectComponentProps, SELECT_COMPONENT_VERSION, validateSelectComponentProps, type SelectComponentProps } from '../select-component.ts';
+import { CHECKBOX_COMPONENT_VERSION, validateCheckboxComponentProps, type CheckboxComponentProps } from '../checkbox-component.ts';
 import { rebaseBoardEdit } from './board-edit.ts';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
@@ -10,7 +12,7 @@ import type { Motion } from '../core/motion';
 import { createZoomMotion, nextZoomLevel } from '../core/zoom-motion.ts';
 import { createPinchZoom } from '../ui/pinch-zoom';
 import type { FrameClock } from '../core/frame-clock';
-import type { FrameLayout, FrameLayoutMode, Scene, SceneNode, TextNode, TextSizing } from '../scene';
+import type { ComponentNode, FrameLayout, FrameLayoutMode, Scene, SceneNode, TextNode, TextSizing } from '../scene';
 import { FRAME_LAYOUT_MODES, STACK_ALIGNMENTS, isBoxNode } from '../scene';
 import { reflowScene, stackChildGeometry } from '../frame-layout';
 import type { StackChildGeometry } from '../frame-layout';
@@ -28,9 +30,10 @@ import {
 import type { Corner, Edge } from './geometry';
 import { createIconNode, createRectNode, createTextNode, duplicateNode, getDrawBounds, MIN_DRAW_SIZE } from './creation';
 import { createEditorView } from './view';
+import type { ZoomActions } from './zoom-toolbar';
 import { createResizeCursor } from './resize-cursor';
 import type { UiOverlay } from '../ui';
-import { getNodeProperty, isFrameLayoutProperty, isStackPropertyLocked, isValidPropertyValue, setNodeProperty } from './properties';
+import { getNodeProperty, isFrameLayoutProperty, isNodePropertyLocked, isValidPropertyValue, setNodeProperty } from './properties';
 import type { NodeProperty, PropertyValue } from './properties';
 import { isPaintEnabled, isValidAppearanceChange, setAppearance, setBackgroundPaint } from './appearance';
 import type { AppearanceChange } from './appearance';
@@ -81,11 +84,17 @@ export type Editor = {
   /** Update the local editor projection, including edits awaiting acknowledgement. */
   applyBoardScene(scene: Scene): void;
   setActive(active: boolean): void;
+  insertSelect(): void;
   destroy(): void;
 };
 
 export type EditorOptions = {
   board?: { commit(ops: BoardOperation[]): void };
+  preview?: {
+    viewport: HTMLCanvasElement;
+    toggle(): void;
+    zoomControls(): (ZoomActions & { readonly camera: Camera; readonly minZoom: number }) | undefined;
+  };
   motion?: Motion;
   clock?: FrameClock;
   initialCamera?: Camera;
@@ -127,7 +136,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   let snapGuides: SnapGuide[] = [];
   // Hover and UI always use screen coordinates; document gestures use world coordinates.
   let hoverPoint: Point | null = null;
-  const nextId = { rect: 1, text: 1, icon: 1, frame: 1 };
+  const nextId = { rect: 1, text: 1, icon: 1, frame: 1, component: 1 };
   let nextPropertyEditId = 1;
   const undoStack: Snapshot[] = [];
   const redoStack: Snapshot[] = [];
@@ -135,13 +144,15 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   const events = new AbortController();
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
-    select, selectLayers, renameLayer, setTool, toggleSnap, duplicate, deleteSelection, frameSelection, unframeSelection,
+    select, selectLayers, renameLayer, setTool, insertSelect, insertCheckbox, toggleSnap, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit,
     importFillImage: options.board && !options.importImage ? undefined : importFillImage, endPropertyEdit,
     imageFileTypes: options.board ? BOARD_IMAGE_TYPES : undefined,
     beginBackgroundEdit, previewBackgroundEdit,
     previewText, endTextEdit, setTextSizing, setFrameClipContent, setFontFamily, setIcon,
+    setSelectProps: (id, props) => setComponentProps(id, { component: 'select', props }),
+    setCheckboxProps: (id, props) => setComponentProps(id, { component: 'checkbox', props }),
     setFrameLayoutMode, setFrameLayoutAlignment, setStackFill,
   }, options);
   const { surface } = view;
@@ -328,8 +339,11 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       .some((key) => Math.abs(original[key] - current[key]) > 1e-9)
       || (['a', 'b', 'c', 'd', 'tx', 'ty'] as const).some((key) => Math.abs(a[key] - b[key]) > 1e-9)
     ) return true;
-    if (original.type !== current.type || !sameFill(original.fill, current.fill)
-      || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
+    if (original.type !== current.type) return true;
+    if (original.type === 'component' || current.type === 'component') {
+      return original.type !== 'component' || current.type !== 'component' || JSON.stringify(original.props) !== JSON.stringify(current.props);
+    }
+    if (!sameFill(original.fill, current.fill) || (original.fillEnabled ?? true) !== (current.fillEnabled ?? true)) return true;
     if (original.type === 'icon' || current.type === 'icon') {
       return original.type !== 'icon' || current.type !== 'icon' || original.iconId !== current.iconId;
     }
@@ -408,6 +422,20 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     if (node?.type !== 'frame' || (node.clipContent ?? false) === enabled) return;
     record(snapshot());
     replaceNode({ ...node, clipContent: enabled });
+    publish();
+  }
+
+  function setComponentProps(id: string, config: { component: 'select'; props: SelectComponentProps }
+    | { component: 'checkbox'; props: CheckboxComponentProps }): void {
+    if (!active || tool !== 'select' || gesture || pan || marquee) throw new Error('Finish the current edit first.');
+    const node = selectedNode();
+    if (node?.type !== 'component' || node.id !== id || node.component !== config.component) throw new Error('The selected component changed.');
+    if (config.component === 'select') validateSelectComponentProps(config.props);
+    else validateCheckboxComponentProps(config.props);
+    if (JSON.stringify(node.props) === JSON.stringify(config.props)) return;
+    endPropertyEdit(true);
+    record(snapshot());
+    replaceNode({ ...node, ...config });
     publish();
   }
 
@@ -531,7 +559,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     const node = selectedNode();
     if (!node || (property === 'fontWeight' && node.type !== 'text')
       || (isFrameLayoutProperty(property) && (node.type !== 'frame' || !node.layout))
-      || isStackPropertyLocked(stackGeometry(node.id), property)) return false;
+      || isNodePropertyLocked(node, property, stackGeometry(node.id))) return false;
     stopZoom();
     propertyEdit = {
       id: nextPropertyEditId++, kind: 'geometry', property,
@@ -716,6 +744,31 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     do { id = `${type === 'rect' ? 'rectangle' : type}-${nextId[type]++}`; }
     while (findNode(scene, id));
     return options.board ? `${id}-${crypto.randomUUID()}` : id;
+  }
+
+  function insertSelect(): void { insertComponent('select'); }
+  function insertCheckbox(): void { insertComponent('checkbox'); }
+
+  function insertComponent(component: ComponentNode['component']): void {
+    if (!active || gesture || pan || marquee || view.isLayerDragging) return;
+    endTextEdit(true);
+    endPropertyEdit(true);
+    const selected = selectedNode();
+    const parent = selected?.type === 'frame' ? selected : scopeId ? findNode(scene, scopeId) : undefined;
+    const frame = parent?.type === 'frame' ? parent : undefined;
+    const center = frame ? { x: frame.width / 2, y: frame.height / 2 }
+      : screenToWorld(camera, { x: surface.clientWidth / 2, y: surface.clientHeight / 2 });
+    const geometry = { type: 'component' as const, id: allocateId('component'), x: 0, y: 0, width: 160, height: 32,
+      transform: { ...IDENTITY, tx: center.x - 80, ty: center.y - 16 } };
+    const node: ComponentNode = component === 'select'
+      ? { ...geometry, component, version: SELECT_COMPONENT_VERSION, props: defaultSelectComponentProps() }
+      : { ...geometry, component, version: CHECKBOX_COMPONENT_VERSION, props: { label: 'Checkbox' } };
+    record(snapshot());
+    scopeId = frame?.id ?? null;
+    scene = setChildren(scene, scopeId, [...(frame?.children ?? scene.children), node]);
+    selectedIds = [node.id];
+    tool = 'select';
+    publish();
   }
 
   function duplicate(): void {
@@ -1567,6 +1620,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     get overlay() { return view.overlay; },
     updateMotion,
     applyBoardScene,
+    insertSelect,
     setActive(next) {
       if (active === next) return;
       active = next;

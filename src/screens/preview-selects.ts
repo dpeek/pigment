@@ -3,6 +3,7 @@ import { intersectRects, type Rect } from '../core/geometry.ts';
 import type { UiLayer } from '../ui.ts';
 import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout.ts';
 import { createSelect, type SelectBounds, type SelectFieldState, type SelectOption } from '../ui/select.ts';
+import type { SelectInteraction } from '../ui/select-interaction.ts';
 import type { ShapeLabel } from '../ui/text.ts';
 import type { ControlLabelStyle } from '../ui/typography.ts';
 
@@ -13,9 +14,11 @@ type PreviewSelect<Value extends string> = {
   semanticParent?: HTMLElement;
   labelStyle?: ControlLabelStyle;
   cornerRadius?: number;
+  showIcons?(): boolean;
   labelShaper?: () => ShapeLabel | undefined;
   pinned?: SelectFieldState;
-  onChange(value: Value): void;
+  onChange?(value: Value): void;
+  interaction?: SelectInteraction<Value>;
 };
 
 type FieldLayout<Value extends string> = { bounds: SelectBounds; value: Value; disabled?: boolean };
@@ -38,14 +41,14 @@ export function createPreviewSelects<Value extends string>(surface: HTMLElement,
     if (pane && bounds && !fieldFitsClip(bounds, fieldClip)) onReveal?.(bounds, fieldClip);
   }
 
-  const fields = definitions.map(({ pinned, semanticParent, ...config }, index) => {
+  const fields = definitions.map(({ pinned, semanticParent, interaction, ...config }, index) => {
     const select = createSelect(surface, {
       ...config, motion, semanticParent: semanticParent ?? group, popupViewport: () => pane!,
       onOpen() {
         for (const other of fields) if (other.select !== select && other.select.isOpen) other.select.close();
         reveal(index);
       },
-    });
+    }, interaction);
     select.trigger.addEventListener('focus', () => reveal(index), { signal: events.signal });
     return { select, pinned };
   });

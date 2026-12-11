@@ -163,7 +163,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   inspector.append(layerTree); body.append(inspector, properties);
   const surface = new ElementStub('div'); surface.id = 'editor-surface'; body.append(surface);
   for (const [groupId, actions] of [
-    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool', 'snap']],
+    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool', 'insert-select', 'insert-checkbox', 'snap', 'preview']],
     ['editor-selection-toolbar', ['frame-selection', 'unframe-selection', 'duplicate', 'delete',
       'send-to-back', 'send-backward', 'bring-forward', 'bring-to-front', 'undo', 'redo', 'reset']],
   ]) {
@@ -171,7 +171,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
     group.id = groupId; group.setAttribute('role', 'toolbar'); body.append(group);
     for (const action of actions) {
       const button = new ElementStub('button');
-      button.id = `editor-${action}`; group.append(button);
+      button.id = `editor-${action}`; button.hidden = button.disabled = true; group.append(button);
     }
   }
   const { background = { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } }, viewportWidth, ...editorOptions } = options;
@@ -205,6 +205,128 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   });
   return { editor, scene, surface, element, pointer, key, wheel, frame, pendingFrames: () => frames.size };
 }
+
+test('inline Select item editors keep stable IDs and clears a removed initial selection', (t) => {
+  const { editor, element, key } = setup(t, [], false, undefined, { board: { commit() {} } });
+  emit(element('editor-insert-select'), 'click');
+  const component = () => editor.scene.children.find(({ type }) => type === 'component');
+  const rects = () => editor.overlay.layers.flatMap(({ rectangles }) => rectangles);
+  const panel = element('editor-select-panel-trigger');
+  assert.equal(panel.getAttribute('aria-expanded'), 'true');
+  assert.ok(rects().some(({ id }) => id === 'ui-select-inspector'));
+  const iconId = 'editor-select-item-1-icon';
+  const labelId = 'editor-select-item-1-label';
+  const removeId = 'editor-select-item-1-remove';
+  const [iconBounds, labelBounds, removeBounds] = [iconId, labelId, removeId].map((key) => rects().find(({ id }) => id === key));
+  assert.equal(iconBounds.y, labelBounds.y);
+  assert.equal(labelBounds.y, removeBounds.y);
+  assert.ok(iconBounds.x + iconBounds.width < labelBounds.x);
+  assert.ok(labelBounds.x + labelBounds.width < removeBounds.x);
+  const closedPicker = editor.overlay.layers.find(({ rectangles }) => rectangles.some(({ id }) => id === iconId));
+  assert.equal(closedPicker.icons.length, 1);
+  assert.equal(closedPicker.labels.length, 0);
+  assert.equal(element(iconId + '-option-0'), undefined);
+
+  const setText = (id, value, accept = 'Enter') => {
+    const input = element(id);
+    input.focus();
+    input.value = value;
+    emit(input, 'input');
+    emit(input, 'keydown', { key: accept });
+  };
+  setText('editor-select-name', 'Shape picker');
+  setText('editor-select-placeholder', 'Pick a shape');
+  setText(labelId, 'Renamed rectangle');
+  setText(labelId, 'Canceled draft', 'Escape');
+  assert.equal(component().props.label, 'Shape picker');
+  assert.equal(component().props.placeholder, 'Pick a shape');
+  assert.equal(component().props.options[0].label, 'Renamed rectangle');
+  assert.equal(component().props.options[0].value, 'rectangle');
+  assert.equal(component().props.initialValue, 'rectangle');
+
+  element(iconId).focus();
+  key('keydown', 'Home');
+  assert.equal(element(iconId + '-option-0').textContent, 'No icon');
+  key('keydown', 'Enter');
+  assert.equal(component().props.options[0].icon, undefined);
+  assert.equal(element(iconId + '-option-0'), undefined);
+
+  emit(element('editor-select-add-item'), 'click');
+  const added = component().props.options.at(-1).value;
+  assert.ok(added);
+  assert.equal(document.activeElement.id, 'editor-select-item-4-label');
+  setText('editor-select-item-4-label', 'Custom option');
+  const initial = element('editor-select-initial');
+  initial.focus();
+  key('keydown', 'End');
+  key('keydown', 'Enter');
+  assert.equal(component().props.initialValue, added);
+  assert.equal(component().props.options.at(-1).label, 'Custom option');
+  emit(element('editor-select-item-4-remove'), 'click');
+  assert.equal(component().props.options.length, 3);
+  assert.equal(component().props.initialValue, undefined);
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(component().props.initialValue, added);
+
+  const before = nativeBounds(element('editor-properties-trigger')).y;
+  emit(panel, 'click');
+  void editor.overlay;
+  assert.ok(nativeBounds(element('editor-properties-trigger')).y < before);
+  emit(panel, 'click');
+  for (const id of [1, 2, 3, 5]) emit(element('editor-select-item-' + id + '-remove'), 'click');
+  assert.deepEqual(component().props.options, []);
+  assert.equal(element(labelId), undefined);
+  assert.equal(element('editor-select-initial').textContent, 'None');
+});
+
+test('Select exposes only horizontal resize handles and keeps its authored height', (t) => {
+  const select = { id: 'select', type: 'component', component: 'select', version: 1,
+    x: 500, y: 250, width: 160, height: 40, props: { label: 'Select', options: [] } };
+  const { editor, element, pointer, key } = setup(t, [select]);
+  const node = () => editor.scene.children[0];
+  pointer('pointerdown', 580, 270);
+  pointer('pointerup', 580, 270);
+  const handles = editor.overlay.foreground.flatMap(({ rectangles }) => rectangles)
+    .map(({ id }) => id).filter((id) => id.startsWith('resize-handle-'));
+  assert.deepEqual(handles, ['resize-handle-e', 'resize-handle-w']);
+  assert.equal(element('editor-property-height').disabled, true);
+  assert.equal(element('editor-property-width').disabled, false);
+
+  pointer('pointerdown', 580, 250);
+  pointer('pointermove', 580, 234);
+  pointer('pointerup', 580, 234);
+  assert.equal(node().height, 40);
+  key('keydown', 'z', { metaKey: true });
+
+  pointer('pointerdown', 660, 270);
+  pointer('pointermove', 730, 300, { shiftKey: true });
+  pointer('pointerup', 730, 300, { shiftKey: true });
+  assert.equal(node().width, 230);
+  assert.equal(node().height, 40);
+  assert.deepEqual(getRectCorners(node()).nw, { x: 500, y: 250 });
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(node().width, 160);
+  assert.equal(node().height, 40);
+});
+
+test('Checkbox inserts from the toolbar and its inspector edits undo independently', (t) => {
+  const { editor, element, key } = setup(t, [], false, undefined, { board: { commit() {} } });
+  emit(element('editor-insert-checkbox'), 'click');
+  const node = () => editor.scene.children[0];
+  assert.equal(node().component, 'checkbox');
+  assert.equal(element('editor-checkbox-panel-trigger').getAttribute('aria-expanded'), 'true');
+  assert.equal(element('editor-select-panel-trigger').closest('h2').hidden, true);
+  const label = element('editor-checkbox-label');
+  label.focus();
+  label.value = 'Send updates';
+  emit(label, 'input');
+  emit(label, 'keydown', { key: 'Enter' });
+  changeCheckbox(element('editor-checkbox-initial-checked'), true);
+  changeCheckbox(element('editor-checkbox-disabled'), true);
+  assert.deepEqual(node().props, { label: 'Send updates', initialChecked: true, disabled: true });
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(node().props, { label: 'Send updates', initialChecked: true });
+});
 
 function dragFixture(t, ids = 'abcde', clocked = false, motion) {
   const fixture = setup(t, orderingShapes(ids), clocked, motion);
@@ -2927,6 +3049,46 @@ test('frame layout choices, gap edits and child sizing reflow the canvas and und
   key('keydown', ']', { metaKey: true });
   assert.deepEqual(root().children.map(({ id }) => id), [last.id, first.id]);
   assert.deepEqual(origins().map(({ y }) => y), [100, 115]);
+});
+
+test('Stretch in a column owns component widths without changing their heights', (t) => {
+  const select = { id: 'size', type: 'component', component: 'select', version: 1, x: 0, y: 0, width: 160, height: 32,
+    props: { label: 'Size', options: [] } };
+  const checkbox = { id: 'updates', type: 'component', component: 'checkbox', version: 1, x: 0, y: 0, width: 120, height: 28,
+    props: { label: 'Send updates' } };
+  const frame = { id: 'form', type: 'frame', x: 0, y: 0, width: 240, height: 144,
+    layout: { direction: 'column', paddingX: 12, paddingY: 8, gap: 6 }, children: [select, checkbox] };
+  const { editor, element, key } = setup(t, [frame]);
+  const selectLayer = (id) => emit(element('editor-layers').children.find((row) => row.dataset.layerId === id), 'click');
+  const choose = (choice) => {
+    const input = element(`editor-layout-${choice}`);
+    input.checked = true;
+    emit(input, 'change');
+  };
+  const sizes = () => editor.scene.children[0].children.map(({ width, height }) => [width, height]);
+  selectLayer(frame.id);
+  choose('stretch');
+  assert.deepEqual(sizes(), [[216, 32], [216, 28]]);
+  assert.deepEqual(editor.scene.children[0].children.map((child) => getRectCorners(child).nw),
+    [{ x: 12, y: 8 }, { x: 12, y: 46 }]);
+  selectLayer(select.id);
+  assert.equal(element('editor-property-width').disabled, true);
+  assert.equal(element('editor-property-height').disabled, true);
+
+  selectLayer(frame.id);
+  const width = element('editor-property-width');
+  width.focus();
+  width.value = '300';
+  emit(width, 'input');
+  emit(width, 'keydown', { key: 'Enter' });
+  assert.deepEqual(sizes(), [[276, 32], [276, 28]]);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(sizes(), [[216, 32], [216, 28]]);
+  key('keydown', 'z', { metaKey: true });
+  assert.deepEqual(sizes(), [[160, 32], [120, 28]]);
+  choose('row');
+  choose('stretch');
+  assert.deepEqual(sizes(), [[160, 32], [120, 28]]);
 });
 
 test('frame stroke and shadow edits round trip in history independently of children', (t) => {

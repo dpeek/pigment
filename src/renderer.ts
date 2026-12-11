@@ -24,6 +24,9 @@ import type { GlyphRun } from './core/glyph-run';
 import { layoutOutlineText, layoutText } from './text-layout';
 import { GpuTimer } from './gpu-timer';
 import { layoutFrameChildren } from './frame-layout';
+import { renderSelectField, type SelectFieldAppearance } from './ui/select.ts';
+import { renderCheckbox, type CheckboxState } from './ui/checkbox.ts';
+import { drawGlyphLabels } from './ui/glyph-labels.ts';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
 // affine basis, translation, radius + stroke width, stroke paint, blur + opacity,
@@ -74,10 +77,15 @@ function glassFilterRadius(rect: RenderRect): number | undefined {
 }
 
 type DocumentLayer = Omit<UiLayer, 'rectangles'> & { rectangles: readonly RenderRect[] };
+export type ComponentPlaybackState =
+  | { component: 'select'; value: string | undefined; appearance: SelectFieldAppearance }
+  | { component: 'checkbox'; appearance: CheckboxState };
+export type ComponentPlayback = ReadonlyMap<string, ComponentPlaybackState>;
 const noClipFrames: readonly FrameNode[] = [];
 
 /** Each batch shares a clip stack, and draws rectangles, then icons, then text. */
-export function documentLayers(scene: Scene, camera: Camera, width: number, height: number, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>): DocumentLayer[] {
+export function documentLayers(scene: Scene, camera: Camera, width: number, height: number, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>,
+  playback?: ComponentPlayback): DocumentLayer[] {
   const newLayer = (clipFrames: readonly FrameNode[]) => ({
     rectangles: [] as RenderRect[], icons: [] as UiIcon[], labels: [] as TextLabel[], clipFrames,
   });
@@ -134,6 +142,29 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
         paintFrame(node, world, transform, clips);
       } else if (node.type === 'rect') {
         batch('rect', clips).rectangles.push({ ...node, transform });
+      } else if (node.type === 'component') {
+        if (!(node.width > 0 && node.height > 0) || !intersectRects(transformBounds(transform, node), viewport)) continue;
+        const bounds = { x: node.x, y: node.y, width: node.width, height: node.height };
+        const live = playback?.get(node.id);
+        let field: UiLayer;
+        if (node.component === 'checkbox') {
+          field = renderCheckbox({ id: node.id, bounds, label: node.props.label }, live?.component === 'checkbox'
+            ? live.appearance : { checked: node.props.initialChecked ?? false, disabled: node.props.disabled });
+        } else {
+          const { props } = node;
+          const current = live?.component === 'select' ? live : undefined;
+          const option = props.options.find(({ value }) => value === (current ? current.value : props.initialValue));
+          field = renderSelectField(node.id, bounds, {
+            label: option?.label ?? props.placeholder ?? 'Select…', icon: props.showIcons === false ? undefined : option?.icon,
+          }, current?.appearance ?? { disabled: props.disabled || props.options.length === 0 });
+        }
+        for (const part of drawGlyphLabels([field])) {
+          for (const { shadow, ...rect } of part.rectangles) {
+            batch('rect', clips).rectangles.push({ ...rect, transform, dropShadow: shadow ? UI_SHADOWS[shadow] : undefined });
+          }
+          for (const icon of part.icons) batch('icon', clips).icons.push({ ...icon, transform });
+          for (const label of part.labels) batch('text', clips).labels.push({ ...label, transform });
+        }
       } else if (node.fillEnabled === false || node.fill.color.a === 0) {
         continue;
       } else if (node.type === 'icon') {
@@ -173,7 +204,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
 
 export type Renderer = {
   readonly maxTextureDimension2D: number;
-  render(scene: Scene, overlay?: UiOverlay, camera?: Camera, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>): void;
+  render(scene: Scene, overlay?: UiOverlay, camera?: Camera, glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, 'glyphs'>>, playback?: ComponentPlayback): void;
   /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
   /** Release the texture. Layers referencing this ID draw a transparent fill. */
@@ -410,7 +441,7 @@ export async function createRenderer(
     maxTextureDimension2D: device.limits.maxTextureDimension2D,
     registerImage: imageAssets.register,
     removeImage: imageAssets.remove,
-    render(scene, overlay, camera = DEFAULT_CAMERA, glyphRuns) {
+    render(scene, overlay, camera = DEFAULT_CAMERA, glyphRuns, playback) {
       if (destroyed) return;
       const frameStarted = performance.now();
       const width = canvas.clientWidth;
@@ -424,7 +455,7 @@ export async function createRenderer(
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
 
-      const ordered = documentLayers(scene, camera, width, height, glyphRuns);
+      const ordered = documentLayers(scene, camera, width, height, glyphRuns, playback);
       if (overlay) ordered.push(...uiLayers(overlay));
       const prepareLayers = (layers: readonly DocumentLayer[]) => layers.flatMap((layer) => {
         const scissor = clipToScissor(layer.clip, width, height, pixelWidth, pixelHeight);

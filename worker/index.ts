@@ -28,6 +28,7 @@ function json(body: unknown, status = 200, headers?: HeadersInit): Response {
 
 function outline(nodes: SceneNode[]): object[] {
   return nodes.map(node => ({ id: node.id, type: node.type, name: node.name,
+    ...(node.type === 'component' && { component: node.component, version: node.version }),
     ...(node.type === 'frame' && { children: outline(node.children) }),
   }));
 }
@@ -62,6 +63,12 @@ const batchSchema = {
   examples: [{ requestId: 'insert-card-1', operations: [
     { op: 'create', parentId: null, node: { id: 'card', type: 'frame', x: 320, y: 160, width: 180, height: 100 } },
     { op: 'create', parentId: 'card', node: { id: 'card-accent', type: 'rect', x: 16, y: 16, width: 40, height: 8 } },
+  ] }, { requestId: 'insert-form-1', operations: [
+    { op: 'create', parentId: null, node: { id: 'size', type: 'component', component: 'select', version: 1,
+      x: 120, y: 96, width: 160, height: 32, props: { label: 'Size', initialValue: 's',
+        options: [{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }] } } },
+    { op: 'create', parentId: null, node: { id: 'notifications', type: 'component', component: 'checkbox', version: 1,
+      x: 120, y: 144, width: 160, height: 32, props: { label: 'Send notifications', initialChecked: false } } },
   ] }],
 };
 

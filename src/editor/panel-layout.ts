@@ -1,9 +1,10 @@
-import type { Point, Rect } from '../core/geometry.ts';
-import { box, column, findLayout, layout, measureLayout, row } from '../core/layout.ts';
+import { intersectRects, type Point, type Rect } from '../core/geometry.ts';
+import { box, column, findLayout, layout, measureLayout, row, type LayoutNode } from '../core/layout.ts';
 import { ACCORDION_PANEL_INSET, accordionHeaderHeight, insetAccordionPanel, layoutAccordionPopover } from '../ui/accordion-layout.ts';
 import { layoutScrollContainer } from '../ui/scroll-container.ts';
 import { inspectorLabelStyle } from '../ui/typography.ts';
 import { containsPoint, type EditorSidebarBounds } from './toolbar-layout.ts';
+import { EDITOR_PANEL_GAP } from './top-chrome-layout.ts';
 export { EDITOR_PANEL_GAP } from './top-chrome-layout.ts';
 
 export const LAYER_ROW_HEIGHT = 32;
@@ -80,4 +81,19 @@ export function layoutEditorPanelScroll(viewport: Rect, contentHeight: number, o
     scroll.thumb = { ...scroll.thumb, x: scroll.track.x + (width - scroll.thumb.width) / 2 };
   }
   return { scroll, contentWidth: Math.max(0, viewport.width - (scroll.track ? scroll.track.width + 4 : 0)) };
+}
+
+/** Component details sit above Properties and leave space for its header and first row. */
+export function layoutComponentInspector(bounds: EditorSidebarBounds, offset: number, expansion: number,
+  tree: LayoutNode, fieldHeight: number) {
+  const available = bounds.panelViewport;
+  const minimum = measureEditorPanelHeight(0, false);
+  const reserve = measureEditorPanelHeight(fieldHeight, true) + EDITOR_PANEL_GAP;
+  const height = Math.max(0, Math.min(available.height, Math.max(minimum, available.height - reserve)));
+  const contentHeight = measureLayout(tree).height;
+  const sidebar = layoutEditorSidebar({ ...bounds, panelViewport: { ...available, height } }, 'right', contentHeight, expansion);
+  const { scroll, contentWidth } = layoutEditorPanelScroll(sidebar.viewport, contentHeight, offset, !!bounds.popoverViewport);
+  const clip = intersectRects({ ...scroll.viewport, width: contentWidth }, sidebar.body);
+  const content = layout(tree, { x: scroll.viewport.x, y: scroll.viewport.y - scroll.offset, width: contentWidth, height: contentHeight });
+  return { ...sidebar, clip, scroll, content, bounds: (id: string) => findLayout(content, id).bounds };
 }

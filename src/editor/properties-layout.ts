@@ -86,6 +86,9 @@ function propertiesContent(type: PropertiesType, stack: StackControls): LayoutNo
     row([box('background-title', { width: 'fill', height: 20 })], { width: 'fill', padding: 4 }),
     fieldBox('background-paint'),
   ], { id: 'appearance', width: 'fill' });
+  if (type === 'component') return column([
+    geometry(type), box('appearance', { width: 'fill', height: 0 }),
+  ], { width: 'fill', gap: GAP });
   const sections = [paintSection('fill')];
   if (type === 'rect' || type === 'frame') sections.push(
     paintSection('stroke', [fieldBox('stroke-width')]),
@@ -147,7 +150,7 @@ export function layoutPropertiesPanel(
       title: findLayout(content, 'background-title').bounds,
       input: findLayout(content, 'background-paint').bounds,
     };
-  } else appearance.sections.fill = paintBounds(content, 'fill');
+  } else if (type !== 'component') appearance.sections.fill = paintBounds(content, 'fill');
   if (type === 'rect' || type === 'frame') {
     appearance.sections.stroke = { ...paintBounds(content, 'stroke'), strokeWidth: field('stroke-width') };
     appearance.sections.shadow = { ...paintBounds(content, 'shadow'), offsetX: field('shadow-offset-x'), offsetY: field('shadow-offset-y'), blur: field('shadow-blur') };

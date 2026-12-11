@@ -1,96 +1,107 @@
-import type { Motion } from '../core/motion.ts';
+import { componentPreviewContent } from '../app-layout.ts';
 import type { Rect } from '../core/geometry.ts';
-import { fontMetricsRevision } from '../text-metrics.ts';
-import { themeRevision } from '../theme.ts';
-import { metricsRevision } from '../ui/metrics.ts';
-import { scrollToReveal } from '../ui/scroll-container.ts';
+import type { Motion } from '../core/motion.ts';
+import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
+import { layoutScrollContainer, scrollToReveal } from '../ui/scroll-container.ts';
 import { measureSelectWidth } from '../ui/select.ts';
 import { resolveSelectSize } from '../ui/select-layout.ts';
-import { measureText, uiLabelMetricsRevision } from '../ui/text.ts';
-import { inspectorLabelStyle, typographyRevision } from '../ui/typography.ts';
-import { createComparisonScroller, renderComparisonGrid, setComparisonTable } from './comparison-grid.ts';
-import { createSelectPreviewFields, SELECT_PREVIEW_OPTIONS } from './select-preview-fields.ts';
-import { layoutSelectPreview, SELECT_PREVIEW_LABELS, SELECT_PREVIEW_STATES, SELECT_PREVIEW_VARIANTS } from './select-preview-layout.ts';
-import type { SelectPreviewLayout } from './select-preview-layout.ts';
+import { createPreviewScroller } from './preview-scroller.ts';
+import { createPreviewSelects, positionPreviewElement } from './preview-selects.ts';
+import { createEffectSelect } from '../ui/effect-select.ts';
 
-const rows = SELECT_PREVIEW_STATES.map((state) => SELECT_PREVIEW_LABELS[state]);
-const columns = SELECT_PREVIEW_VARIANTS.map((variant) => SELECT_PREVIEW_LABELS[variant]);
+const options = {
+  rectangle: { value: 'rectangle', label: 'Rectangle', icon: 'rectangle' },
+  frame: { value: 'frame', label: 'Frame', icon: 'frame' },
+  text: { value: 'text', label: 'Text', icon: 'text' },
+} as const;
 
-function measureSelectPreview() {
-  const labelFont = inspectorLabelStyle.font;
-  const style = resolveSelectSize();
-  const widest = Math.max(...SELECT_PREVIEW_OPTIONS.map((option) => measureSelectWidth(option, style)));
-  return {
-    rowLabelWidth: Math.max(...rows.map((label) => measureText(label, labelFont))),
-    columnLabelWidth: Math.max(...columns.map((label) => measureText(label, labelFont))),
-    specimen: { width: widest, height: style.height },
-  };
-}
+type SelectPreviewShape = keyof typeof options;
 
 export function createSelectPreview(surface: HTMLElement, viewportBounds: () => Rect, motion?: Motion) {
-  const container = createComparisonScroller('select-matrix-scroll', 'Select comparison grid');
-  const { element: scroller, table } = container;
-  const cells = setComparisonTable(table, 'Select comparison. Columns show content variants and rows show field states.',
-    'State', rows, columns);
-  const fields = createSelectPreviewFields(surface, reveal, (state, variant) =>
-    cells[SELECT_PREVIEW_STATES.indexOf(state)][SELECT_PREVIEW_VARIANTS.indexOf(variant)], motion);
-  surface.append(scroller);
+  const events = new AbortController();
+  const scroller = createPreviewScroller('select-preview-scroll', 'Select preview');
+  const { element } = scroller;
+  const popupSurface = document.createElement('div');
+  popupSurface.style.cssText = 'position:absolute;overflow:clip;pointer-events:none;z-index:1';
+  popupSurface.hidden = true;
+  surface.append(element, popupSurface);
 
   let active = false;
-  let measuredAt = '';
-  let measurements: ReturnType<typeof measureSelectPreview>;
-  let lastKey = '', matrix: SelectPreviewLayout | undefined;
-  let frame: { matrix: SelectPreviewLayout; theme: number; overlay: ReturnType<typeof renderComparisonGrid> } | undefined;
+  const runtime = createEffectSelect<SelectPreviewShape>({ value: 'rectangle', showIcons: true, disabled: false },
+    () => { if (active) currentLayout(); });
+  const controls = [
+    { key: 'showIcons', id: 'select-preview-icons', text: 'Show icons', change: runtime.setIcons },
+    { key: 'disabled', id: 'select-preview-disabled', text: 'Disabled', change: runtime.setDisabled },
+  ].map(({ key, id, text, change }) => {
+    const label = document.createElement('label');
+    label.style.cssText = 'position:absolute;cursor:pointer';
+    const input = createCheckboxInput(id, text, (checked) => { change(checked); currentLayout(); }, events.signal);
+    label.append(input);
+    element.append(label);
+    return { key, id, text, label, input };
+  });
 
-  function reveal(field: Rect, clip: Rect) {
-    if (!active || !matrix) return;
-    const { viewport, horizontal, scroll } = matrix;
-    const x = clip.width > 0 ? clip : viewport;
-    const y = clip.height > 0 ? clip : viewport;
-    scroller.scrollLeft = Math.max(0, Math.min(horizontal.maximum,
-      scrollToReveal(horizontal.offset, horizontal.offset + field.x - x.x, field.width, x.width)));
-    scroller.scrollTop = Math.max(0, Math.min(scroll.maximum,
-      scrollToReveal(scroll.offset, scroll.offset + field.y - y.y, field.height, y.height)));
+  const fields = createPreviewSelects<SelectPreviewShape>(surface, popupSurface, [{
+    id: 'select-sample', label: 'Shape', options: Object.values(options), semanticParent: element,
+    showIcons: () => runtime.model.showIcons, interaction: runtime.interaction,
+  }], (field, clip) => {
+    const offset = element.scrollTop;
+    element.scrollTop = scrollToReveal(offset, offset + field.y - clip.y, field.height, clip.height);
     currentLayout();
-  }
+  }, motion);
 
   function currentLayout() {
-    const viewport = container.viewport(viewportBounds());
-    const revision = [typographyRevision(), metricsRevision(), fontMetricsRevision, uiLabelMetricsRevision].join(',');
-    const x = scroller.scrollLeft, y = scroller.scrollTop;
-    const key = [viewport.x, viewport.y, viewport.width, viewport.height, x, y, revision, active].join(',');
-    if (matrix && lastKey === key) return matrix;
-    if (measuredAt !== revision) { measurements = measureSelectPreview(); measuredAt = revision; }
-    const next = layoutSelectPreview(viewport, { x, y }, measurements);
-    matrix = next; lastKey = key;
-    container.update(next.scroll, next.horizontal);
-    fields.update(next.cells, viewport, next.bodyClip, active);
-    if (active) surface.dataset.scrollOffset = String(next.scroll.offset);
-    return next;
+    const pane = scroller.viewport(viewportBounds());
+    const page = componentPreviewContent(pane);
+    const style = resolveSelectSize();
+    const fieldTop = page.margin + controls.length * style.height + 16;
+    const scroll = layoutScrollContainer(pane, fieldTop + style.height + page.margin, element.scrollTop);
+    const y = pane.y - scroll.offset;
+    const model = runtime.model;
+    const option = options[model.value];
+    const width = measureSelectWidth(model.showIcons ? option : { label: option.label }, style);
+    const bounds = { x: page.left, y: y + fieldTop, width: Math.min(width, page.width), height: style.height };
+
+    scroller.update(scroll);
+    if (active) {
+      positionPreviewElement(popupSurface, pane);
+      surface.dataset.scrollOffset = String(scroll.offset);
+    }
+    fields.update(pane, pane, [{ bounds, value: model.value, disabled: model.disabled }], active);
+
+    const settings = controls.map((control, index) => {
+      const { key, label, input } = control;
+      const top = page.margin + index * style.height;
+      const width = Math.min(page.width, 136);
+      positionPreviewElement(label, { x: page.left - pane.x, y: top, width, height: style.height });
+      const checked = key === 'showIcons' ? model.showIcons : model.disabled;
+      if (input.checked !== checked) input.checked = checked;
+      return { ...control, checked, bounds: { x: page.left, y: y + top, width, height: style.height } };
+    });
+    return { scroll, settings };
   }
 
   return {
     get scroll() { return currentLayout().scroll; },
-    scrollTo(offset: number) { scroller.scrollTop = offset; currentLayout(); },
-    get hasFocus() { return fields.hasFocus || document.activeElement === scroller; },
+    scrollTo(offset: number) { element.scrollTop = offset; currentLayout(); },
+    get hasFocus() { return element.contains(document.activeElement); },
     setActive(value: boolean) {
       active = value;
-      scroller.hidden = !active;
-      lastKey = '';
-      if (active) currentLayout();
-      else {
-        container.cancelDrag();
-        if (matrix) fields.update(matrix.cells, matrix.viewport, matrix.bodyClip, false);
-      }
+      element.hidden = popupSurface.hidden = !value;
+      if (!value) scroller.cancelDrag();
+      currentLayout();
     },
     get overlay() {
-      const current = currentLayout(), theme = themeRevision();
-      if (!frame || frame.matrix !== current || frame.theme !== theme) {
-        frame = { matrix: current, theme, overlay: renderComparisonGrid(current, 'select', 'State') };
-      }
-      const scrollbar = container.layer();
-      return { ...frame.overlay, layers: [...frame.overlay.layers, ...(scrollbar ? [scrollbar] : []), ...fields.layers] };
+      const { scroll, settings } = currentLayout();
+      const clip = scroll.viewport;
+      const scrollbar = scroller.layer();
+      const layers = settings.map(({ id, text, label, input, checked, bounds }) => ({
+        ...renderCheckbox({ id, bounds, label: text }, {
+          checked, hovered: label.matches(':hover'), pressed: label.matches(':active'), focused: input.matches(':focus-visible'),
+        }), clip,
+      }));
+      return { rectangles: [], labels: [], icons: [], clip, layers: [...layers, ...(scrollbar ? [scrollbar] : []), ...fields.layers] };
     },
-    destroy() { fields.destroy(); container.destroy(); },
+    destroy() { events.abort(); fields.destroy(); runtime.destroy(); popupSurface.remove(); scroller.destroy(); },
   };
 }

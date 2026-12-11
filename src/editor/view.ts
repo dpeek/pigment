@@ -19,6 +19,8 @@ import type { EditorOptions } from './editor';
 import type { EditorTool } from './toolbar-layout';
 import { createLayersPanel } from './layers-panel';
 import { createPropertiesInspector } from './properties-inspector';
+import { createSelectInspector } from './select-inspector.ts';
+import { createCheckboxInspector } from './checkbox-inspector.ts';
 import type { NodeProperty, PropertyValue } from './properties';
 import { openTextInput } from './text-input';
 import { layoutOutlineText } from '../text-layout';
@@ -29,12 +31,16 @@ import { createArrangementPanel } from './arrangement-panel';
 import type { ArrangementAction } from './arrangement';
 import type { OrderingAction } from './ordering';
 import { findNode, selectionRoots } from './scene-tree';
+import type { SelectComponentProps } from '../select-component.ts';
+import type { CheckboxComponentProps } from '../checkbox-component.ts';
 
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
   selectLayers(ids: readonly string[]): void;
   renameLayer(id: string, name: string): boolean;
   setTool(tool: EditorTool): void;
+  insertSelect(): void;
+  insertCheckbox(): void;
   toggleSnap(): void;
   duplicate(): void;
   frameSelection(): void;
@@ -59,6 +65,8 @@ export type EditorActions = {
   setStackFill(enabled: boolean): void;
   setFontFamily(family: FontFamilyId): void;
   setIcon(iconId: IconId): void;
+  setSelectProps(id: string, props: SelectComponentProps): void;
+  setCheckboxProps(id: string, props: CheckboxComponentProps): void;
   beginPropertyEdit(property: NodeProperty): boolean;
   previewPropertyEdit(value: PropertyValue): void;
   endPropertyEdit(commit: boolean): void;
@@ -144,7 +152,9 @@ function drawSelection(nodes: readonly SceneNode[], state: EditorViewState, came
       rectangles.push({ type: 'rect', id: `resize-handle-${name}`, x: x - 4.75, y: y - 4.75, width: 9.5, height: 9.5,
         fill, stroke: { width: 1.5, paint } });
     }
-    for (const corner of CORNERS) handle(corner, corners[corner]);
+    if (node.type !== 'component') {
+      for (const corner of CORNERS) handle(corner, corners[corner]);
+    }
     for (const edge of EDGES) {
       // Small shapes give their corners priority over midpoint controls.
       if (pickResizeEdge(node, edgeCenters[edge], camera.zoom) === edge) handle(edge, edgeCenters[edge]);
@@ -178,19 +188,46 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   let camera: Camera;
   let selectionNodes: readonly SceneNode[] = [];
   let showHandles = false;
-  const toolbar = createToolbar(surface, actions, options.motion, !!options.board);
-  const zoomToolbar = createZoomToolbar(surface, actions, options.motion);
+  const toolbar = createToolbar(surface, actions, options);
+  const preview = options.preview;
+  const zoomActions = () => preview?.zoomControls() ?? actions;
+  const zoomToolbar = createZoomToolbar(surface, {
+    zoomIn: () => zoomActions().zoomIn(),
+    zoomOut: () => zoomActions().zoomOut(),
+    resetZoom: () => zoomActions().resetZoom(),
+  }, options.motion, preview ? {
+    parent: document.body, viewport: preview.viewport,
+    focusTarget: () => preview.zoomControls() ? preview.viewport : surface,
+  } : undefined);
+  function updateZoom(blocked: boolean): void {
+    const playback = preview?.zoomControls();
+    zoomToolbar.element.hidden = !active && !playback;
+    if (playback) zoomToolbar.update(playback.camera.zoom, false, playback.minZoom);
+    else zoomToolbar.update(camera.zoom, blocked);
+  }
   const layers = createLayersPanel(surface, actions, options, (dragging) => {
     if (!toolbarState) return;
     toolbar.update(toolbarState, dragging);
-    zoomToolbar.update(camera.zoom, dragging || toolbarState.gesture !== null);
+    updateZoom(dragging || toolbarState.gesture !== null);
   }, toolbar.layout);
-  const properties = createPropertiesInspector(surface, actions, options.motion, toolbar.layout);
+  const inspector = document.querySelector<HTMLElement>('#editor-properties')!;
+  const selectInspector = createSelectInspector(surface, inspector, actions.setSelectProps, toolbar.layout, options.motion);
+  const checkboxInspector = createCheckboxInspector(surface, inspector, actions.setCheckboxProps, toolbar.layout, options.motion);
+  const properties = createPropertiesInspector(surface, actions, options.motion, () => {
+    const bounds = toolbar.layout();
+    const top = selectInspector.bottom ?? checkboxInspector.bottom;
+    if (top === undefined) return bounds;
+    const panel = bounds.panelViewport;
+    const bottom = panel.y + panel.height;
+    return { ...bounds, panelViewport: { ...panel, y: Math.min(top, bottom), height: Math.max(0, bottom - top) } };
+  });
   const arrangement = createArrangementPanel(surface, actions, options.motion, toolbar.layout);
-  const controls = [toolbar, zoomToolbar, properties, arrangement, layers];
+  const controls = [toolbar, zoomToolbar, selectInspector, checkboxInspector, properties, arrangement, layers];
   const events = new AbortController();
   const nativeControls = [
     layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!,
+    selectInspector.trigger.closest('h2')!, selectInspector.content,
+    checkboxInspector.trigger.closest('h2')!, checkboxInspector.content,
     document.getElementById('editor-toolbar')!, document.getElementById('editor-selection-toolbar')!, zoomToolbar.element,
   ];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
@@ -211,12 +248,16 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
     };
   }
   function updateProperties(): void {
+    const component = active && propertyTarget && 'type' in propertyTarget && propertyTarget.type === 'component'
+      ? propertyTarget : undefined;
+    selectInspector.update(component?.component === 'select' ? component : undefined, propertyDisabled);
+    checkboxInspector.update(component?.component === 'checkbox' ? component : undefined, propertyDisabled);
     properties.update(active ? propertyTarget : undefined, propertyDisabled, propertyEditId, propertyStack);
   }
   // Let the surface receive input wherever a GPU popup covers a native control.
   let previousClip = '';
   function updatePopupClip(): void {
-    const popup = properties.popupBounds;
+    const popup = active ? selectInspector.popupBounds ?? properties.popupBounds : undefined;
     const clip = popup
       ? `path(evenodd, "M0 0 H${surface.clientWidth} V${surface.clientHeight} H0 Z M${popup.x} ${popup.y} h${popup.width} v${popup.height} h${-popup.width} Z")`
       : '';
@@ -241,7 +282,12 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       return canceled;
     },
     get overlay() {
-      if (!active) return { rectangles: [], labels: [], icons: [] };
+      if (!active) {
+        updatePopupClip();
+        if (!preview?.zoomControls()) return { rectangles: [], labels: [], icons: [] };
+        updateZoom(false);
+        return { rectangles: [], labels: [], icons: [], layers: [...uiLayers(toolbar.overlay), ...uiLayers(zoomToolbar.overlay)] };
+      }
       updateProperties();
       updatePopupClip();
       const selection = toolbarState ? drawSelection(selectionNodes, toolbarState, camera, showHandles) : [];
@@ -252,7 +298,9 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
           ...(selection.length ? [{ rectangles: selection, labels: [], icons: [] }] : []),
           ...(text ? [text] : []),
         ],
-        layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(arrangement.overlay), ...uiLayers(toolbar.overlay), ...uiLayers(zoomToolbar.overlay), ...properties.popupLayers],
+        layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(selectInspector.overlay),
+          ...uiLayers(checkboxInspector.overlay), ...uiLayers(arrangement.overlay),
+          ...uiLayers(toolbar.overlay), ...uiLayers(zoomToolbar.overlay), ...properties.popupLayers, ...selectInspector.popupLayers],
       };
     },
     hitUi: (point) => active && controls.some((control) => control.hit(point)),
@@ -269,7 +317,9 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
         if (event.type !== 'pointerup') return true;
         // A release over another panel should immediately adopt its hover/cursor.
       }
-      const ordered = properties.hitPopup(pointFromEvent(event)) ? [properties, toolbar, zoomToolbar, arrangement, layers] : controls;
+      const point = pointFromEvent(event);
+      const popup = selectInspector.hitPopup(point) ? selectInspector : properties.hitPopup(point) ? properties : undefined;
+      const ordered = popup ? [popup, ...controls.filter((control) => control !== popup)] : controls;
       for (const control of ordered) {
         if (!control.handlePointer(event)) continue;
         for (const other of controls) if (other !== control) other.clearHover();
@@ -283,13 +333,15 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       // A captured UI press never moves the document camera. Pinch/modified
       // wheel over controls also stays local rather than zooming the browser.
       const captured = hasUiPointer();
+      if (!captured && selectInspector.hitPopup(point)) return selectInspector.handleWheel(event);
       if (!captured && properties.hitPopup(point)) return properties.handleWheel(event);
       if (captured || toolbar.hit(point) || zoomToolbar.hit(point)
         || ((event.ctrlKey || event.metaKey) && layers.hit(point))) {
         event.preventDefault();
         return true;
       }
-      if (properties.handleWheel(event) || arrangement.handleWheel(event) || layers.handleWheel(event)) return true;
+      if (selectInspector.handleWheel(event) || checkboxInspector.handleWheel(event)
+        || properties.handleWheel(event) || arrangement.handleWheel(event) || layers.handleWheel(event)) return true;
       return false;
     },
     clearUiHover() { for (const control of controls) control.clearHover(); },
@@ -299,10 +351,10 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       const controlState = active ? state : {
         ...state, gesture: 'pan' as const, hasSelection: false, selectionCount: 0,
       };
-      toolbarState = controlState;
+      toolbarState = preview?.zoomControls() ? state : controlState;
       camera = nextCamera;
-      toolbar.update(controlState, layers.isDragging);
-      zoomToolbar.update(camera.zoom, controlState.gesture !== null || layers.isDragging);
+      toolbar.update(toolbarState, layers.isDragging);
+      updateZoom(controlState.gesture !== null || layers.isDragging);
       layers.update(scene, selectedIds, controlState);
       arrangement.update(controlState);
       const selectedEntries = selectionRoots(scene, selectedIds);
@@ -360,6 +412,8 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       toolbar.destroy();
       zoomToolbar.destroy();
       properties.destroy();
+      selectInspector.destroy();
+      checkboxInspector.destroy();
       arrangement.destroy();
     },
   };

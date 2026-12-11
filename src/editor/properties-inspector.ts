@@ -22,7 +22,7 @@ import { clampScrollOffset, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal
 import { renderScrollbar } from '../ui/scroll-view';
 import { createPaintControls } from './paint-controls';
 import { createIconSelector } from './icon-selector';
-import { FRAME_LAYOUT_PROPERTIES, getNodeProperty, isFrameLayoutProperty, isStackPropertyLocked,
+import { FRAME_LAYOUT_PROPERTIES, getNodeProperty, isFrameLayoutProperty, isNodePropertyLocked,
   parsePropertyValue, propertyMaximum, propertyMinimum, RECT_PROPERTIES } from './properties';
 import type { NodeProperty, PropertyValue, TextStyleProperty } from './properties';
 import { layoutPropertiesPanel } from './properties-layout';
@@ -273,7 +273,7 @@ export function createPropertiesInspector(
       const layout = current.fields.find((candidate) => candidate.property === property);
       const automatic = property === 'lineHeight' && displayedNode?.type === 'text' && displayedNode.lineHeight === undefined;
       field.update(displayedNode && layout ? getNodeProperty(displayedNode, property) : 0,
-        layout, fieldClip, disabled || !displayedNode || isStackPropertyLocked(parentStack, property),
+        layout, fieldClip, disabled || !displayedNode || isNodePropertyLocked(displayedNode, property, parentStack),
         displayedNode?.id, automatic ? 'Auto' : undefined);
     }
     paints.update(showContent ? target : undefined, current.appearance, current.clip, current.popover ?? current.panel, disabled, editId);

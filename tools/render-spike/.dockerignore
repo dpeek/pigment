@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!server.ts
+!dist/
+!dist/browser/
+!dist/browser/**

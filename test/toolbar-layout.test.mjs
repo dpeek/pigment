@@ -84,6 +84,19 @@ const modesAndSnap = ['select', 'rectangle', 'text', 'icon', 'snap'];
 const actions = (layout) => layout.buttons.map((button) => button.action);
 const center = (bounds) => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 });
 
+test('editable boards place Insert Select with the tools and the Preview eye directly after Snap', () => {
+  for (const width of [375, 620, 1280]) {
+    const layout = layoutToolbar(width, 720, { ...allActions, canInsertComponents: true, canPreview: true });
+    assert.deepEqual(actions(layout).slice(0, 8), ['select', 'rectangle', 'text', 'icon', 'insertSelect', 'insertCheckbox', 'snap', 'preview']);
+    const insert = layout.buttons[4], preview = layout.buttons[7];
+    assert.equal(insert.icon, 'chevrons-up-down');
+    assert.equal(pickToolbarButton(layout, center(insert))?.action, 'insertSelect');
+    assert.equal(preview.icon, 'eye');
+    assert.equal(pickToolbarButton(layout, center(preview))?.action, 'preview');
+    assert.ok(preview.x + preview.width <= layout.panels[0].x + layout.panels[0].width + 1e-9);
+  }
+});
+
 test('modes stay in a bottom row and selection actions switch from a column to a row at 560 pixels', () => {
   for (const width of [375, 420, 515, 559, 560, 620, 675, 720, 1280]) {
     const compact = width < 560;

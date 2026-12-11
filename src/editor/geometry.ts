@@ -17,6 +17,7 @@ export type CornerHandle = { kind: 'resize' | 'rotate'; corner: Corner };
 
 const CORNERS: Corner[] = ['nw', 'ne', 'se', 'sw'];
 const EDGES: Edge[] = ['n', 'e', 's', 'w'];
+const HORIZONTAL_RESIZE_EDGES = ['e', 'w'] as const;
 const EDGE_CORNERS: Record<Edge, [Corner, Corner]> = {
   n: ['nw', 'ne'], e: ['ne', 'se'], s: ['se', 'sw'], w: ['sw', 'nw'],
 };
@@ -115,19 +116,22 @@ function pickNearCorner(node: SceneNode, scenePoint: Point, screenScale: number)
   }
   if (!nearest || nearestDistance > ROTATE_HIT_RADIUS) return undefined;
   if (node.type !== 'rect' && node.type !== 'frame') {
+    const edges = node.type === 'component' ? HORIZONTAL_RESIZE_EDGES : EDGES;
     const centers = getRectEdgeCenters(node);
     let midpoint: Edge | undefined;
     let bestDistance = nearestDistance;
-    for (const edge of EDGES) {
+    for (const edge of edges) {
       const center = centers[edge];
       const distance = screenDistance(scenePoint, center, screenScale);
       if (distance > EDGE_HIT_RADIUS || distance >= bestDistance) continue;
       // A midpoint too close to a corner has no separate visible handle.
-      if (CORNERS.some((corner) => screenDistance(center, corners[corner], screenScale) <= EDGE_HIT_RADIUS)) continue;
+      if (node.type !== 'component'
+        && CORNERS.some((corner) => screenDistance(center, corners[corner], screenScale) <= EDGE_HIT_RADIUS)) continue;
       midpoint = edge;
       bestDistance = distance;
     }
     if (midpoint) return { edge: midpoint };
+    if (node.type === 'component' && nearestDistance <= RESIZE_HIT_RADIUS) return undefined;
     // Keep the middle available for moving small icons and editing short labels.
     if (nearestDistance > EDGE_HIT_RADIUS
       && (nearestDistance > RESIZE_HIT_RADIUS || screenDistance(scenePoint, getRectCenter(node), screenScale) < nearestDistance)
@@ -151,7 +155,7 @@ export function pickResizeEdge(node: SceneNode, scenePoint: Point, screenScale =
   const corners = getRectCorners(node);
   let nearest: Edge | undefined;
   let nearestDistance = Infinity;
-  for (const edge of EDGES) {
+  for (const edge of node.type === 'component' ? HORIZONTAL_RESIZE_EDGES : EDGES) {
     const [a, b] = EDGE_CORNERS[edge].map((corner) => corners[corner]);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -269,6 +273,7 @@ function resizeGradient(paint: LinearGradientPaint, sx: number, sy: number): Lin
 /** Resize local dimensions without moving the origin or stretching borders/radii. */
 export function resizeNodeGeometry(node: SceneNode, width: number, height: number, fixHeight = height !== node.height): SceneNode {
   if (![node.width, node.height, width, height].every((value) => Number.isFinite(value) && value > 0)) return node;
+  if (node.type === 'component') return width === node.width ? node : { ...node, width };
   if (width === node.width && height === node.height) return node;
   if (node.type === 'icon') {
     const side = width !== node.width ? width : height;
@@ -312,6 +317,9 @@ export function resizeNode(
   lockAspect = false,
   minimumEdgeLength = MIN_EDGE_LENGTH,
 ): SceneNode {
+  if (node.type === 'component') {
+    return resizeNodeEdge(node, corner === 'nw' || corner === 'sw' ? 'w' : 'e', scenePoint, minimumEdgeLength);
+  }
   const transform = node.transform ?? IDENTITY;
   const inverse = invert(transform);
   const metrics = getNodeMetrics(node);
@@ -352,6 +360,8 @@ export function resizeNode(
 export function resizeNodeEdge(
   node: SceneNode, edge: Edge, scenePoint: Point, minimumEdgeLength = MIN_EDGE_LENGTH,
 ): SceneNode {
+  const horizontal = edge === 'e' || edge === 'w';
+  if (node.type === 'component' && !horizontal) return node;
   const transform = node.transform ?? IDENTITY;
   const inverse = invert(transform);
   if (!inverse || node.width <= 0 || node.height <= 0 || minimumEdgeLength <= 0
@@ -359,7 +369,6 @@ export function resizeNodeEdge(
   const start = getRectEdgeCenters(node)[edge];
   if (scenePoint.x === start.x && scenePoint.y === start.y) return node;
   const point = transformPoint(inverse, scenePoint);
-  const horizontal = edge === 'e' || edge === 'w';
   const axisScale = horizontal ? Math.hypot(transform.a, transform.b) : Math.hypot(transform.c, transform.d);
   if (!Number.isFinite(axisScale) || axisScale === 0) return node;
   const minimum = Math.min(horizontal ? node.width : node.height, minimumEdgeLength / axisScale);

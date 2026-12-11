@@ -30,8 +30,8 @@ type SelectionModifiers = { range?: boolean; toggle?: boolean };
 type Press = SelectionModifiers & { pointerId: number; start: Point; rowId?: string; disclosure?: boolean; thumbGrab?: number };
 type Drag = { ids: string[]; selected: Set<string>; label: string; target?: LayerDropTarget; lastTime?: number };
 const DRAG_THRESHOLD = 5;
-const LAYER_TYPE_ICONS = { rect: 'rectangle', text: 'text', icon: 'icons', frame: 'frame' } as const;
-const LAYER_TYPE_LABELS = { rect: 'Rectangle', text: 'Text', icon: 'Icon', frame: 'Frame' } as const;
+const LAYER_TYPE_ICONS = { rect: 'rectangle', text: 'text', icon: 'icons', frame: 'frame', select: 'chevrons-up-down', checkbox: 'check' } as const;
+const LAYER_TYPE_LABELS = { rect: 'Rectangle', text: 'Text', icon: 'Icon', frame: 'Frame', select: 'Select component', checkbox: 'Checkbox component' } as const;
 
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */
 export function createLayersPanel(surface: HTMLElement,
@@ -243,7 +243,7 @@ export function createLayersPanel(surface: HTMLElement,
       const name = layerName(node);
       if (button.textContent !== name) button.textContent = name;
       button.setAttribute('role', 'treeitem');
-      button.setAttribute('aria-description', `${LAYER_TYPE_LABELS[node.type]} layer`);
+      button.setAttribute('aria-description', `${LAYER_TYPE_LABELS[node.type === 'component' ? node.component : node.type]} layer`);
       button.setAttribute('aria-level', String(row.depth + 1));
       button.setAttribute('aria-selected', String(selected.has(node.id)));
       if (node.type === 'frame') button.setAttribute('aria-expanded', String(!collapsed.has(node.id)));
@@ -653,7 +653,8 @@ export function createLayersPanel(surface: HTMLElement,
         const id = `ui-layer-${node.id}`;
         const visible = accordion.expanded && state.active !== false && bounds.width > 0 && bounds.y + bounds.height > current.rowClip.y;
         if (visible) visibleIds.add(id);
-        const row = renderListRow({ id, bounds, label: rename?.id === node.id ? '' : layerName(node), icon: LAYER_TYPE_ICONS[node.type],
+        const row = renderListRow({ id, bounds, label: rename?.id === node.id ? '' : layerName(node),
+          icon: LAYER_TYPE_ICONS[node.type === 'component' ? node.component : node.type],
           indent, style: rowStyle, cornerRadius: ACCORDION_CONTENT_RADIUS, motion: visible ? rowFills : undefined }, {
           selected: drag ? drag.selected.has(node.id) : selected.has(node.id), hovered: node.id === hovered,
           pressed: !drag && node.id === pressed?.rowId && node.id === hovered,

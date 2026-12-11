@@ -1,4 +1,6 @@
 import { localizeGeometry, type LinearTransform, type RectNode, type Scene, type SceneNode } from '../scene.ts';
+import { validateSelectComponentProps } from '../select-component.ts';
+import { validateCheckboxComponentProps } from '../checkbox-component.ts';
 import { validateOperation, validatePatch } from './operation-schema.ts';
 import { boardLayer, boardPosition, type BoardNode } from './scene.ts';
 export { BOARD_SCHEMA_VERSION, boardOperationSchema } from './operation-schema.ts';
@@ -31,7 +33,13 @@ function indexScene(scene: Scene): Map<string, Layer> {
   return byId;
 }
 
+function validateComponent(node: Extract<BoardNode | SceneNode, { type: 'component' }>): void {
+  if (node.component === 'select') validateSelectComponentProps(node.props);
+  else validateCheckboxComponentProps(node.props);
+}
+
 function materialize(source: BoardNode | NewRect): SceneNode {
+  if (source.type === 'component') validateComponent(source);
   if (source.type === 'frame') return localizeGeometry({ ...source, children: [] });
   if (source.type !== 'rect') return localizeGeometry(source);
   const { fill, ...props } = source;
@@ -70,7 +78,10 @@ export function applyBoardOperations(scene: Scene, ops: readonly unknown[]): Sce
     const op = structuredClone(input) as BoardOperation;
     if (op.op === 'set') {
       const target = op.id === null ? draft : getLayer(op.id).node;
-      validatePatch('type' in target ? target.type : 'scene', op.values);
+      validatePatch(target, op.values);
+      if ('type' in target && target.type === 'component' && op.values.height !== undefined && op.values.height !== target.height) {
+        throw new Error(`${target.component === 'select' ? 'Select' : 'Checkbox'} height is fixed after creation`);
+      }
       const { x, y, transform, ...values } = op.values;
       if ('type' in target && (x !== undefined || y !== undefined || transform !== undefined)) {
         const position = boardPosition(target);
@@ -87,6 +98,7 @@ export function applyBoardOperations(scene: Scene, ops: readonly unknown[]): Sce
         if (value === null) delete props[key];
         else props[key] = value;
       }
+      if ('type' in target && target.type === 'component') validateComponent(target);
       continue;
     }
     if (op.op === 'delete') {

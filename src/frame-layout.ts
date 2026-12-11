@@ -17,13 +17,15 @@ function stackFillDimension(child: SceneNode, stack: FrameLayout): Dimension | u
   return width >= height ? 'width' : 'height';
 }
 
-/** Stretch axis-aligned boxes without changing their local affine transform. */
+/** Stretch across the stack without changing the child's local affine transform. */
 function stackStretchDimension(child: SceneNode, stack: FrameLayout): Dimension | undefined {
-  if (stack.align !== 'stretch' || !isBoxNode(child)) return;
+  if (stack.align !== 'stretch' || (child.type !== 'component' && !isBoxNode(child))) return;
   const { a, b, c, d } = child.transform ?? IDENTITY;
   const horizontal = stack.direction === 'row';
   const negligible = (cross: number, main: number) => Math.abs(main) >= 1e-9 && Math.abs(cross) <= 1e-12 * Math.abs(main);
-  if (negligible(b, a) && negligible(c, d)) return horizontal ? 'height' : 'width';
+  const axesAligned = negligible(b, a) && negligible(c, d);
+  if (child.type === 'component') return !horizontal && axesAligned ? 'width' : undefined;
+  if (axesAligned) return horizontal ? 'height' : 'width';
   if (negligible(a, b) && negligible(d, c)) return horizontal ? 'width' : 'height';
 }
 

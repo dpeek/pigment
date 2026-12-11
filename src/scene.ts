@@ -4,6 +4,8 @@ import type { Paint, RectFill, SolidPaint } from './core/paint';
 import type { Stroke } from './core/stroke';
 import type { IconId } from './icons/index.ts';
 import type { FontFamilyId } from './font.ts';
+import type { SELECT_COMPONENT_VERSION, SelectComponentProps } from './select-component.ts';
+import type { CHECKBOX_COMPONENT_VERSION, CheckboxComponentProps } from './checkbox-component.ts';
 
 /** Offsets and blur are measured in the casting shape's local pixels. */
 export type DropShadow = {
@@ -119,7 +121,20 @@ export type FrameNode = BoxBounds & BoxAppearance & {
 };
 
 export type BoxNode = RectNode | FrameNode;
-export type SceneNode = BoxNode | TextNode | IconNode;
+export type SelectComponentNode = NodeBounds & {
+  type: 'component';
+  component: 'select';
+  version: typeof SELECT_COMPONENT_VERSION;
+  props: SelectComponentProps;
+};
+export type CheckboxComponentNode = NodeBounds & {
+  type: 'component';
+  component: 'checkbox';
+  version: typeof CHECKBOX_COMPONENT_VERSION;
+  props: CheckboxComponentProps;
+};
+export type ComponentNode = SelectComponentNode | CheckboxComponentNode;
+export type SceneNode = BoxNode | TextNode | IconNode | ComponentNode;
 
 export function isBoxNode(node: SceneNode | undefined): node is BoxNode {
   return node?.type === 'rect' || node?.type === 'frame';

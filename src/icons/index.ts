@@ -56,6 +56,9 @@ import { gripVerticalGraphic } from './grip-vertical';
 import { layersGraphic } from './layers';
 import { slidersHorizontalGraphic } from './sliders-horizontal';
 import { eyeGraphic } from './eye';
+import { botGraphic } from './bot';
+import { userRoundPenGraphic } from './user-round-pen';
+import { userSearchGraphic } from './user-search';
 import { isValidVectorGraphic } from '../core/path';
 import type { VectorGraphic } from '../core/path';
 import type { IconSource } from './types';
@@ -91,6 +94,7 @@ const sources = {
   share: path(shareGraphic), more: path(moreGraphic), home: path(homeGraphic), search: path(searchGraphic),
   'volume-2': path(volume2Graphic), 'grip-vertical': path(gripVerticalGraphic),
   layers: path(layersGraphic), 'sliders-horizontal': path(slidersHorizontalGraphic), eye: path(eyeGraphic),
+  bot: path(botGraphic), 'user-round-pen': path(userRoundPenGraphic), 'user-search': path(userSearchGraphic),
 };
 
 export const iconCatalog: Readonly<typeof sources> = sources;

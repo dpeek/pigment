@@ -1,5 +1,6 @@
 import { DEFAULT_CAMERA, MAX_ZOOM, MIN_ZOOM, panCamera, zoomCameraAt, type Camera } from '../core/camera.ts';
 import type { Point } from '../core/geometry.ts';
+import { nextZoomLevel } from '../core/zoom-motion.ts';
 import { initialSceneCamera } from '../editor/initial-camera.ts';
 import { mapNodes, resolveScene } from '../editor/scene-tree.ts';
 import { getSelectionBounds } from '../editor/selection.ts';
@@ -23,11 +24,11 @@ function boardBounds(scene: Scene) {
 
 /** The viewer only projects shared scenes. All input acts on this visitor's camera. */
 export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene, invalidate: () => void,
-  controls: ViewerControls, signal: AbortSignal) {
+  controls: ViewerControls | undefined, signal: AbortSignal, initialCamera?: Camera) {
   let source = initialScene;
   let scene = layoutScene(source);
   let bounds = boardBounds(scene);
-  let camera = fittedCamera();
+  let camera = initialCamera ?? fittedCamera();
   let pan: { id: number; start: Point; camera: Camera } | undefined;
 
   function fittedCamera(): Camera {
@@ -40,8 +41,10 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
     return Math.min(MIN_ZOOM, fittedCamera().zoom, camera.zoom);
   }
   function refresh(): void {
-    controls.zoomIn.disabled = camera.zoom >= MAX_ZOOM;
-    controls.zoomOut.disabled = camera.zoom <= minimumZoom();
+    if (controls) {
+      controls.zoomIn.disabled = camera.zoom >= MAX_ZOOM;
+      controls.zoomOut.disabled = camera.zoom <= minimumZoom();
+    }
     invalidate();
   }
   function setCamera(next: Camera): void {
@@ -53,8 +56,17 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
     return { x: (event.clientX - rect.left) * canvas.clientWidth / (rect.width || 1),
       y: (event.clientY - rect.top) * canvas.clientHeight / (rect.height || 1) };
   }
-  function zoom(factor: number, anchor = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }): void {
-    setCamera(zoomCameraAt(camera, anchor, camera.zoom * factor, minimumZoom()));
+  function setZoom(value: number, anchor = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }): void {
+    setCamera(zoomCameraAt(camera, anchor, value, minimumZoom()));
+  }
+  function zoom(factor: number, anchor?: Point): void {
+    setZoom(camera.zoom * factor, anchor);
+  }
+  function zoomIn(): void {
+    setZoom(controls ? camera.zoom * 1.5 : nextZoomLevel(camera.zoom, 1));
+  }
+  function zoomOut(): void {
+    setZoom(controls || camera.zoom <= MIN_ZOOM ? camera.zoom / 1.5 : nextZoomLevel(camera.zoom, -1));
   }
   function endPan(): void {
     if (!pan) return;
@@ -116,16 +128,16 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
       case 'ArrowRight': setCamera(panCamera(camera, { x: -step, y: 0 })); break;
       case 'ArrowUp': setCamera(panCamera(camera, { x: 0, y: step })); break;
       case 'ArrowDown': setCamera(panCamera(camera, { x: 0, y: -step })); break;
-      case '+': case '=': zoom(1.5); break;
-      case '-': zoom(1 / 1.5); break;
+      case '+': case '=': zoomIn(); break;
+      case '-': zoomOut(); break;
       case 'Home': setCamera(fittedCamera()); break;
       default: return;
     }
     event.preventDefault();
   }, events);
-  controls.zoomIn.addEventListener('click', () => zoom(1.5), events);
-  controls.zoomOut.addEventListener('click', () => zoom(1 / 1.5), events);
-  controls.fit.addEventListener('click', () => setCamera(fittedCamera()), events);
+  controls?.zoomIn.addEventListener('click', zoomIn, events);
+  controls?.zoomOut.addEventListener('click', zoomOut, events);
+  controls?.fit.addEventListener('click', () => setCamera(fittedCamera()), events);
 
   function applyBoardScene(next: Scene): void {
     source = next;
@@ -138,6 +150,10 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
   return {
     get scene() { return scene; },
     get camera() { return camera; },
+    get minZoom() { return minimumZoom(); },
+    zoomIn,
+    zoomOut,
+    resetZoom() { setZoom(DEFAULT_CAMERA.zoom); },
     applyBoardScene,
   };
 }

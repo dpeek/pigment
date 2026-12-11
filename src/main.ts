@@ -1,6 +1,6 @@
 import './style.css';
 import { connectBoard, openBoard, requestViewLink, subscribeBoardView } from './board/client';
-import { bindBoardShare } from './board/share';
+import { createBoardShareToolbar } from './board/share';
 import { createBoardImages, withImageBitmap } from './board/image-client';
 import { createBoardViewer } from './board/viewer';
 import { AFTERGLOW_COLLAPSED_FRAMES, AFTERGLOW_COVER_ID, EXAMPLE_SCENE_BOUNDS, scene } from './example-scene';
@@ -9,6 +9,8 @@ import { createBundledGlyphFonts } from './bundled-glyph-fonts';
 import { createLiquidGlassScene } from './liquid-glass-scene';
 import { createRenderer } from './renderer';
 import { createFrameClock } from './core/frame-clock';
+import type { Camera } from './core/camera';
+import type { Scene } from './scene';
 import { createMotion } from './core/motion';
 import { observeFrameInputs } from './app-invalidation';
 import { createEditor } from './editor/editor';
@@ -17,7 +19,7 @@ import { componentPageNames, type ComponentPage } from './screens/component-navi
 import { createThemePanel } from './ui/theme-panel';
 import { createThemeToolbar } from './ui/theme-toolbar';
 import { loadThemeOverrides } from './ui/theme-overrides';
-import { uiLayers, type UiOverlay } from './ui';
+import { uiLayers, type UiLayer, type UiOverlay } from './ui';
 import { createLabelShaper, drawGlyphLabels } from './ui/glyph-labels';
 import { setUiLabelShaper, shapeUiLabel } from './ui/text';
 import { createTooltipController } from './ui/tooltip';
@@ -50,6 +52,12 @@ function showError(error: unknown): void {
   const message = document.querySelector<HTMLParagraphElement>('#error')!;
   message.textContent = error instanceof Error ? error.message : String(error);
   message.hidden = false;
+}
+
+function showBoardStatus(output: HTMLOutputElement, message: string): void {
+  const visible = !!message && message !== 'Saved' && message !== 'Live' && message !== 'Connecting…';
+  output.hidden = !visible;
+  output.value = visible ? message : '';
 }
 
 async function start(): Promise<void> {
@@ -125,6 +133,26 @@ async function start(): Promise<void> {
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   observeFrameInputs(canvas, clock.invalidate, events.signal);
   const boardImages = board && createBoardImages(board, renderer, clock.invalidate, events.signal);
+  const viewerToolbar = document.querySelector<HTMLElement>('#viewer-controls')!;
+  async function createPlayback(initial: Scene, signal: AbortSignal, camera?: Camera) {
+    const { createBoardComponentPlayback } = await import('./board/component-playback');
+    signal.throwIfAborted();
+    const controls = createBoardComponentPlayback(canvas, clock.invalidate, signal);
+    const viewer = createBoardViewer(canvas, initial, clock.invalidate, camera ? undefined : {
+      zoomIn: document.querySelector<HTMLButtonElement>('#viewer-zoom-in')!,
+      zoomOut: document.querySelector<HTMLButtonElement>('#viewer-zoom-out')!,
+      fit: document.querySelector<HTMLButtonElement>('#viewer-fit')!,
+    }, signal, camera);
+    return {
+      viewer,
+      applyBoardScene: viewer.applyBoardScene,
+      render(composeOverlay?: (overlay: UiOverlay) => UiOverlay) {
+        const { overlay, playback } = controls.render(viewer.scene, viewer.camera);
+        renderer.render(viewer.scene, composeOverlay?.(overlay) ?? overlay, viewer.camera, undefined, playback);
+      },
+    };
+  }
+
   if (board?.access === 'view') {
     editorScreen.hidden = editorScreen.inert = true;
     navigationElement.hidden = true;
@@ -132,21 +160,16 @@ async function start(): Promise<void> {
     canvas.tabIndex = 0;
     canvas.setAttribute('aria-label', 'Read-only artboard');
     document.body.dataset.screen = 'viewer';
-    document.querySelector<HTMLElement>('#viewer-controls')!.hidden = false;
+    viewerToolbar.hidden = false;
     const status = document.querySelector<HTMLOutputElement>('#viewer-status')!;
-    status.hidden = false;
-    const viewer = createBoardViewer(canvas, board.scene, clock.invalidate, {
-      zoomIn: document.querySelector<HTMLButtonElement>('#viewer-zoom-in')!,
-      zoomOut: document.querySelector<HTMLButtonElement>('#viewer-zoom-out')!,
-      fit: document.querySelector<HTMLButtonElement>('#viewer-fit')!,
-    }, events.signal);
+    const viewer = await createPlayback(board.scene, events.signal);
     subscribeBoardView(board, (scene) => {
       boardImages?.hydrate(scene);
       viewer.applyBoardScene(scene);
     }, (message) => {
-      status.value = message === 'Live' ? 'Live view' : message;
+      showBoardStatus(status, message);
     }, events.signal);
-    drawWorkspace = () => renderer.render(viewer.scene, undefined, viewer.camera);
+    drawWorkspace = () => viewer.render();
     clock.invalidate();
     import.meta.hot?.dispose(() => { stop(); renderer.destroy(); });
     return;
@@ -157,6 +180,9 @@ async function start(): Promise<void> {
     await withImageBitmap(blob, signal, (bitmap) => renderer.registerImage(assetId, bitmap));
   }
   let session: ReturnType<typeof connectBoard> | undefined;
+  let preview: Awaited<ReturnType<typeof createPlayback>> | undefined;
+  let previewSession: AbortController | undefined;
+  let loadingPreview = false;
   const initialScene = board?.scene ?? (glassDemo ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight) : scene);
   const editor = createEditor(canvas, initialScene, {
     motion, clock,
@@ -164,6 +190,7 @@ async function start(): Promise<void> {
       boardImages?.hydrate(editor.scene);
       session?.commit(operations);
     } } : undefined,
+    preview: board ? { viewport: canvas, toggle: togglePreview, zoomControls: () => preview?.viewer } : undefined,
     importImage: boardImages?.importImage ?? (async (file, signal) => {
       const assetId = `image-${crypto.randomUUID()}`;
       await uploadImage(assetId, file, signal);
@@ -175,13 +202,45 @@ async function start(): Promise<void> {
   });
   const tooltips = createTooltipController(window, events.signal, motion);
 
-  function drawOverlay(overlay: UiOverlay, extra: UiOverlay[], timestamp: number) {
+  function drawOverlay(overlay: UiOverlay, extra: readonly UiLayer[], timestamp: number) {
     const layers = [...uiLayers(overlay), ...extra];
     const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
     clock.wakeAt(tooltips.nextDeadline);
     const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
     if (tooltip) layers.push(...uiLayers(tooltip));
     return { rectangles: [], labels: [], icons: [], layers: drawGlyphLabels(layers, shapeUiLabel), foreground: overlay.foreground };
+  }
+
+  async function togglePreview() {
+    if (loadingPreview) return;
+    if (previewSession) {
+      previewSession.abort();
+      previewSession = undefined;
+      preview = undefined;
+    } else {
+      const scope = new AbortController();
+      const signal = AbortSignal.any([scope.signal, events.signal]);
+      loadingPreview = true;
+      try {
+        preview = await createPlayback(editor.scene, signal, editor.camera);
+        previewSession = scope;
+      } catch (error) {
+        scope.abort();
+        if (!events.signal.aborted) showError(error);
+        return;
+      } finally {
+        loadingPreview = false;
+      }
+    }
+    const playing = !!preview;
+    editorScreen.hidden = editorScreen.inert = playing;
+    editor.setActive(!playing);
+    preview?.applyBoardScene(editor.scene);
+    if (playing) canvas.tabIndex = 0;
+    else canvas.removeAttribute('tabindex');
+    canvas.setAttribute('aria-label', playing ? 'Artboard preview' : 'WebGPU canvas');
+    document.body.dataset.screen = playing ? 'preview' : 'editor';
+    clock.invalidate();
   }
 
   if (board) {
@@ -195,16 +254,22 @@ async function start(): Promise<void> {
     document.title = 'Artboard · Pigment';
     activeScreen = 'editor';
     document.body.dataset.screen = activeScreen;
-    bindBoardShare(document.querySelector<HTMLElement>('#board-share')!, () => requestViewLink(board, events.signal), events.signal);
+    const share = createBoardShareToolbar(canvas, controls, () => requestViewLink(board, events.signal),
+      () => preview ? canvas : document.querySelector<HTMLElement>('#editor-surface')!, clock.invalidate, events.signal, motion);
     session = connectBoard(board, (scene) => {
       editor.applyBoardScene(scene);
       boardImages?.hydrate(editor.scene);
+      preview?.applyBoardScene(editor.scene);
     }, (message) => {
-      status.value = message;
+      showBoardStatus(status, message);
     }, events.signal);
     drawWorkspace = (timestamp) => {
+      if (preview) {
+        preview.render((overlay) => drawOverlay(overlay, [...uiLayers(editor.overlay), share.overlay], timestamp));
+        return;
+      }
       editor.updateMotion();
-      renderer.render(editor.scene, drawOverlay(editor.overlay, [], timestamp), editor.camera);
+      renderer.render(editor.scene, drawOverlay(editor.overlay, [share.overlay], timestamp), editor.camera);
     };
     clock.invalidate();
     import.meta.hot?.dispose(() => { stop(); editor.destroy(); renderer.destroy(); });

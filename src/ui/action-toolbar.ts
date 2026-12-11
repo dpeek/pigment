@@ -28,6 +28,7 @@ type Options<Action extends string> = {
   semanticGroups?: readonly HTMLElement[];
   activate: (action: Action) => void;
   defaultAction?: Action;
+  focusTarget?: () => HTMLElement | SVGSVGElement;
   motion?: Motion;
 };
 
@@ -59,7 +60,7 @@ export function createActionToolbar<Action extends string>(
   function focusDefault(): void {
     const fallback = options.defaultAction && options.buttons.get(options.defaultAction);
     const button = fallback && !fallback.disabled ? fallback : [...options.buttons.values()].find((item) => !item.disabled);
-    (button ?? surface).focus({ preventScroll: true });
+    (button ?? options.focusTarget?.() ?? surface).focus({ preventScroll: true });
   }
   function release(): void {
     const previous = pressed;
@@ -129,7 +130,7 @@ export function createActionToolbar<Action extends string>(
       }
       // Resume canvas shortcuts after a pointer click. Keyboard and assistive
       // activation keep focus in the toolbar so navigation can continue.
-      if (options.input === 'native' && event.detail > 0) surface.focus({ preventScroll: true });
+      if (options.input === 'native' && event.detail > 0) (options.focusTarget?.() ?? surface).focus({ preventScroll: true });
       const keepFocus = document.activeElement === button;
       activate(action);
       if (keepFocus) {

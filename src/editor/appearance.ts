@@ -30,12 +30,14 @@ function defaultColor(target: AppearanceTarget): Color {
 
 /** Return the retained paint, including while the target is disabled. */
 export function getPaint(node: SceneNode, target: AppearanceTarget): RectFill | undefined {
+  if (node.type === 'component') return;
   if (!isBoxNode(node)) return target === 'fill' ? node.fill : undefined;
   if (target === 'shadow') return node.dropShadow && { type: 'solid', color: node.dropShadow.color };
   return target === 'fill' ? node.fill : node.stroke?.paint;
 }
 
 export function isPaintEnabled(node: SceneNode, target: AppearanceTarget): boolean {
+  if (node.type === 'component') return false;
   if (!isBoxNode(node)) return target === 'fill' && node.fillEnabled !== false;
   if (target === 'shadow') return !!node.dropShadow && node.dropShadow.enabled !== false;
   return getPaint(node, target) !== undefined
@@ -135,7 +137,7 @@ export function setAppearance(node: RectNode, change: AppearanceChange): RectNod
 export function setAppearance(node: FrameNode, change: AppearanceChange): FrameNode;
 export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode;
 export function setAppearance(node: SceneNode, change: AppearanceChange): SceneNode {
-  if (!isValidAppearanceChange(change)) return node;
+  if (node.type === 'component' || !isValidAppearanceChange(change)) return node;
   if (!isBoxNode(node)) {
     if (!('target' in change) || change.target !== 'fill') return node;
     if (change.kind === 'enabled') return { ...node, fillEnabled: change.enabled };

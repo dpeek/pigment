@@ -71,6 +71,23 @@ test('board edits publish one operation batch for the complete interaction', t =
   assert.deepEqual(editor.scene, board());
 });
 
+test('inserting and configuring Select publishes distinct undoable component edits', t => {
+  const { editor, actions, batches, board } = boardEditor(t);
+  editor.insertSelect();
+  const inserted = editor.scene.children.at(-1);
+  assert.equal(inserted.type, 'component');
+  assert.equal(batches[0][0].node.component, 'select');
+  const props = { label: 'Size', options: [{ value: 's', label: 'Small' }], initialValue: 's' };
+  assert.throws(() => actions.setSelectProps(inserted.id, { ...props, initialValue: 'missing' }), /initial value/);
+  actions.setSelectProps(inserted.id, props);
+  assert.deepEqual(batches[1], [{ op: 'set', id: inserted.id, values: { props } }]);
+  assert.deepEqual(board().children.at(-1).props, props);
+  actions.undo();
+  assert.deepEqual(board().children.at(-1).props, inserted.props);
+  actions.redo();
+  assert.deepEqual(editor.scene.children.at(-1).props, props);
+});
+
 test('board undo and redo preserve remote property edits and skip superseded history', t => {
   const { editor, actions, batches, remote } = boardEditor(t);
   actions.renameLayer('card', 'Mine');

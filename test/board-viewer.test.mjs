@@ -8,7 +8,7 @@ const rect = (id, x, y, width, height) => ({ type: 'rect', id, x, y, width, heig
 function fire(target, type, fields) {
   target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), fields));
 }
-function setup(t, scene) {
+function setup(t, scene, initialCamera) {
   const controller = new AbortController();
   const originals = ['window', 'WheelEvent'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   globalThis.window = new EventTarget();
@@ -20,7 +20,7 @@ function setup(t, scene) {
     releasePointerCapture(id) { if (captures.delete(id)) fire(canvas, 'lostpointercapture', { pointerId: id }); } });
   const controls = { fit: new EventTarget(), zoomIn: new EventTarget(), zoomOut: new EventTarget() };
   let invalidations = 0;
-  const viewer = createBoardViewer(canvas, scene, () => invalidations++, controls, controller.signal);
+  const viewer = createBoardViewer(canvas, scene, () => invalidations++, initialCamera ? undefined : controls, controller.signal, initialCamera);
   function touch(type, id, x, y) {
     fire(canvas, type, { pointerId: id, pointerType: 'touch', isPrimary: id === 1,
       clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1 });
@@ -101,4 +101,18 @@ test('a live snapshot preserves the reader’s camera and the fit button frames 
   fire(controls.zoomOut, 'click');
   fire(canvas, 'keydown', { key: 'Home' });
   assert.equal(invalidations(), settled);
+});
+
+test('preview zoom uses editor increments and resets around the viewport center without changing the initial camera', t => {
+  const initialCamera = Object.freeze({ x: 80, y: 40, zoom: 1.25 });
+  const { viewer } = setup(t, board(), initialCamera);
+  const center = screenToWorld(initialCamera, { x: 500, y: 300 });
+  viewer.zoomIn();
+  assert.equal(viewer.camera.zoom, 1.5);
+  assertCentered(viewer.camera, center.x, center.y);
+  viewer.zoomOut();
+  assert.deepEqual(viewer.camera, initialCamera);
+  viewer.resetZoom();
+  assert.equal(viewer.camera.zoom, 1);
+  assertCentered(viewer.camera, center.x, center.y);
 });

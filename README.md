@@ -1,8 +1,9 @@
 # Pigment
 
-Open `/pigment/` to create an empty shared artboard. In **Share**, choose **Copy edit link**
-to invite someone to edit in Pigment or through the HTTP API. Choose **Copy view
-link** to show the live canvas. Both links work without accounts.
+Open `/pigment/` to create an empty shared artboard. Use **Copy edit link** in the
+top-left toolbar to invite someone to edit in Pigment or through the HTTP API.
+Use **Copy share link** to share a read-only view of the live canvas. The button
+briefly shows a check mark when the copy succeeds. Both links work without accounts.
 
 A view link opens the artwork fitted to the screen. Drag to pan, pinch to zoom,
 or use the zoom buttons. **Fit to content** frames the current artwork again.
@@ -18,7 +19,29 @@ The image bytes live in a private R2 bucket. The document stores the asset ID an
 placement. Each file can be up to 8 MiB, with 64 MiB of distinct uploads per board.
 Replacing a fill retains its previous image for duplicates and undo.
 
+### Artboard components
+
+Choose **Insert Select** in the bottom-left toolbar of a shared artboard. If a frame is
+selected, Pigment inserts the component inside it. Drag either side handle to resize its width. Select the layer to open its
+**Select** panel above Properties. Set its **Label**, **Placeholder**, **Selection**,
+icon visibility, and disabled state there. Each **Items** row
+has an icon picker, an editable label, and a delete button. The closed picker shows
+the icon, and the menu shows the icon names. Each edit is undoable. Text edits
+commit on Enter or blur.
+
+Use **Insert Checkbox** in the same toolbar to place a Checkbox. Its panel lets you edit
+**Label**, **Initially checked**, and **Disabled**. The board API supports both components
+and includes a batch example that inserts them together.
+
+Toggle the **Preview** eye beside **Snap** or open the board’s view link to try the controls.
+Choices made in playback belong to that viewing session. The authored defaults come
+back when you start another preview.
+
 ### Editing from an agent
+
+Use **Copy agent instructions** in the top-left toolbar, paste the prompt into
+your agent’s chat, and add what you’d like to build or change. The prompt links
+to this artboard’s editing guide.
 
 The artboard advertises its agent guide through a `rel="help"` HTTP link and
 HTML metadata. The JSON response includes `agentGuideUrl`. You can also append
@@ -51,6 +74,21 @@ Send a new request ID for each batch. Reuse it for a retry. An optional
 revision returns HTTP 409. Use `set` to change fields, including a layer’s
 position or fill, `move` for parenting and sibling order, and `delete` to remove
 a layer. All edits in a batch commit together.
+
+To insert a Select from an agent, use a `create` operation with a node like this.
+The schema also includes this component. To change its configuration, use `set`
+with the complete `values.props` object.
+
+```json
+{
+  "id": "size", "type": "component", "component": "select", "version": 1,
+  "x": 24, "y": 24, "width": 160, "height": 32,
+  "props": {
+    "label": "Size", "initialValue": "s",
+    "options": [{ "value": "s", "label": "Small" }, { "value": "m", "label": "Medium" }]
+  }
+}
+```
 
 To upload an image, POST its raw bytes to the edit link's `assetsUrl`. This example uploads `cover.png`.
 
@@ -324,17 +362,11 @@ Button, Select, and Numeric Field share a focus glow in the theme’s accent col
 Their **Focus** examples show the same glow. Accordion uses a 2px inset accent ring
 for keyboard focus.
 
-**Select** (`#components/select`) compares text-only fields and fields with icons
-in their Default, Hover, Focus, and Disabled states. Both variants use the same
-label size as a Medium button. Without an explicit width, the field fits its selected
-value or placeholder. The menu fits its widest option, including icons and the checkmark
-slot, up to the available viewport width. The field and its menu options share padding and
-icon-to-label gap settings. The same gap separates the label
-from the trailing chevron or checkmark. Inspector and comparison-axis selects
-resolve these ratios against their compact label size. Open an enabled field
-and use the arrow keys to move the highlight. The checkmark identifies the selected
-option. Enter applies the highlighted choice across the grid and Escape dismisses
-the menu.
+**Select** (`#components/select`) shows one live field with controls for icons
+and disabled state. The field fits its selected value or placeholder. The menu
+fits its widest option, including icons and the checkmark slot, up to the
+available viewport width. Open the field and use the arrow keys or type to move
+the highlight. Enter applies the highlighted choice and Escape dismisses it.
 
 **Accordion** (`#components/accordion`) previews the disclosure control used in the
 theme inspector. Click a header or focus it and press Enter or Space to toggle
@@ -733,6 +765,7 @@ keeps free-positioned children at the same offset from the frame’s top-left.
 In **Properties → Layout**, choose **Row** or **Column** to arrange its children.
 Set the gap, horizontal and vertical padding, and cross-axis alignment. Use
 **Stretch** to size axis-aligned child rectangles and frames across the stack.
+In a column, it also stretches Select and Checkbox to the width inside the frame’s padding.
 Those layers can also share the remaining space along the stack with **Fill remaining space**.
 Reorder stacked children in Layers. The bottom layer comes first in the stack.
 Choose **Free** to edit child positions independently from their current positions.

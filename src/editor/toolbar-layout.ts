@@ -12,7 +12,9 @@ export { containsPoint } from '../ui/action-toolbar-layout.ts';
 const TOOL_SHORTCUTS = { select: 'V', rectangle: 'R', text: 'T', icon: 'I' } as const;
 export type EditorTool = keyof typeof TOOL_SHORTCUTS;
 const TOOLS = Object.keys(TOOL_SHORTCUTS) as EditorTool[];
-export type ToolbarAction = EditorTool | OrderingAction | 'snap' | 'frameSelection' | 'unframeSelection' | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
+export const MODE_ACTIONS = [...TOOLS, 'insertSelect', 'insertCheckbox', 'snap', 'preview'] as const;
+export type ToolbarAction = typeof MODE_ACTIONS[number] | OrderingAction | 'frameSelection' | 'unframeSelection'
+  | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
 export type EditorSidebarBounds = {
   layersViewport: Rect;
@@ -29,11 +31,15 @@ export type ToolbarAvailability = {
   canUnframeSelection?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
+  canInsertComponents?: boolean;
+  canPreview?: boolean;
   ordering?: Partial<Record<OrderingAction, boolean>>;
   tool?: EditorTool;
 };
 
 export function toolbarActionAvailable(action: ToolbarAction, state: ToolbarAvailability): boolean {
+  if (action === 'insertSelect' || action === 'insertCheckbox') return !!state.canInsertComponents;
+  if (action === 'preview') return !!state.canPreview;
   if (isOrderingAction(action)) return !!state.hasSelection && (!state.tool || state.tool === 'select') && state.ordering?.[action] === true;
   if (action === 'frameSelection') return !!state.hasSelection && !!state.canFrameSelection;
   if (action === 'unframeSelection') return !!state.hasSelection && !!state.canUnframeSelection;
@@ -45,6 +51,7 @@ export function toolbarActionAvailable(action: ToolbarAction, state: ToolbarAvai
 
 /** Modes stay bottom left; available selection and history actions stay bottom right. */
 export function layoutToolbar(viewportWidth: number, viewportHeight: number, state: ToolbarAvailability = {}): ToolbarLayout {
+  const modesActions = MODE_ACTIONS.filter((action) => toolbarActionAvailable(action, state));
   const selection = (['frameSelection', 'unframeSelection', 'duplicate', 'delete'] as const)
     .filter((action) => toolbarActionAvailable(action, state));
   const history = (['undo', 'redo', 'reset'] as const).filter((action) => toolbarActionAvailable(action, state));
@@ -56,7 +63,7 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
   ];
   const compact = isCompactAccordionViewport(viewportWidth);
   const { toolbar, panelViewport: right, navigation, toolbarFrame, zoomBounds } = layoutEditorActionToolbars(
-    viewportWidth, viewportHeight, [{ actions: [...TOOLS, 'snap'], gapBefore: 0 }], actions);
+    viewportWidth, viewportHeight, [{ actions: modesActions, gapBefore: 0 }], actions);
   const [modes, actionPanel] = toolbar.panels;
   const gap = EDITOR_PANEL_GAP;
   const header = accordionHeaderHeight(inspectorLabelStyle) + 2 * ACCORDION_PANEL_INSET;
@@ -86,12 +93,16 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
 
 const LABELS: Record<ToolbarAction, string> = {
   ...LAYER_ORDER_LABELS,
-  select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon', snap: 'Snap to shapes',
+  select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon',
+  insertSelect: 'Insert Select', insertCheckbox: 'Insert Checkbox', snap: 'Snap to shapes', preview: 'Preview',
   frameSelection: 'Frame selection', unframeSelection: 'Unframe selection', duplicate: 'Duplicate selection', delete: 'Delete',
   undo: 'Undo', redo: 'Redo', reset: 'Reset',
 };
 
 export function toolbarIcon(action: ToolbarAction): IconId {
+  if (action === 'preview') return 'eye';
+  if (action === 'insertSelect') return 'chevrons-up-down';
+  if (action === 'insertCheckbox') return 'check';
   return action === 'icon' ? 'icons' : action === 'frameSelection' ? 'frame'
     : action === 'unframeSelection' ? 'unframe' : action;
 }

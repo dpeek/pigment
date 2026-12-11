@@ -30,6 +30,8 @@ export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: str
       <li>Send a POST to the outline's <code>operationsUrl</code> with <code>Content-Type: application/json</code> and a body containing a unique <code>requestId</code>, the revision you read as <code>baseRevision</code>, and an <code>operations</code> array. The batch applies atomically.</li>
       <li>Reuse the same request ID when retrying an identical batch. If the revision changed, reload the outline or scene and prepare a fresh batch.</li>
     </ol>
+    <p>To insert a Select, create a component layer with <code>component: "select"</code>, <code>version: 1</code>, and <code>props</code> containing a label and options. Use a height of 32. Resize the Select through its <code>width</code> field. Set the layer’s <code>props</code> to replace its configuration. The batch schema includes a complete example.</p>
+    <p>To insert a Checkbox, create a component layer with <code>component: "checkbox"</code>, <code>version: 1</code>, and <code>props</code> containing a label. Set <code>initialChecked</code> or <code>disabled</code> to true to change the default. Edit its width and use a height of 32 when creating it. The batch schema shows a form with both components.</p>
     <h2>Use an image fill</h2>
     <ol>
       <li>POST the image file as the raw request body to <code>assetsUrl</code>. Set <code>Content-Type</code> to <code>image/png</code>, <code>image/jpeg</code>, or <code>image/webp</code>. Each file can be up to 8 MiB. The board can hold 64 MiB of distinct uploads.</li>

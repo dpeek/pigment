@@ -21,7 +21,8 @@ export function isFrameLayoutProperty(property: NodeProperty): property is Frame
   return property === 'gap' || property === 'paddingX' || property === 'paddingY';
 }
 
-export function isStackPropertyLocked(stack: StackChildGeometry | undefined, property: NodeProperty): boolean {
+export function isNodePropertyLocked(node: SceneNode, property: NodeProperty, stack?: StackChildGeometry): boolean {
+  if (node.type === 'component' && property === 'height') return true;
   return !!stack && (property === 'x' || property === 'y' || property === stack.fillDimension || property === stack.stretchDimension);
 }
 

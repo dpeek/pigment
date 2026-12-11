@@ -12,16 +12,17 @@
     <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
     <div id="board-header" hidden>
       <div id="board-controls" hidden>
-        <div id="board-share">
-          <button type="button" id="share-board" aria-expanded="false" aria-controls="share-options">Share</button>
-          <div id="share-options" role="group" aria-label="Sharing options" hidden>
-            <button type="button" id="copy-view-link">Copy view link</button>
-            <button type="button" id="copy-edit-link">Copy edit link</button>
-            <input id="share-link" aria-label="Link to copy" readonly hidden />
-            <output id="share-message" aria-live="polite"></output>
-          </div>
+        <div id="board-share" role="toolbar" aria-label="Share artboard">
+          <button type="button" id="copy-view-link" hidden disabled>Copy share link</button>
+          <button type="button" id="copy-edit-link" hidden disabled>Copy edit link</button>
+          <button type="button" id="copy-agent-instructions" hidden disabled>Copy agent instructions</button>
         </div>
-        <output id="board-status" aria-label="Save status" aria-live="polite"></output>
+        <div id="share-fallback" role="group" aria-label="Copy manually" hidden>
+          <span id="share-message"></span>
+          <textarea id="share-copy-text" aria-label="Text to copy" readonly hidden></textarea>
+        </div>
+        <output id="share-feedback" class="visually-hidden" aria-live="polite"></output>
+        <output id="board-status" aria-label="Save status" aria-live="polite" hidden></output>
       </div>
       <output id="viewer-status" aria-label="Viewer connection" aria-live="polite" hidden>Connecting…</output>
     </div>
@@ -35,13 +36,6 @@
     <nav id="screen-navigation" aria-label="Workspace"></nav>
     <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
     <div id="editor-surface" aria-label="Scene editor" role="group" tabindex="0"></div>
-    <div id="editor-toolbar" role="toolbar" aria-label="Editor modes">
-      <button id="editor-select-tool" type="button" aria-pressed="true" hidden disabled>Select</button>
-      <button id="editor-rectangle-tool" type="button" aria-pressed="false" hidden disabled>Rectangle</button>
-      <button id="editor-text-tool" type="button" aria-pressed="false" aria-keyshortcuts="T" hidden disabled>Text</button>
-      <button id="editor-icon-tool" type="button" aria-pressed="false" aria-keyshortcuts="I" hidden disabled>Icon</button>
-      <button id="editor-snap" type="button" aria-pressed="true" hidden disabled>Snap to shapes</button>
-    </div>
     <div id="editor-selection-toolbar" role="toolbar" aria-label="Selection actions and history">
       <button id="editor-frame-selection" type="button" hidden disabled>Frame selection</button>
       <button id="editor-unframe-selection" type="button" hidden disabled>Unframe selection</button>
@@ -60,6 +54,16 @@
     </aside>
     <aside id="editor-properties" aria-label="Editor properties" hidden></aside>
     </section>
+    <div id="editor-toolbar" role="toolbar" aria-label="Editor modes" hidden>
+      <button id="editor-select-tool" type="button" aria-pressed="true" hidden disabled>Select</button>
+      <button id="editor-rectangle-tool" type="button" aria-pressed="false" hidden disabled>Rectangle</button>
+      <button id="editor-text-tool" type="button" aria-pressed="false" aria-keyshortcuts="T" hidden disabled>Text</button>
+      <button id="editor-icon-tool" type="button" aria-pressed="false" aria-keyshortcuts="I" hidden disabled>Icon</button>
+      <button id="editor-insert-select" type="button" hidden disabled>Insert Select</button>
+      <button id="editor-insert-checkbox" type="button" hidden disabled>Insert Checkbox</button>
+      <button id="editor-snap" type="button" aria-pressed="true" hidden disabled>Snap to shapes</button>
+      <button id="editor-preview" type="button" aria-pressed="false" hidden disabled>Preview</button>
+    </div>
     <section id="icon-catalog-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <section id="icon-editor-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
     <section id="components-screen" role="tabpanel" aria-labelledby="screen-components" tabindex="0" hidden inert></section>

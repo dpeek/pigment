@@ -67,7 +67,7 @@ test('edit and view links share durable board updates and enforce role-specific 
     expect(create.headers.get('location')).toBe(url);
     const editJson = await fetch(origin + url);
     const snapshot = await editJson.json();
-    expect(snapshot.schemaVersion).toBe(2);
+    expect(snapshot.schemaVersion).toBe(3);
     expect(snapshot.access).toBe('edit');
     expect(snapshot.layers).toEqual([]);
     expect(snapshot.schemaUrl).toBe('/pigment/api/boards/schema');
@@ -166,6 +166,52 @@ test('edit and view links share durable board updates and enforce role-specific 
     expect((await (await fetch(origin + snapshot.sceneUrl)).json()).scene.children).toEqual([]);
   } finally {
     await disconnect();
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 15000);
+
+test('an agent-authored Select and Checkbox form survives a board restart', async () => {
+  const config = await workerConfig();
+  const directory = await mkdtemp(join(tmpdir(), 'pigment-select-board-'));
+  const start = () => new Miniflare({ resourcePersistencePath: directory, workers: [{ config, dev: {} }] });
+  let runtime = start();
+  let { origin } = await runtime.ready;
+  const post = (path, body) => fetch(origin + path, { method: 'POST', body: body && JSON.stringify(body) });
+  const props = { label: 'Size', options: [{ value: 'small', label: 'Small' }, { value: 'large', label: 'Large' }], initialValue: 'small' };
+  const node = { id: 'size', type: 'component', component: 'select', version: 1, x: 16, y: 24, width: 160, height: 32, props };
+  const checkbox = { id: 'notifications', type: 'component', component: 'checkbox', version: 1,
+    x: 16, y: 68, width: 160, height: 32, props: { label: 'Send notifications', initialChecked: false } };
+  try {
+    const { url } = await (await post('/pigment/api/boards')).json();
+    const { operationsUrl, sceneUrl } = await (await fetch(origin + url)).json();
+    expect((await post(operationsUrl, { requestId: 'insert', operations: [node, checkbox].map((node) => ({
+      op: 'create', parentId: null, node,
+    })) })).status).toBe(200);
+    const invalid = { ...props, initialValue: 'missing' };
+    expect((await post(operationsUrl, { requestId: 'bad', operations: [{ op: 'set', id: 'size', values: { props: invalid } }] })).status).toBe(422);
+    expect((await post(operationsUrl, { requestId: 'resize-height',
+      operations: [{ op: 'set', id: 'size', values: { height: 72 } }],
+    })).status).toBe(422);
+    expect((await post(operationsUrl, { requestId: 'wrong-props',
+      operations: [{ op: 'set', id: checkbox.id, values: { props } }],
+    })).status).toBe(422);
+    const updated = { ...props, initialValue: 'large', showIcons: false };
+    const checked = { label: 'Send updates', initialChecked: true };
+    expect((await post(operationsUrl, { requestId: 'choose', baseRevision: 1,
+      operations: [{ op: 'set', id: 'size', values: { width: 200, props: updated } },
+        { op: 'set', id: checkbox.id, values: { props: checked } }],
+    })).status).toBe(200);
+    await runtime.dispose();
+    runtime = start();
+    ({ origin } = await runtime.ready);
+    expect(await (await fetch(origin + url)).json()).toMatchObject({ revision: 2,
+      layers: [{ id: 'size', type: 'component', component: 'select', version: 1 },
+        { id: checkbox.id, type: 'component', component: 'checkbox', version: 1 }],
+    });
+    expect((await (await fetch(origin + sceneUrl)).json()).scene.children)
+      .toEqual([{ ...node, width: 200, props: updated }, { ...checkbox, props: checked }]);
+  } finally {
     await runtime.dispose();
     await rm(directory, { recursive: true, force: true });
   }

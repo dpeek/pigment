@@ -9,6 +9,7 @@ export function normalizeLayerName(name: string): string | undefined {
 export function layerName(node: SceneNode): string {
   const custom = node.name === undefined ? undefined : normalizeLayerName(node.name);
   if (custom !== undefined) return custom;
+  if (node.type === 'component') return node.props.label;
   if (node.type === 'icon') return node.iconId;
   if (node.type === 'text') {
     const firstLine = node.text.slice(0, 80).trim().split(/\r?\n/, 1)[0];

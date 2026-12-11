@@ -16,7 +16,7 @@ type CheckboxProps = {
   shapeLabel?: ShapeLabel;
 };
 
-type CheckboxState = {
+export type CheckboxState = {
   checked: boolean | 'mixed';
   hovered?: boolean;
   pressed?: boolean;

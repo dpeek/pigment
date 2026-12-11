@@ -374,77 +374,79 @@ test('typography still accepts wheel and touch scrolling only in the preview', (
   assert.equal(surface.hasPointerCapture(7), false);
 });
 
-test('Select compares two real field variants across four states with a single shared selection', (t) => {
+test('Select configures one mounted field and keeps its committed selection across pages', (t) => {
   const { screen, surface, find } = setup(t);
   screen.setPage('select');
-  const grid = find('select-matrix-scroll');
-  const combos = named(grid, 'button').filter((item) => item.getAttribute('role') === 'combobox');
-  assert.equal(combos.length, 8);
-  assert.deepEqual(named(grid, 'th').filter((cell) => cell.scope === 'row').map((cell) => cell.textContent),
-    ['Default', 'Hover', 'Focus', 'Disabled']);
-  const id = (variant, state) => 'select-sample-' + variant + '-' + state;
-  const text = find(id('text', 'default')), withIcon = find(id('icon-text', 'hover'));
-  const textBefore = paintedRect(screen, text.id), iconBefore = paintedRect(screen, withIcon.id);
-  assert.ok(iconBefore.width > textBefore.width, 'only the icon variant reserves a leading icon slot');
-  assert.equal(paintedRect(screen, text.id).fill.color, themeColor('field-background'));
-  assert.equal(paintedRect(screen, withIcon.id).fill.color, themeColor('hover'));
-  const focusLayer = screen.overlay.layers.find((layer) => layer.rectangles[0]?.id === id('text', 'focus'));
-  const focusRect = focusLayer.rectangles[0];
-  assert.equal(focusRect.shadow, 'focus');
-  assert.ok(focusLayer.clip.x < focusRect.x && focusLayer.clip.x + focusLayer.clip.width > focusRect.x + focusRect.width,
-    'the preview leaves room for the halo beyond the field edges');
-  const fieldIcons = (field) => screen.overlay.layers.find((layer) => layer.rectangles[0]?.id === field.id).icons;
-  assert.equal(fieldIcons(text).length, 1);
-  assert.equal(fieldIcons(withIcon).length, 2);
-  assert.ok(combos.every((trigger) => trigger.value === 'rectangle'));
-  const disabled = find(id('icon-text', 'disabled'));
-  disabled.dispatchEvent(event('click'));
-  assert.equal(disabled.disabled, true);
-  assert.equal(disabled.getAttribute('aria-expanded'), 'false');
+  const preview = find('select-preview-scroll');
+  const field = find('select-sample');
+  const icons = find('select-preview-icons');
+  const disabled = find('select-preview-disabled');
+  const paint = () => screen.overlay.layers.find((layer) => layer.rectangles[0]?.id === field.id);
+  const popup = () => paintedRect(screen, field.id + '-select-popup');
+  const change = (input, checked) => {
+    input.checked = checked;
+    input.dispatchEvent(event('change'));
+  };
 
-  text.focus(); key('Enter'); key('ArrowDown');
-  assert.equal(text.getAttribute('aria-expanded'), 'true');
-  assert.equal(find(text.getAttribute('aria-activedescendant')).textContent, 'Frame');
-  assert.equal(find(text.id + '-option-0').getAttribute('aria-selected'), 'true');
-  assert.ok(combos.every((trigger) => trigger.value === 'rectangle'));
+  assert.deepEqual(named(preview, 'button').filter((item) => item.getAttribute('role') === 'combobox'), [field]);
+  assert.equal(field.value, 'rectangle');
+  assert.equal(icons.checked, true);
+  assert.equal(disabled.checked, false);
+  assert.equal(paint().icons.length, 2);
+
+  field.focus(); key('f');
+  assert.equal(field.getAttribute('aria-expanded'), 'true');
+  assert.equal(find(field.getAttribute('aria-activedescendant')).textContent, 'Frame');
+  assert.equal(field.value, 'rectangle');
   key('Escape');
-  assert.equal(text.getAttribute('aria-expanded'), 'false');
-  pressAndRelease(surface, center(paintedRect(screen, withIcon.id)));
-  pressAndRelease(surface, center(paintedRect(screen, withIcon.id + '-row-1')));
-  assert.ok(combos.every((trigger) => trigger.value === 'frame'));
-  for (const [field, before] of [[text, textBefore], [withIcon, iconBefore]]) {
-    const after = paintedRect(screen, field.id);
-    assert.ok(after.width < before.width, 'Frame is narrower than Rectangle');
-    assert.equal(after.x + after.width / 2, before.x + before.width / 2, 'the field stays centered in its column');
-  }
-  pressAndRelease(surface, { clientX: textBefore.x + 1, clientY: center(textBefore).clientY });
-  assert.equal(text.getAttribute('aria-expanded'), 'false', 'the previous wider hit target is gone');
-  text.focus(); key('Enter');
-  withIcon.dispatchEvent(event('click', { detail: 0 }));
-  assert.deepEqual(combos.filter((trigger) => trigger.getAttribute('aria-expanded') === 'true'), [withIcon]);
+  assert.equal(popup(), undefined);
+  key('Enter'); key('ArrowDown'); key('Enter');
+  assert.equal(field.value, 'frame');
+  field.blur();
+
+  const initial = paint().rectangles[0];
+  change(icons, false);
+  assert.equal(find(field.id), field);
+  assert.equal(field.value, 'frame');
+  assert.equal(paint().icons.length, 1);
+  assert.ok(paint().rectangles[0].width < initial.width);
+
+  pressAndRelease(surface, center(paint().rectangles[0]));
+  assert.ok(popup());
+  change(disabled, true);
+  assert.equal(field.disabled, true);
+  assert.equal(popup(), undefined);
+  pressAndRelease(surface, center(paint().rectangles[0]));
+  assert.equal(popup(), undefined);
+
+  change(disabled, false);
+  pressAndRelease(surface, center(paint().rectangles[0]));
+  pressAndRelease(surface, center(paintedRect(screen, field.id + '-row-2')));
+  assert.equal(field.value, 'text');
+  field.focus(); key('f');
+  assert.equal(field.getAttribute('aria-expanded'), 'true');
   screen.setPage('button');
   assert.equal(document.activeElement, surface);
-  assert.equal(withIcon.getAttribute('aria-expanded'), 'false');
-  assert.equal(grid.hidden, true);
+  assert.equal(field.getAttribute('aria-expanded'), 'false');
   screen.setPage('select');
-  assert.equal(text.value, 'frame');
+  assert.equal(field.value, 'text');
+  assert.equal(icons.checked, false);
+  field.focus(); key('Enter');
+  assert.equal(find(field.getAttribute('aria-activedescendant')).textContent, 'Text');
 });
 
-test('Select keyboard focus reveals the clipped variant and closes its menu when it scrolls away', (t) => {
+test('Select reveals the sample when keyboard focus reaches it in a short viewport', (t) => {
   const { screen, surface, find } = setup(t);
-  surface.clientWidth = 320; surface.clientHeight = 300;
+  surface.clientWidth = 320; surface.clientHeight = 220;
   screen.setPage('select');
-  const grid = find('select-matrix-scroll');
-  const field = find('select-sample-icon-text-focus');
+  const scroller = find('select-preview-scroll');
+  const field = find('select-sample');
   field.focus(); key('Enter');
-  assert.ok(grid.scrollLeft > 0 && grid.scrollTop > 0);
+  assert.ok(scroller.scrollTop > 0);
   const menu = paintedRect(screen, field.id + '-select-popup');
   const viewport = screen.overlay.clip;
   assert.ok(menu.x >= viewport.x && menu.x + menu.width <= viewport.x + viewport.width);
   assert.ok(menu.y >= viewport.y && menu.y + menu.height <= viewport.y + viewport.height);
-  grid.scrollLeft = grid.scrollTop = 0;
-  screen.overlay;
-  assert.equal(field.getAttribute('aria-expanded'), 'false');
 });
 
 test('Numeric Field compares three value formats across five states without focusing an editor', (t) => {
@@ -680,7 +682,7 @@ test('Accordion preview headers and text share the panel inset as padding, font 
 test('the live Select preview remeasures its padding and icon gaps and matches the medium icon button height', (t) => {
   const { screen, surface } = setup(t);
   surface.clientWidth = 1440; // Keep both specimen columns visible at the largest type size.
-  const field = () => paintedRect(screen, 'select-sample-icon-text-default');
+  const field = () => paintedRect(screen, 'select-sample');
   screen.setPage('select');
   const initial = field();
   updateMetric('controlPaddingXEm', 1.5);
@@ -806,7 +808,7 @@ test('Select V2 expands around the selected label and shows it once in list orde
   trigger.dispatchEvent(event('click'));
   screen.setPage('select');
   assert.equal(document.activeElement, surface);
-  assert.ok(paintedRect(screen, 'select-sample-text-default'));
+  assert.ok(paintedRect(screen, 'select-sample'));
   screen.setPage('select-v2');
   assert.equal(highlight().height, closed.height);
   assert.equal(trigger.textContent, 'Medium');
