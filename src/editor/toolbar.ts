@@ -12,7 +12,8 @@ import { isOrderingAction, LAYER_ORDER_ACTIONS } from './ordering';
 
 const BUTTON_IDS: Record<ToolbarAction, string> = {
   select: 'editor-select-tool', rectangle: 'editor-rectangle-tool', text: 'editor-text-tool', icon: 'editor-icon-tool',
-  insertSelect: 'editor-insert-select', insertCheckbox: 'editor-insert-checkbox', snap: 'editor-snap', preview: 'editor-preview',
+  insertSelect: 'editor-insert-select', insertCheckbox: 'editor-insert-checkbox', insertTextInput: 'editor-insert-text-input',
+  snap: 'editor-snap', preview: 'editor-preview',
   frameSelection: 'editor-frame-selection', unframeSelection: 'editor-unframe-selection',
   duplicate: 'editor-duplicate', delete: 'editor-delete',
   'send-to-back': 'editor-send-to-back', 'send-backward': 'editor-send-backward',
@@ -48,7 +49,7 @@ export function createToolbar(surface: HTMLElement, actions: EditorActions, opti
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const buttons = new Map((Object.keys(BUTTON_IDS) as ToolbarAction[])
     .filter((action) => action !== 'preview' || availability.canPreview)
-    .filter((action) => action !== 'insertSelect' && action !== 'insertCheckbox' || availability.canInsertComponents)
+    .filter((action) => !action.startsWith('insert') || availability.canInsertComponents)
     .map((action) => [action, document.getElementById(BUTTON_IDS[action]) as HTMLButtonElement]));
   buttons.get('duplicate')!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+D`);
   buttons.get('unframeSelection')!.setAttribute('aria-keyshortcuts', `${apple ? 'Meta' : 'Control'}+Shift+G`);

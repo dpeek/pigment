@@ -1,6 +1,7 @@
 import { localizeGeometry, type LinearTransform, type RectNode, type Scene, type SceneNode } from '../scene.ts';
 import { validateSelectComponentProps } from '../select-component.ts';
 import { validateCheckboxComponentProps } from '../checkbox-component.ts';
+import { validateTextInputComponentProps } from '../text-input-component.ts';
 import { validateOperation, validatePatch } from './operation-schema.ts';
 import { boardLayer, boardPosition, type BoardNode } from './scene.ts';
 export { BOARD_SCHEMA_VERSION, boardOperationSchema } from './operation-schema.ts';
@@ -35,7 +36,8 @@ function indexScene(scene: Scene): Map<string, Layer> {
 
 function validateComponent(node: Extract<BoardNode | SceneNode, { type: 'component' }>): void {
   if (node.component === 'select') validateSelectComponentProps(node.props);
-  else validateCheckboxComponentProps(node.props);
+  else if (node.component === 'checkbox') validateCheckboxComponentProps(node.props);
+  else validateTextInputComponentProps(node.props);
 }
 
 function materialize(source: BoardNode | NewRect): SceneNode {
@@ -80,7 +82,7 @@ export function applyBoardOperations(scene: Scene, ops: readonly unknown[]): Sce
       const target = op.id === null ? draft : getLayer(op.id).node;
       validatePatch(target, op.values);
       if ('type' in target && target.type === 'component' && op.values.height !== undefined && op.values.height !== target.height) {
-        throw new Error(`${target.component === 'select' ? 'Select' : 'Checkbox'} height is fixed after creation`);
+        throw new Error('Component height is fixed after creation');
       }
       const { x, y, transform, ...values } = op.values;
       if ('type' in target && (x !== undefined || y !== undefined || transform !== undefined)) {

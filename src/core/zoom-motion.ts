@@ -4,7 +4,11 @@ import type { Motion, ScalarTransition } from './motion.ts';
 
 const ZOOM_STEPS = [MIN_ZOOM, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, MAX_ZOOM];
 const ZOOM_DURATION_MS = 180;
-type Animation = { from: Camera; anchor: Point; target: number; transition: ScalarTransition };
+type Animation = { from: Camera; target: Camera; transition: ScalarTransition };
+
+function sameCamera(a: Camera, b: Camera): boolean {
+  return a.x === b.x && a.y === b.y && a.zoom === b.zoom;
+}
 
 /** Step from either the current magnification or an animation's pending destination. */
 export function nextZoomLevel(zoom: number, direction: 1 | -1): number {
@@ -22,29 +26,34 @@ export function createZoomMotion(motion?: Motion) {
     animation = undefined;
   }
 
+  function toCamera(camera: Camera, target: Camera): Camera {
+    if (sameCamera(target, animation?.target ?? camera)) return camera;
+    stop();
+    if (sameCamera(target, camera)) return camera;
+    if (!motion || motion.reducedMotion) return target;
+    const transition = motion.scalar(0);
+    animation = { from: { ...camera }, target: { ...target }, transition };
+    transition.to(1, ZOOM_DURATION_MS);
+    return camera;
+  }
+
   return {
-    targetZoom(fallback: number): number { return animation?.target ?? fallback; },
+    targetZoom(fallback: number): number { return animation?.target.zoom ?? fallback; },
     /** Animated changes start at the displayed camera; direct changes return their destination. */
     to(camera: Camera, anchor: Point, target: number): Camera {
       const destination = zoomCameraAt(camera, anchor, target);
-      const zoom = destination.zoom;
-      if (zoom === (animation?.target ?? camera.zoom)) return camera;
-      if (!motion || motion.reducedMotion) {
-        stop();
-        return destination;
-      }
-      const transition = animation?.transition ?? motion.scalar(camera.zoom);
-      animation = { from: { ...camera }, anchor: { ...anchor }, target: zoom, transition };
-      transition.to(zoom, ZOOM_DURATION_MS);
-      return camera;
+      return destination.zoom === (animation?.target.zoom ?? camera.zoom) ? camera : toCamera(camera, destination);
     },
+    toCamera,
     /** Read after the shared Motion sample. The exact final camera is returned once. */
     sample(): Camera | undefined {
-      const current = animation;
-      if (!current) return;
-      const zoom = current.transition.value;
-      if (zoom === current.target) stop();
-      return zoomCameraAt(current.from, current.anchor, zoom);
+      if (!animation) return;
+      const { from, target, transition } = animation;
+      const t = transition.value;
+      if (t === 1) { stop(); return target; }
+      // Offset and zoom follow the same interpolation, keeping a fixed screen anchor fixed.
+      return { x: from.x + (target.x - from.x) * t, y: from.y + (target.y - from.y) * t,
+        zoom: from.zoom + (target.zoom - from.zoom) * t };
     },
     stop,
     destroy: stop,

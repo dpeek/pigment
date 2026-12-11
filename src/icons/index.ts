@@ -18,6 +18,8 @@ import { cornerRadiusGraphic } from './radius';
 import { strokeWidthGraphic } from './stroke-width';
 import { blurGraphic } from './blur';
 import { checkGraphic } from './check';
+import { squareCheckGraphic } from './square-check';
+import { squareLetterIGraphic } from './square-letter-i';
 import { chevronDownGraphic } from './chevron-down';
 import { minusGraphic } from './minus';
 import { plusGraphic } from './plus';
@@ -78,6 +80,7 @@ const sources = {
   'flow-free': path(flowFreeGraphic), 'flow-horizontal': path(flowHorizontalGraphic), 'flow-vertical': path(flowVerticalGraphic),
   'stretch-horizontal': path(stretchHorizontalGraphic), 'stretch-vertical': path(stretchVerticalGraphic),
   check: path(checkGraphic), minus: path(minusGraphic), plus: path(plusGraphic), back: path(backGraphic), 'chevron-down': path(chevronDownGraphic),
+  'square-check': path(squareCheckGraphic), 'square-letter-i': path(squareLetterIGraphic),
   'align-left': path(alignLeftGraphic), 'align-center-x': path(alignCenterXGraphic), 'align-right': path(alignRightGraphic),
   'align-top': path(alignTopGraphic), 'align-center-y': path(alignCenterYGraphic), 'align-bottom': path(alignBottomGraphic),
   'distribute-x': path(distributeXGraphic), 'distribute-y': path(distributeYGraphic),

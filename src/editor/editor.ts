@@ -4,6 +4,7 @@ import { diffBoardScenes, type BoardOperation } from '../board/document.ts';
 import { BOARD_IMAGE_TYPES } from '../board/image-assets.ts';
 import { defaultSelectComponentProps, SELECT_COMPONENT_VERSION, validateSelectComponentProps, type SelectComponentProps } from '../select-component.ts';
 import { CHECKBOX_COMPONENT_VERSION, validateCheckboxComponentProps, type CheckboxComponentProps } from '../checkbox-component.ts';
+import { TEXT_INPUT_COMPONENT_VERSION, validateTextInputComponentProps, type TextInputComponentProps } from '../text-input-component.ts';
 import { rebaseBoardEdit } from './board-edit.ts';
 import { DEFAULT_CAMERA, panCamera, screenToWorld, zoomCameraAt } from '../core/camera';
 import type { Camera } from '../core/camera';
@@ -144,7 +145,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   const events = new AbortController();
   const resizeCursor = createResizeCursor();
   const view = createEditorView({
-    select, selectLayers, renameLayer, setTool, insertSelect, insertCheckbox, toggleSnap, duplicate, deleteSelection, frameSelection, unframeSelection,
+    select, selectLayers, renameLayer, setTool, insertSelect, insertCheckbox, insertTextInput, toggleSnap, duplicate, deleteSelection, frameSelection, unframeSelection,
     arrange, order, reorder, moveLayers, undo, redo, reset, zoomIn, zoomOut, resetZoom,
     beginPropertyEdit, previewPropertyEdit, beginAppearanceEdit, previewAppearanceEdit,
     importFillImage: options.board && !options.importImage ? undefined : importFillImage, endPropertyEdit,
@@ -153,6 +154,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
     previewText, endTextEdit, setTextSizing, setFrameClipContent, setFontFamily, setIcon,
     setSelectProps: (id, props) => setComponentProps(id, { component: 'select', props }),
     setCheckboxProps: (id, props) => setComponentProps(id, { component: 'checkbox', props }),
+    setTextInputProps: (id, props) => setComponentProps(id, { component: 'text-input', props }),
     setFrameLayoutMode, setFrameLayoutAlignment, setStackFill,
   }, options);
   const { surface } = view;
@@ -426,12 +428,14 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
   }
 
   function setComponentProps(id: string, config: { component: 'select'; props: SelectComponentProps }
-    | { component: 'checkbox'; props: CheckboxComponentProps }): void {
+    | { component: 'checkbox'; props: CheckboxComponentProps }
+    | { component: 'text-input'; props: TextInputComponentProps }): void {
     if (!active || tool !== 'select' || gesture || pan || marquee) throw new Error('Finish the current edit first.');
     const node = selectedNode();
     if (node?.type !== 'component' || node.id !== id || node.component !== config.component) throw new Error('The selected component changed.');
     if (config.component === 'select') validateSelectComponentProps(config.props);
-    else validateCheckboxComponentProps(config.props);
+    else if (config.component === 'checkbox') validateCheckboxComponentProps(config.props);
+    else validateTextInputComponentProps(config.props);
     if (JSON.stringify(node.props) === JSON.stringify(config.props)) return;
     endPropertyEdit(true);
     record(snapshot());
@@ -748,6 +752,7 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
 
   function insertSelect(): void { insertComponent('select'); }
   function insertCheckbox(): void { insertComponent('checkbox'); }
+  function insertTextInput(): void { insertComponent('text-input'); }
 
   function insertComponent(component: ComponentNode['component']): void {
     if (!active || gesture || pan || marquee || view.isLayerDragging) return;
@@ -760,9 +765,11 @@ export function createEditor(canvas: HTMLCanvasElement, initialScene: Scene, opt
       : screenToWorld(camera, { x: surface.clientWidth / 2, y: surface.clientHeight / 2 });
     const geometry = { type: 'component' as const, id: allocateId('component'), x: 0, y: 0, width: 160, height: 32,
       transform: { ...IDENTITY, tx: center.x - 80, ty: center.y - 16 } };
-    const node: ComponentNode = component === 'select'
-      ? { ...geometry, component, version: SELECT_COMPONENT_VERSION, props: defaultSelectComponentProps() }
-      : { ...geometry, component, version: CHECKBOX_COMPONENT_VERSION, props: { label: 'Checkbox' } };
+    let node: ComponentNode;
+    if (component === 'select') node = { ...geometry, component, version: SELECT_COMPONENT_VERSION, props: defaultSelectComponentProps() };
+    else if (component === 'checkbox') node = { ...geometry, component, version: CHECKBOX_COMPONENT_VERSION, props: { label: 'Checkbox' } };
+    else node = { ...geometry, component, version: TEXT_INPUT_COMPONENT_VERSION,
+      props: { label: 'Text input', placeholder: 'Enter text' } };
     record(snapshot());
     scopeId = frame?.id ?? null;
     scene = setChildren(scene, scopeId, [...(frame?.children ?? scene.children), node]);

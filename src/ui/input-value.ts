@@ -35,10 +35,10 @@ type InputValue = Pick<TextLabel, 'text' | 'font' | 'color'> & {
   shapeLabel?: ShapeLabel;
   draft?: InputDraft;
   placeholder?: string;
+  inset?: number;
 };
 
-export function renderInputValue({ id, bounds, text, font, color, shapeLabel, draft, placeholder }: InputValue): UiLayer {
-  const inset = 4;
+export function renderInputValue({ id, bounds, text, font, color, shapeLabel, draft, placeholder, inset = 4 }: InputValue): UiLayer {
   const label = layoutLabel({ text: text || placeholder || '', font, x: bounds.x + inset, y: bounds.y + bounds.height / 2,
     color: !text && placeholder ? themeColor('text-muted') : color }, shapeLabel);
   const rectangles: UiRect[] = [];

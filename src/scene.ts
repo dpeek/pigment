@@ -6,6 +6,7 @@ import type { IconId } from './icons/index.ts';
 import type { FontFamilyId } from './font.ts';
 import type { SELECT_COMPONENT_VERSION, SelectComponentProps } from './select-component.ts';
 import type { CHECKBOX_COMPONENT_VERSION, CheckboxComponentProps } from './checkbox-component.ts';
+import type { TEXT_INPUT_COMPONENT_VERSION, TextInputComponentProps } from './text-input-component.ts';
 
 /** Offsets and blur are measured in the casting shape's local pixels. */
 export type DropShadow = {
@@ -133,7 +134,13 @@ export type CheckboxComponentNode = NodeBounds & {
   version: typeof CHECKBOX_COMPONENT_VERSION;
   props: CheckboxComponentProps;
 };
-export type ComponentNode = SelectComponentNode | CheckboxComponentNode;
+export type TextInputComponentNode = NodeBounds & {
+  type: 'component';
+  component: 'text-input';
+  version: typeof TEXT_INPUT_COMPONENT_VERSION;
+  props: TextInputComponentProps;
+};
+export type ComponentNode = SelectComponentNode | CheckboxComponentNode | TextInputComponentNode;
 export type SceneNode = BoxNode | TextNode | IconNode | ComponentNode;
 
 export function isBoxNode(node: SceneNode | undefined): node is BoxNode {

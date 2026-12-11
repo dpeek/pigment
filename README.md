@@ -6,7 +6,8 @@ Use **Copy share link** to share a read-only view of the live canvas. The button
 briefly shows a check mark when the copy succeeds. Both links work without accounts.
 
 A view link opens the artwork fitted to the screen. Drag to pan, pinch to zoom,
-or use the zoom buttons. **Fit to content** frames the current artwork again.
+or use the top-right zoom toolbar. Click the percentage or press **Home** on the canvas
+to fit the current artwork again.
 The viewer’s position and zoom stay local as edits come in. Each artboard gets
 one stable view link the first time an editor requests it.
 Committed edits are stored in the artboard’s Cloudflare Durable Object and reach
@@ -32,6 +33,12 @@ commit on Enter or blur.
 Use **Insert Checkbox** in the same toolbar to place a Checkbox. Its panel lets you edit
 **Label**, **Initially checked**, and **Disabled**. The board API supports both components
 and includes a batch example that inserts them together.
+
+Use **Insert Text Input** to add a single-line field. Its panel lets you edit the
+accessible **Label**, **Placeholder**, input type, and **Disabled** state. Email
+mode uses the email keyboard on touch devices, and password mode masks the
+value. The board API includes a login dialog example with both fields and a
+visual sign-in button. Text entered during playback stays in that session.
 
 Toggle the **Preview** eye beside **Snap** or open the board’s view link to try the controls.
 Choices made in playback belong to that viewing session. The authored defaults come
@@ -767,7 +774,8 @@ Set the gap, horizontal and vertical padding, and cross-axis alignment. Use
 **Stretch** to size axis-aligned child rectangles and frames across the stack.
 In a column, it also stretches Select and Checkbox to the width inside the frame’s padding.
 Those layers can also share the remaining space along the stack with **Fill remaining space**.
-Reorder stacked children in Layers. The bottom layer comes first in the stack.
+Layers lists stacked children in canvas order, top to bottom for columns and
+left to right for rows. Drag the layer rows to reorder the stack.
 Choose **Free** to edit child positions independently from their current positions.
 In Properties, **Fill** paints behind the children, **Stroke** draws an inset border
 over them, and **Drop shadow** casts from the frame's own fill and stroke.
@@ -808,8 +816,9 @@ dragging. The canvas keeps its current order until release, and the drop takes o
 undo step. **Escape**, **Undo** during the drag, or releasing outside the list cancels
 the move without changing the document or selection.
 
-Drop onto the middle of a frame row to move layers inside it, above its existing
-contents. The frame highlights and the drag badge names the destination. Drop near
+Drop onto the middle of a frame row to move layers inside it. They go at the end
+of a stack or in front of the existing contents of a free frame. The frame
+highlights and the drag badge names the destination. Drop near
 the top or bottom of a frame row to place layers before or after its whole subtree.
 Between rows, the insertion line shows the destination hierarchy level; move left
 at a shared boundary to move layers out to a parent or the scene root. A collapsed

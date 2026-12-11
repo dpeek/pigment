@@ -20,7 +20,7 @@ import type { EditorTool } from './toolbar-layout';
 import { createLayersPanel } from './layers-panel';
 import { createPropertiesInspector } from './properties-inspector';
 import { createSelectInspector } from './select-inspector.ts';
-import { createCheckboxInspector } from './checkbox-inspector.ts';
+import { createCheckboxInspector, createTextInputInspector } from './component-fields-inspector.ts';
 import type { NodeProperty, PropertyValue } from './properties';
 import { openTextInput } from './text-input';
 import { layoutOutlineText } from '../text-layout';
@@ -33,6 +33,7 @@ import type { OrderingAction } from './ordering';
 import { findNode, selectionRoots } from './scene-tree';
 import type { SelectComponentProps } from '../select-component.ts';
 import type { CheckboxComponentProps } from '../checkbox-component.ts';
+import type { TextInputComponentProps } from '../text-input-component.ts';
 
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
@@ -41,6 +42,7 @@ export type EditorActions = {
   setTool(tool: EditorTool): void;
   insertSelect(): void;
   insertCheckbox(): void;
+  insertTextInput(): void;
   toggleSnap(): void;
   duplicate(): void;
   frameSelection(): void;
@@ -67,6 +69,7 @@ export type EditorActions = {
   setIcon(iconId: IconId): void;
   setSelectProps(id: string, props: SelectComponentProps): void;
   setCheckboxProps(id: string, props: CheckboxComponentProps): void;
+  setTextInputProps(id: string, props: TextInputComponentProps): void;
   beginPropertyEdit(property: NodeProperty): boolean;
   previewPropertyEdit(value: PropertyValue): void;
   endPropertyEdit(commit: boolean): void;
@@ -213,21 +216,23 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
   const inspector = document.querySelector<HTMLElement>('#editor-properties')!;
   const selectInspector = createSelectInspector(surface, inspector, actions.setSelectProps, toolbar.layout, options.motion);
   const checkboxInspector = createCheckboxInspector(surface, inspector, actions.setCheckboxProps, toolbar.layout, options.motion);
+  const textInputInspector = createTextInputInspector(surface, inspector, actions.setTextInputProps, toolbar.layout, options.motion);
   const properties = createPropertiesInspector(surface, actions, options.motion, () => {
     const bounds = toolbar.layout();
-    const top = selectInspector.bottom ?? checkboxInspector.bottom;
+    const top = selectInspector.bottom ?? checkboxInspector.bottom ?? textInputInspector.bottom;
     if (top === undefined) return bounds;
     const panel = bounds.panelViewport;
     const bottom = panel.y + panel.height;
     return { ...bounds, panelViewport: { ...panel, y: Math.min(top, bottom), height: Math.max(0, bottom - top) } };
   });
   const arrangement = createArrangementPanel(surface, actions, options.motion, toolbar.layout);
-  const controls = [toolbar, zoomToolbar, selectInspector, checkboxInspector, properties, arrangement, layers];
+  const controls = [toolbar, zoomToolbar, selectInspector, checkboxInspector, textInputInspector, properties, arrangement, layers];
   const events = new AbortController();
   const nativeControls = [
     layers.trigger.closest('h2')!, properties.trigger.closest('h2')!, arrangement.trigger.closest('h2')!,
     selectInspector.trigger.closest('h2')!, selectInspector.content,
     checkboxInspector.trigger.closest('h2')!, checkboxInspector.content,
+    textInputInspector.trigger.closest('h2')!, textInputInspector.content,
     document.getElementById('editor-toolbar')!, document.getElementById('editor-selection-toolbar')!, zoomToolbar.element,
   ];
   let pointerOwner: { control: typeof controls[number]; pointerId: number } | undefined;
@@ -252,6 +257,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       ? propertyTarget : undefined;
     selectInspector.update(component?.component === 'select' ? component : undefined, propertyDisabled);
     checkboxInspector.update(component?.component === 'checkbox' ? component : undefined, propertyDisabled);
+    textInputInspector.update(component?.component === 'text-input' ? component : undefined, propertyDisabled);
     properties.update(active ? propertyTarget : undefined, propertyDisabled, propertyEditId, propertyStack);
   }
   // Let the surface receive input wherever a GPU popup covers a native control.
@@ -299,7 +305,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
           ...(text ? [text] : []),
         ],
         layers: [...uiLayers(layers.overlay), ...uiLayers(properties.overlay), ...uiLayers(selectInspector.overlay),
-          ...uiLayers(checkboxInspector.overlay), ...uiLayers(arrangement.overlay),
+          ...uiLayers(checkboxInspector.overlay), ...uiLayers(textInputInspector.overlay), ...uiLayers(arrangement.overlay),
           ...uiLayers(toolbar.overlay), ...uiLayers(zoomToolbar.overlay), ...properties.popupLayers, ...selectInspector.popupLayers],
       };
     },
@@ -340,7 +346,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
         event.preventDefault();
         return true;
       }
-      if (selectInspector.handleWheel(event) || checkboxInspector.handleWheel(event)
+      if (selectInspector.handleWheel(event) || checkboxInspector.handleWheel(event) || textInputInspector.handleWheel(event)
         || properties.handleWheel(event) || arrangement.handleWheel(event) || layers.handleWheel(event)) return true;
       return false;
     },
@@ -414,6 +420,7 @@ export function createEditorView(actions: EditorActions, options: EditorOptions 
       properties.destroy();
       selectInspector.destroy();
       checkboxInspector.destroy();
+      textInputInspector.destroy();
       arrangement.destroy();
     },
   };

@@ -50,6 +50,17 @@ async function readBatch(request: Request): Promise<unknown> {
   }
 }
 
+const loginSurface = { type: 'solid', color: { r: 0.14, g: 0.16, b: 0.20, a: 1 } } as const;
+const loginText = { type: 'solid', color: { r: 0.94, g: 0.95, b: 0.97, a: 1 } } as const;
+const loginAccent = { type: 'solid', color: { r: 0.12, g: 0.42, b: 0.84, a: 1 } } as const;
+const loginLabel = (id: string, text: string, parentId = 'login', fontSize = 14) => ({
+  op: 'create', parentId, node: { id, type: 'text', x: 0, y: 0, width: 100, height: 24, text, fontSize, fill: loginText },
+});
+const loginField = (id: 'email' | 'password', label: string, placeholder: string) => ({
+  op: 'create', parentId: 'login', node: { id, type: 'component', component: 'text-input', version: 1, x: 0, y: 0,
+    width: 180, height: 36, props: { label, placeholder, mode: id } },
+});
+
 const batchSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'Pigment artboard edit batch',
@@ -69,6 +80,21 @@ const batchSchema = {
         options: [{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }] } } },
     { op: 'create', parentId: null, node: { id: 'notifications', type: 'component', component: 'checkbox', version: 1,
       x: 120, y: 144, width: 160, height: 32, props: { label: 'Send notifications', initialChecked: false } } },
+  ] }, { requestId: 'insert-login-dialog-1', operations: [
+    { op: 'create', parentId: null, node: { id: 'login', type: 'frame', name: 'Login dialog',
+      x: 460, y: 140, width: 320, height: 264, fill: loginSurface, cornerRadius: 16,
+      layout: { direction: 'column', align: 'stretch', paddingX: 20, paddingY: 20, gap: 8 } } },
+    loginLabel('heading', 'Sign in', 'login', 23),
+    loginLabel('email-label', 'Email'),
+    loginField('email', 'Email', 'name@example.com'),
+    loginLabel('password-label', 'Password'),
+    loginField('password', 'Password', 'Enter your password'),
+    { op: 'create', parentId: 'login', node: { id: 'remember', type: 'component', component: 'checkbox', version: 1,
+      x: 0, y: 0, width: 160, height: 28, props: { label: 'Remember me' } } },
+    { op: 'create', parentId: 'login', node: { id: 'sign-in', type: 'frame', name: 'Sign in button',
+      x: 0, y: 0, width: 180, height: 36, fill: loginAccent, cornerRadius: 8,
+      layout: { direction: 'column', align: 'center', paddingY: 11 } } },
+    loginLabel('sign-in-label', 'Sign in', 'sign-in'),
   ] }],
 };
 

@@ -4,7 +4,7 @@ import paintShader from './shaders/paint.wgsl?raw';
 import shapesShader from './shaders/shapes.wgsl?raw';
 import strokeShader from './shaders/stroke.wgsl?raw';
 import glassShader from './shaders/glass.wgsl?raw';
-import { IDENTITY, compose, intersectRects, invert, transformBounds } from './core/geometry';
+import { IDENTITY, compose, intersectRects, invert, transformBounds, translation } from './core/geometry';
 import type { Affine2D } from './core/geometry';
 import { cameraTransform, DEFAULT_CAMERA } from './core/camera';
 import type { Camera } from './core/camera';
@@ -26,6 +26,7 @@ import { GpuTimer } from './gpu-timer';
 import { layoutFrameChildren } from './frame-layout';
 import { renderSelectField, type SelectFieldAppearance } from './ui/select.ts';
 import { renderCheckbox, type CheckboxState } from './ui/checkbox.ts';
+import { BOARD_INPUT_PADDING, renderBoardTextInput, type BoardTextInputAppearance } from './ui/board-text-input.ts';
 import { drawGlyphLabels } from './ui/glyph-labels.ts';
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
@@ -79,7 +80,8 @@ function glassFilterRadius(rect: RenderRect): number | undefined {
 type DocumentLayer = Omit<UiLayer, 'rectangles'> & { rectangles: readonly RenderRect[] };
 export type ComponentPlaybackState =
   | { component: 'select'; value: string | undefined; appearance: SelectFieldAppearance }
-  | { component: 'checkbox'; appearance: CheckboxState };
+  | { component: 'checkbox'; appearance: CheckboxState }
+  | { component: 'text-input'; appearance: BoardTextInputAppearance };
 export type ComponentPlayback = ReadonlyMap<string, ComponentPlaybackState>;
 const noClipFrames: readonly FrameNode[] = [];
 
@@ -102,6 +104,16 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
       layers.push(layer);
     }
     return layer;
+  }
+
+  function paintComponentContent(field: UiLayer, transform: Affine2D, clips: readonly FrameNode[]): void {
+    for (const part of drawGlyphLabels([field])) {
+      for (const { shadow, ...rect } of part.rectangles) {
+        batch('rect', clips).rectangles.push({ ...rect, transform, dropShadow: shadow ? UI_SHADOWS[shadow] : undefined });
+      }
+      for (const icon of part.icons) batch('icon', clips).icons.push({ ...icon, transform });
+      for (const label of part.labels) batch('text', clips).labels.push({ ...label, transform });
+    }
   }
 
   function paintFrame(node: FrameNode, world: Affine2D, transform: Affine2D, clips: readonly FrameNode[]) {
@@ -146,6 +158,22 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
         if (!(node.width > 0 && node.height > 0) || !intersectRects(transformBounds(transform, node), viewport)) continue;
         const bounds = { x: node.x, y: node.y, width: node.width, height: node.height };
         const live = playback?.get(node.id);
+        if (node.component === 'text-input') {
+          const appearance = live?.component === 'text-input' ? live.appearance : undefined;
+          const { surface, content } = renderBoardTextInput(node.id, bounds, node.props, appearance);
+          batch('rect', clips).rectangles.push({ ...surface, transform });
+          if (appearance?.draft && !node.props.disabled) {
+            const width = bounds.width - 2 * (BOARD_INPUT_PADDING - 1);
+            if (width <= 0) continue;
+            const clip: FrameNode = { type: 'frame', id: `${node.id}-input-clip`, x: 0, y: 0,
+              width, height: bounds.height, children: [],
+              transform: compose(world, translation(bounds.x + BOARD_INPUT_PADDING - 1, bounds.y)) };
+            paintComponentContent(content, transform, [...clips, clip]);
+          } else {
+            paintComponentContent(content, transform, clips);
+          }
+          continue;
+        }
         let field: UiLayer;
         if (node.component === 'checkbox') {
           field = renderCheckbox({ id: node.id, bounds, label: node.props.label }, live?.component === 'checkbox'
@@ -158,13 +186,7 @@ export function documentLayers(scene: Scene, camera: Camera, width: number, heig
             label: option?.label ?? props.placeholder ?? 'Select…', icon: props.showIcons === false ? undefined : option?.icon,
           }, current?.appearance ?? { disabled: props.disabled || props.options.length === 0 });
         }
-        for (const part of drawGlyphLabels([field])) {
-          for (const { shadow, ...rect } of part.rectangles) {
-            batch('rect', clips).rectangles.push({ ...rect, transform, dropShadow: shadow ? UI_SHADOWS[shadow] : undefined });
-          }
-          for (const icon of part.icons) batch('icon', clips).icons.push({ ...icon, transform });
-          for (const label of part.labels) batch('text', clips).labels.push({ ...label, transform });
-        }
+        paintComponentContent(field, transform, clips);
       } else if (node.fillEnabled === false || node.fill.color.a === 0) {
         continue;
       } else if (node.type === 'icon') {

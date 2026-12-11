@@ -211,6 +211,15 @@ test('an agent-authored Select and Checkbox form survives a board restart', asyn
     });
     expect((await (await fetch(origin + sceneUrl)).json()).scene.children)
       .toEqual([{ ...node, width: 200, props: updated }, { ...checkbox, props: checked }]);
+    const schema = await (await fetch(origin + '/pigment/api/boards/schema')).json();
+    const login = schema.examples.find(({ requestId }) => requestId === 'insert-login-dialog-1');
+    expect((await post(operationsUrl, login)).status).toBe(200);
+    const dialog = (await (await fetch(origin + sceneUrl)).json()).scene.children.find(({ id }) => id === 'login');
+    expect(dialog.children.filter(({ component }) => component === 'text-input').map(({ props }) => props.mode))
+      .toEqual(['email', 'password']);
+    expect((await post(operationsUrl, { requestId: 'store-password',
+      operations: [{ op: 'set', id: 'password', values: { props: { label: 'Password', mode: 'password', value: 'test-only' } } }],
+    })).status).toBe(422);
   } finally {
     await runtime.dispose();
     await rm(directory, { recursive: true, force: true });

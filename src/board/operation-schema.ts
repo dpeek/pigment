@@ -4,6 +4,7 @@ import { BOARD_IMAGE_ID_PATTERN } from './image-assets.ts';
 import { STACK_ALIGNMENTS, STACK_DIRECTIONS, TEXT_SIZING_MODES, type Scene, type SceneNode } from '../scene.ts';
 import { SELECT_COMPONENT_VERSION, SELECT_LABEL_LIMIT, SELECT_OPTION_LIMIT, SELECT_VALUE_LIMIT } from '../select-component.ts';
 import { CHECKBOX_COMPONENT_VERSION, CHECKBOX_LABEL_LIMIT } from '../checkbox-component.ts';
+import { TEXT_INPUT_COMPONENT_VERSION, TEXT_INPUT_LABEL_LIMIT, TEXT_INPUT_MODES } from '../text-input-component.ts';
 
 type Schema = {
   type?: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
@@ -51,7 +52,7 @@ const text = {
   fontSize: size, lineHeight: size, sizing: values(...TEXT_SIZING_MODES), fill: ref('solid'),
 };
 const icon = { iconId: values(...iconIds), fill: ref('solid') };
-const componentProps = { select: ref('selectProps'), checkbox: ref('checkboxProps') };
+const componentProps = { select: ref('selectProps'), checkbox: ref('checkboxProps'), 'text-input': ref('textInputProps') };
 const component = { ...geometry, name: common.name, transform: common.transform, props: { anyOf: Object.values(componentProps) } };
 const scene = { background: ref('paint'), backgroundAlternate: ref('paint') };
 const fields = {
@@ -119,7 +120,16 @@ const definitions: Record<string, Schema> = {
     label: { type: 'string', minLength: 1, maxLength: CHECKBOX_LABEL_LIMIT },
     initialChecked: bool, disabled: bool,
   }, ['label']),
-  component: { anyOf: [componentNode('select', SELECT_COMPONENT_VERSION), componentNode('checkbox', CHECKBOX_COMPONENT_VERSION)] },
+  textInputProps: object({
+    label: { type: 'string', minLength: 1, maxLength: TEXT_INPUT_LABEL_LIMIT },
+    placeholder: { type: 'string', maxLength: TEXT_INPUT_LABEL_LIMIT },
+    mode: values(...TEXT_INPUT_MODES), disabled: bool,
+  }, ['label']),
+  component: { anyOf: [
+    componentNode('select', SELECT_COMPONENT_VERSION),
+    componentNode('checkbox', CHECKBOX_COMPONENT_VERSION),
+    componentNode('text-input', TEXT_INPUT_COMPONENT_VERSION),
+  ] },
 };
 const nodeType = { anyOf: [ref('rect'), ref('frame'), ref('text'), ref('icon'), ref('component')] };
 const placement = { parentId: nullable(id), beforeId: nullable(id) };

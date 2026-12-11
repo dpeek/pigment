@@ -22,6 +22,7 @@ class ElementStub extends EventTarget {
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
   setAttribute(name, value) { this.attributes.set(name, value); }
   removeAttribute(name) { this.attributes.delete(name); }
+  click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   contains(element) { return element === this || this.children.some((child) => child.contains(element)); }
   matches(selector) { return selector === ':focus-visible' && document.activeElement === this && this.focusVisible; }
   focus() {
@@ -31,6 +32,7 @@ class ElementStub extends EventTarget {
   blur() {
     if (document.activeElement === this) { document.activeElement = undefined; this.dispatchEvent(new Event('blur')); }
   }
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
   getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight }; }
   setPointerCapture(id) { this.captures.add(id); }
   hasPointerCapture(id) { return this.captures.has(id); }
@@ -173,12 +175,22 @@ test('board playback keeps Checkbox and Select choices local and seeds a new ses
   t.after(() => session.abort());
   const controls = createBoardComponentPlayback(canvas, () => {}, session.signal);
   const state = () => controls.render(scene, camera).playback;
+  const field = (id) => descendants(document.body).find((element) => element.dataset.componentId === id);
   assert.equal(state().get('updates').appearance.checked, true);
+  const checkbox = field('updates');
+  assert.equal(checkbox.attributes.get('role'), 'checkbox');
+  assert.equal(checkbox.attributes.get('aria-checked'), 'true');
   click(220, 174);
   click(220, 214);
   assert.equal(state().get('updates').appearance.checked, false);
   assert.equal(state().get('disabled').appearance.checked, false);
-  const select = descendants(document.body).find((element) => element.dataset.componentId === 'fruit');
+  const enter = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter' });
+  checkbox.dispatchEvent(enter);
+  assert.equal(enter.defaultPrevented, true);
+  assert.equal(state().get('updates').appearance.checked, false);
+  field('disabled').dispatchEvent(new Event('click'));
+  assert.equal(state().get('disabled').appearance.checked, false);
+  const select = field('fruit');
   select.dispatchEvent(new Event('click'));
   descendants(document.body).find((element) => element.id === `${select.id}-option-1`).dispatchEvent(new Event('click'));
   assert.equal(state().get('fruit').value, options[1].value);
@@ -188,6 +200,48 @@ test('board playback keeps Checkbox and Select choices local and seeds a new ses
   const reopened = createBoardComponentPlayback(canvas, () => {}, controller.signal).render(scene, camera).playback;
   assert.equal(reopened.get('fruit').value, options[0].value);
   assert.equal(reopened.get('updates').appearance.checked, true);
+});
+
+test('board text fields type locally and expose only masked password text to the painter', (t) => {
+  installDom(t);
+  const canvas = new ElementStub('canvas');
+  const session = new AbortController();
+  const nextSession = new AbortController();
+  t.after(() => { session.abort(); nextSession.abort(); });
+  const fill = { type: 'solid', color: { r: 0, g: 0, b: 0, a: 1 } };
+  const field = { type: 'component', component: 'text-input', version: 1, x: 80, width: 160, height: 32 };
+  const scene = { background: fill, children: [
+    { ...field, id: 'email', y: 80, props: { label: 'Email', mode: 'email' } },
+    { ...field, id: 'password', y: 120, props: { label: 'Password', mode: 'password' } },
+  ] };
+  const authored = structuredClone(scene);
+  const camera = { x: 10, y: 20, zoom: 2 };
+  const controls = createBoardComponentPlayback(canvas, () => {}, session.signal);
+  const state = () => controls.render(scene, camera).playback;
+  state();
+  const input = (id) => descendants(document.body).find((element) => element.dataset.componentId === id);
+  assert.equal(input('email').inputMode, 'email');
+  input('email').value = 'reader@example.test';
+  input('email').dispatchEvent(new Event('input'));
+  assert.equal(state().get('email').appearance.text, 'reader@example.test');
+  assert.equal(input('password').type, 'password');
+  const point = { x: 210, y: 290 };
+  canvas.dispatchEvent(pointerEvent('pointerdown', point));
+  canvas.dispatchEvent(pointerEvent('pointerup', point));
+  const password = input('password');
+  assert.equal(document.activeElement, password);
+  password.value = 'P👩‍💻ss';
+  password.setSelectionRange(1, 6);
+  password.dispatchEvent(new Event('input'));
+  const { appearance } = state().get('password');
+  assert.equal(appearance.text, '••••');
+  assert.deepEqual([appearance.draft.start, appearance.draft.end], [1, 2]);
+  assert.deepEqual(scene, authored);
+  session.abort();
+  assert.equal(input('password'), undefined);
+  const reopened = createBoardComponentPlayback(canvas, () => {}, nextSession.signal).render(scene, camera).playback;
+  assert.equal(reopened.get('email').appearance.text, '');
+  assert.equal(reopened.get('password').appearance.text, '');
 });
 
 test('a select in a pane positions its open menu and hit region inside the current pane bounds', (t) => {

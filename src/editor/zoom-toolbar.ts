@@ -11,7 +11,8 @@ export type ZoomToolbarOptions = {
   parent?: HTMLElement;
   viewport?: Pick<HTMLElement, 'clientWidth' | 'clientHeight'>;
   focusTarget?: () => HTMLElement;
-  layout?: (zoom: number) => ActionToolbarLayout<ZoomAction>;
+  resetLabel?: string;
+  layout?: (zoom: number, minZoom: number) => ActionToolbarLayout<ZoomAction>;
 };
 
 /** Camera controls use the same glass surface, hit cells, focus and tooltips as editor tools. */
@@ -40,7 +41,7 @@ export function createZoomToolbar(surface: HTMLElement, actions: ZoomActions, mo
   const toolbar = createActionToolbar(surface, {
     id: options.id ?? 'ui-zoom-toolbar', buttons, defaultAction: 'zoom-reset', motion,
     input: 'native', semanticGroups: [semantics], focusTarget: options.focusTarget,
-    layout: () => options.layout?.(zoom) ?? layoutZoomToolbar(viewport.clientWidth, viewport.clientHeight, zoom, minZoom),
+    layout: () => options.layout?.(zoom, minZoom) ?? layoutZoomToolbar(viewport.clientWidth, viewport.clientHeight, zoom, minZoom),
     activate(action) {
       if (action === 'zoom-in') actions.zoomIn();
       else if (action === 'zoom-out') actions.zoomOut();
@@ -59,7 +60,7 @@ export function createZoomToolbar(surface: HTMLElement, actions: ZoomActions, mo
       const percent = `${Math.round(zoom * 100)}%`;
       toolbar.update([
         { action: 'zoom-out', icon: 'minus', label: 'Zoom out', hidden: zoom <= minZoom },
-        { action: 'zoom-reset', text: percent, label: `Reset zoom to 100% (current: ${percent})` },
+        { action: 'zoom-reset', text: percent, label: `${options.resetLabel ?? 'Reset zoom to 100%'} (current: ${percent})` },
         { action: 'zoom-in', icon: 'plus', label: 'Zoom in', hidden: zoom >= MAX_ZOOM },
       ], blocked);
     },

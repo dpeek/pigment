@@ -87,10 +87,14 @@ const center = (bounds) => ({ x: bounds.x + bounds.width / 2, y: bounds.y + boun
 test('editable boards place Insert Select with the tools and the Preview eye directly after Snap', () => {
   for (const width of [375, 620, 1280]) {
     const layout = layoutToolbar(width, 720, { ...allActions, canInsertComponents: true, canPreview: true });
-    assert.deepEqual(actions(layout).slice(0, 8), ['select', 'rectangle', 'text', 'icon', 'insertSelect', 'insertCheckbox', 'snap', 'preview']);
-    const insert = layout.buttons[4], preview = layout.buttons[7];
-    assert.equal(insert.icon, 'chevrons-up-down');
-    assert.equal(pickToolbarButton(layout, center(insert))?.action, 'insertSelect');
+    assert.deepEqual(actions(layout).slice(0, 9), [
+      'select', 'rectangle', 'text', 'icon', 'insertSelect', 'insertCheckbox', 'insertTextInput', 'snap', 'preview',
+    ]);
+    const [select, checkbox, textInput, , preview] = layout.buttons.slice(4);
+    assert.equal(select.icon, 'chevrons-up-down');
+    assert.equal(checkbox.icon, 'square-check');
+    assert.equal(textInput.icon, 'square-letter-i');
+    assert.equal(pickToolbarButton(layout, center(select))?.action, 'insertSelect');
     assert.equal(preview.icon, 'eye');
     assert.equal(pickToolbarButton(layout, center(preview))?.action, 'preview');
     assert.ok(preview.x + preview.width <= layout.panels[0].x + layout.panels[0].width + 1e-9);

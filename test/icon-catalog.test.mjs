@@ -85,7 +85,7 @@ test('catalog native hit areas and paint clip move together when navigation padd
 });
 
 test('each lower-kebab-case catalog ID resolves to editable path geometry', () => {
-  assert.equal(iconIds.length, 72);
+  assert.equal(iconIds.length, 74);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -131,6 +131,7 @@ test('catalog icons preserve their viewBox, paint grouping and fill or stroke st
     'flow-free': 2, 'flow-horizontal': 2, 'flow-vertical': 2,
     'stretch-horizontal': 4, 'stretch-vertical': 4,
     check: 1, minus: 1, plus: 2, back: 2, 'chevron-down': 1,
+    'square-check': 2, 'square-letter-i': 2,
     'align-left': 3, 'align-center-x': 3, 'align-right': 3,
     'align-top': 3, 'align-center-y': 3, 'align-bottom': 3,
     'distribute-x': 4, 'distribute-y': 4,

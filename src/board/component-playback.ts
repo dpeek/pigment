@@ -1,5 +1,5 @@
 import { cameraTransform, screenToWorld, type Camera } from '../core/camera.ts';
-import { compose, IDENTITY, intersectRects, scaling, transformBounds, type Point } from '../core/geometry.ts';
+import { compose, IDENTITY, intersectRects, scaling, transformBounds, translation, type Point } from '../core/geometry.ts';
 import { hitTestNode } from '../editor/geometry.ts';
 import { resolveScene, type ResolvedNode } from '../editor/scene-tree.ts';
 import type { ComponentPlayback, ComponentPlaybackState } from '../renderer.ts';
@@ -11,8 +11,9 @@ import { drawGlyphLabels } from '../ui/glyph-labels.ts';
 import { createSelect } from '../ui/select.ts';
 import { shapeUiLabel } from '../ui/text.ts';
 import { createCheckboxPlayback } from './checkbox-playback.ts';
+import { createTextInputPlayback } from './text-input-playback.ts';
 
-type Instance = ReturnType<typeof createSelectPlayback> | ReturnType<typeof createCheckboxPlayback>;
+type Instance = ReturnType<typeof createSelectPlayback> | ReturnType<typeof createCheckboxPlayback> | ReturnType<typeof createTextInputPlayback>;
 
 function createSelectPlayback(canvas: HTMLCanvasElement, node: SelectComponentNode, invalidate: () => void,
   surfaceScale: () => number, open: () => void) {
@@ -86,8 +87,15 @@ export function createBoardComponentPlayback(canvas: HTMLCanvasElement, invalida
     const popupPoint = { x: point.x / scale, y: point.y / scale };
     const popupHit = popup?.select.hitPopup(popupPoint);
     const instance = captured ?? (popupHit ? popup : hit);
-    for (const other of instances.values()) if (other !== instance) other.clearHover();
-    if (!instance) return;
+    for (const other of instances.values()) if (other !== instance && other.component !== 'text-input') other.clearHover();
+    if (!instance) {
+      if (event.type === 'pointermove' && !event.buttons) canvas.style.cursor = '';
+      return;
+    }
+    if (instance.component === 'text-input') {
+      if (instance.handlePointer(event, point, hit === instance)) event.stopImmediatePropagation();
+      return;
+    }
     if (instance.component === 'checkbox') {
       if (instance.handlePointer(event, hit === instance)) event.stopImmediatePropagation();
       return;
@@ -106,7 +114,7 @@ export function createBoardComponentPlayback(canvas: HTMLCanvasElement, invalida
     canvas.addEventListener(type, pointer, { capture: true, signal });
   }
   canvas.addEventListener('pointerleave', () => {
-    for (const instance of instances.values()) instance.clearHover();
+    for (const instance of instances.values()) if (instance.component !== 'text-input') instance.clearHover();
   }, { signal });
   canvas.addEventListener('wheel', (event) => {
     const open = openInstance();
@@ -131,10 +139,12 @@ export function createBoardComponentPlayback(canvas: HTMLCanvasElement, invalida
           const previous = instances.get(node.id);
           if (previous?.component === node.component && previous.configuration === JSON.stringify(node.props)) continue;
           previous?.destroy();
-          const instance = node.component === 'checkbox' ? createCheckboxPlayback(canvas, node, invalidate)
-            : createSelectPlayback(canvas, node, invalidate, surfaceScale, () => {
-              for (const [id, other] of instances) if (id !== node.id && other.component === 'select') other.select.close();
-            });
+          let instance: Instance;
+          if (node.component === 'text-input') instance = createTextInputPlayback(canvas, node, invalidate);
+          else if (node.component === 'checkbox') instance = createCheckboxPlayback(canvas, node, invalidate);
+          else instance = createSelectPlayback(canvas, node, invalidate, surfaceScale, () => {
+            for (const [id, other] of instances) if (id !== node.id && other.component === 'select') other.select.close();
+          });
           instances.set(node.id, instance);
         }
         for (const [id, instance] of instances) {
@@ -155,12 +165,17 @@ export function createBoardComponentPlayback(canvas: HTMLCanvasElement, invalida
         const instance = instances.get(entry.node.id);
         if (!instance || entry.world.type !== 'component') continue;
         const { world } = entry;
-        const bounds = transformBounds(compose(screen, world.transform ?? IDENTITY), world);
+        const transform = compose(screen, world.transform ?? IDENTITY);
+        const bounds = transformBounds(transform, world);
         let visible = intersectRects(bounds, viewport);
         for (const frame of entry.clipFrames) {
           if (visible) visible = intersectRects(visible, transformBounds(compose(screen, frame.transform ?? IDENTITY), frame));
         }
-        if (instance.component === 'checkbox') {
+        if (instance.component === 'text-input') {
+          const origin = compose(transform, translation(world.x, world.y));
+          instance.update(world.width, world.height, origin, !!visible);
+          if (visible) playback.set(world.id, { component: 'text-input', appearance: instance.appearance });
+        } else if (instance.component === 'checkbox') {
           instance.setVisible(!!visible);
           if (visible) playback.set(world.id, { component: 'checkbox', appearance: instance.appearance });
         } else {

@@ -5,8 +5,8 @@ import type { LayersLayout } from './layers-layout.ts';
 
 export const LAYER_INDENT = 16;
 
-/** Visible front-first rows, with indices in their original painter-order siblings. */
-export type LayerTreeRow = { node: SceneNode; depth: number; parentId: string | null; siblingIndex: number };
+/** Visible rows with indices in the underlying sibling array. Stacks read in layout order. */
+export type LayerTreeRow = { node: SceneNode; depth: number; parentId: string | null; siblingIndex: number; layoutOrder?: boolean };
 export type LayerDropTarget = {
   parentId: string | null;
   insertionIndex: number;
@@ -57,9 +57,10 @@ export function pickLayerDrop(
   const candidates: Extract<LayerDropTarget, { kind: 'between' }>[] = [];
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
     const row = rows[rowIndex];
-    const insertionIndex = rowIndex === gap ? row.siblingIndex + 1
-      : ends[rowIndex] === gap ? row.siblingIndex : undefined;
-    if (insertionIndex !== undefined) candidates.push({
+    const above = rowIndex === gap;
+    if (!above && ends[rowIndex] !== gap) continue;
+    const insertionIndex = row.siblingIndex + (row.layoutOrder ? Number(!above) : Number(above));
+    candidates.push({
       kind: 'between', parentId: row.parentId, insertionIndex, gap, depth: row.depth,
     });
   }

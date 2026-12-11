@@ -1,28 +1,28 @@
 import type { CheckboxComponentNode } from '../scene.ts';
-import { createCheckboxInput, type CheckboxState } from '../ui/checkbox.ts';
+import type { CheckboxState } from '../ui/checkbox.ts';
+import { mountBoardCheckbox } from './effect-fields.ts';
 
 /** The authored default seeds a checkbox each time a viewer opens. */
 export function createCheckboxPlayback(canvas: HTMLCanvasElement, node: CheckboxComponentNode, invalidate: () => void) {
   const { props } = node;
   const events = new AbortController();
-  let checked = props.initialChecked ?? false;
   let hovered = false;
   let pointerId: number | undefined;
-  const input = createCheckboxInput('board-checkbox-' + crypto.randomUUID(), props.label, setChecked, events.signal);
-  input.dataset.componentId = node.id;
-  input.checked = checked;
-  input.hidden = input.disabled = true;
-  document.body.append(input);
+  const button = document.createElement('button');
+  button.className = 'visually-hidden';
+  button.dataset.componentId = node.id;
+  button.setAttribute('aria-label', props.label);
+  button.hidden = true;
+  const runtime = mountBoardCheckbox(button, props.initialChecked ?? false, !!props.disabled, invalidate);
+  document.body.append(button);
 
-  function setChecked(next: boolean): void {
-    checked = input.checked = next;
-    invalidate();
-  }
   function release(): void {
     const previous = pointerId;
     pointerId = undefined;
     if (previous !== undefined && canvas.hasPointerCapture(previous)) canvas.releasePointerCapture(previous);
   }
+  button.addEventListener('focus', invalidate, { signal: events.signal });
+  button.addEventListener('blur', invalidate, { signal: events.signal });
   window.addEventListener('blur', () => { release(); hovered = false; invalidate(); }, { signal: events.signal });
 
   return {
@@ -30,22 +30,26 @@ export function createCheckboxPlayback(canvas: HTMLCanvasElement, node: Checkbox
     configuration: JSON.stringify(props),
     get pointerId() { return pointerId; },
     get appearance(): CheckboxState {
-      return { checked, hovered, pressed: hovered && pointerId !== undefined, disabled: input.disabled,
-        focused: input.matches(':focus-visible') };
+      return { checked: runtime.root.model()!.checked, hovered, pressed: hovered && pointerId !== undefined,
+        disabled: button.disabled, focused: button.matches(':focus-visible') };
     },
     clearHover() { hovered = false; },
     setVisible(visible: boolean) {
-      input.hidden = !visible;
-      input.disabled = !visible || !!props.disabled;
-      if (!visible) { release(); hovered = false; }
+      button.hidden = !visible;
+      if (!visible) {
+        release();
+        hovered = false;
+        if (document.activeElement === button) button.blur();
+      }
     },
     handlePointer(event: PointerEvent, over: boolean): boolean {
       if (pointerId !== undefined && event.pointerId !== pointerId) return true;
       hovered = over;
-      if (over || pointerId !== undefined) canvas.style.cursor = over && !input.disabled ? 'pointer' : 'default';
+      const enabled = !button.hidden && !button.disabled;
+      if (over || pointerId !== undefined) canvas.style.cursor = over && enabled ? 'pointer' : 'default';
       if (event.type === 'pointerdown' && over && event.isPrimary && event.button === 0) {
         event.preventDefault();
-        if (!input.disabled) {
+        if (enabled) {
           pointerId = event.pointerId;
           canvas.setPointerCapture(pointerId);
         }
@@ -56,13 +60,13 @@ export function createCheckboxPlayback(canvas: HTMLCanvasElement, node: Checkbox
         release();
       } else if (event.type === 'pointerup') {
         release();
-        if (over && !input.disabled) {
-          input.focus({ preventScroll: true });
-          setChecked(!checked);
+        if (over && enabled) {
+          button.focus({ preventScroll: true });
+          button.click();
         }
       }
       return true;
     },
-    destroy() { events.abort(); release(); input.remove(); },
+    destroy() { events.abort(); release(); runtime.destroy(); button.remove(); },
   };
 }

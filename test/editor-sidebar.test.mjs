@@ -17,6 +17,7 @@ import { layoutToolbar } from '../src/editor/toolbar-layout.ts';
 import { getNodeProperty } from '../src/editor/properties.ts';
 import { getRectCorners } from '../src/editor/geometry.ts';
 import { findNode, resolveScene } from '../src/editor/scene-tree.ts';
+import { AFTERGLOW_COLLAPSED_FRAMES, scene as afterglow } from '../src/example-scene.ts';
 import { createTooltipController, renderTooltip } from '../src/ui/tooltip.ts';
 import { restoreTypography, snapshotTypography, updateTypography } from '../src/ui/typography.ts';
 import { restoreMetrics, snapshotMetrics, updateMetric } from '../src/ui/metrics.ts';
@@ -163,7 +164,7 @@ function setup(t, children = [{ type: 'rect', id: 'shape', x: 100, y: 100, width
   inspector.append(layerTree); body.append(inspector, properties);
   const surface = new ElementStub('div'); surface.id = 'editor-surface'; body.append(surface);
   for (const [groupId, actions] of [
-    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool', 'insert-select', 'insert-checkbox', 'snap', 'preview']],
+    ['editor-toolbar', ['select-tool', 'rectangle-tool', 'text-tool', 'icon-tool', 'insert-select', 'insert-checkbox', 'insert-text-input', 'snap', 'preview']],
     ['editor-selection-toolbar', ['frame-selection', 'unframe-selection', 'duplicate', 'delete',
       'send-to-back', 'send-backward', 'bring-forward', 'bring-to-front', 'undo', 'redo', 'reset']],
   ]) {
@@ -326,6 +327,23 @@ test('Checkbox inserts from the toolbar and its inspector edits undo independent
   assert.deepEqual(node().props, { label: 'Send updates', initialChecked: true, disabled: true });
   key('keydown', 'z', { metaKey: true });
   assert.deepEqual(node().props, { label: 'Send updates', initialChecked: true });
+});
+
+test('the Text Input inspector authors type and placeholder independently of playback', (t) => {
+  const { editor, element, key } = setup(t, [], false, undefined, { board: { commit() {} } });
+  emit(element('editor-insert-text-input'), 'click');
+  const node = () => editor.scene.children[0];
+  assert.equal(node().component, 'text-input');
+  const placeholder = element('editor-text-input-placeholder');
+  placeholder.focus();
+  placeholder.value = 'Enter your password';
+  emit(placeholder, 'input');
+  emit(placeholder, 'keydown', { key: 'Enter' });
+  emit(element('editor-text-input-mode-password'), 'click');
+  assert.deepEqual(node().props, { label: 'Text input', placeholder: 'Enter your password', mode: 'password' });
+  assert.equal(element('editor-text-input-mode-password').getAttribute('aria-pressed'), 'true');
+  key('keydown', 'z', { metaKey: true });
+  assert.equal(node().props.mode, undefined);
 });
 
 function dragFixture(t, ids = 'abcde', clocked = false, motion) {
@@ -3089,6 +3107,46 @@ test('Stretch in a column owns component widths without changing their heights',
   choose('row');
   choose('stretch');
   assert.deepEqual(sizes(), [[160, 32], [120, 28]]);
+});
+
+for (const direction of ['row', 'column']) {
+  test(`Layers follows the visual order of a ${direction} stack and dragging up moves a child earlier`, (t) => {
+    const nested = reparentFrame('nested', orderingShapes('xy'));
+    const stack = { ...reparentFrame('stack', [orderingShapes('a')[0], nested, orderingShapes('b')[0]]),
+      layout: { direction, gap: 6 } };
+    const { editor, ids, bounds, point, pointer, key, overlayRect } = treeFixture(t, [stack]);
+    const axis = direction === 'row' ? 'x' : 'y';
+    const position = (id) => worldGeometry(editor.scene).get(id).nw[axis];
+    assert.ok(position('a') < position('nested') && position('nested') < position('b'));
+    assert.deepEqual(ids(), ['stack', 'a', 'nested', 'y', 'x', 'b']);
+
+    const target = [point('a')[0], bounds('a').y + 1];
+    pointer('pointerdown', ...point('b'));
+    pointer('pointermove', ...target);
+    assert.ok(overlayRect('ui-layer-insertion'));
+    pointer('pointerup', ...target);
+    assert.deepEqual(ids(), ['stack', 'b', 'a', 'nested', 'y', 'x']);
+    assert.ok(position('b') < position('a'));
+    key('keydown', 'z', { metaKey: true });
+    assert.deepEqual(ids(), ['stack', 'a', 'nested', 'y', 'x', 'b']);
+    assert.ok(position('a') < position('b'));
+
+    const afterSubtree = [point('nested')[0], bounds('nested').y + bounds('nested').height - 1];
+    pointer('pointerdown', ...point('a'));
+    pointer('pointermove', ...afterSubtree);
+    pointer('pointerup', ...afterSubtree);
+    assert.deepEqual(ids(), ['stack', 'nested', 'y', 'x', 'a', 'b']);
+    assert.ok(position('nested') < position('a') && position('a') < position('b'));
+  });
+}
+
+test('Afterglow lists its cover, note, tracks and footer in canvas order', (t) => {
+  const { editor, ids } = treeFixture(t, afterglow.children, { initialCollapsedFrameIds: AFTERGLOW_COLLAPSED_FRAMES });
+  const sectionIds = ['album-artwork', 'album-note', 'track-list', 'album-footer'];
+  assert.deepEqual(ids().filter((id) => sectionIds.includes(id)), sectionIds);
+  const corners = worldGeometry(editor.scene);
+  const topEdges = sectionIds.map((id) => corners.get(id).nw.y);
+  assert.ok(topEdges.every((y, index) => index === 0 || y > topEdges[index - 1]));
 });
 
 test('frame stroke and shadow edits round trip in history independently of children', (t) => {

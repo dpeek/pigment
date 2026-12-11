@@ -295,6 +295,7 @@ canvas {
   outline: none;
   text-box-trim: none;
 }
+.board-text-input { position: fixed; }
 
 #share-fallback:not([hidden]) {
   position: absolute;
@@ -310,35 +311,8 @@ canvas {
   pointer-events: auto;
 }
 #share-copy-text { min-width: 0; font: inherit; resize: vertical; }
-.viewer-toolbar button {
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.viewer-toolbar button:hover { background: var(--theme-hover, #383838); }
 body:is([data-screen="viewer"], [data-screen="preview"]) canvas { touch-action: none; cursor: grab; }
 body:is([data-screen="viewer"], [data-screen="preview"]) canvas:active { cursor: grabbing; }
-.viewer-toolbar {
-  position: fixed;
-  z-index: 2;
-  left: 50%;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  padding: 3px;
-  border: 1px solid var(--theme-border, #454545);
-  border-radius: 18px;
-  background: var(--theme-surface, #252525);
-  color: var(--theme-text, white);
-  font: inherit;
-  font-size: 13px;
-}
-.viewer-toolbar button { min-height: 38px; min-width: 40px; padding: 0 10px; white-space: nowrap; }
-.viewer-toolbar button:disabled { opacity: .45; cursor: default; }
 #viewer-status {
   position: absolute;
   top: 16px;

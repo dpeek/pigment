@@ -15,6 +15,8 @@ import { createMotion } from './core/motion';
 import { observeFrameInputs } from './app-invalidation';
 import { createEditor } from './editor/editor';
 import { initialSceneCamera } from './editor/initial-camera';
+import { createZoomToolbar } from './editor/zoom-toolbar';
+import { layoutZoomToolbarInBounds } from './editor/zoom-toolbar-layout';
 import { componentPageNames, type ComponentPage } from './screens/component-navigation';
 import { createThemePanel } from './ui/theme-panel';
 import { createThemeToolbar } from './ui/theme-toolbar';
@@ -133,22 +135,29 @@ async function start(): Promise<void> {
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   observeFrameInputs(canvas, clock.invalidate, events.signal);
   const boardImages = board && createBoardImages(board, renderer, clock.invalidate, events.signal);
-  const viewerToolbar = document.querySelector<HTMLElement>('#viewer-controls')!;
+  const tooltips = createTooltipController(window, events.signal, motion);
+
+  function drawOverlay(overlay: UiOverlay, extra: readonly UiLayer[], timestamp: number) {
+    const layers = [...uiLayers(overlay), ...extra];
+    const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
+    clock.wakeAt(tooltips.nextDeadline);
+    const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
+    if (tooltip) layers.push(...uiLayers(tooltip));
+    return { rectangles: [], labels: [], icons: [], layers: drawGlyphLabels(layers, shapeUiLabel), foreground: overlay.foreground };
+  }
+
   async function createPlayback(initial: Scene, signal: AbortSignal, camera?: Camera) {
     const { createBoardComponentPlayback } = await import('./board/component-playback');
     signal.throwIfAborted();
     const controls = createBoardComponentPlayback(canvas, clock.invalidate, signal);
-    const viewer = createBoardViewer(canvas, initial, clock.invalidate, camera ? undefined : {
-      zoomIn: document.querySelector<HTMLButtonElement>('#viewer-zoom-in')!,
-      zoomOut: document.querySelector<HTMLButtonElement>('#viewer-zoom-out')!,
-      fit: document.querySelector<HTMLButtonElement>('#viewer-fit')!,
-    }, signal, camera);
+    const viewer = createBoardViewer(canvas, initial, clock.invalidate, signal, { initialCamera: camera, motion });
     return {
       viewer,
       applyBoardScene: viewer.applyBoardScene,
-      render(composeOverlay?: (overlay: UiOverlay) => UiOverlay) {
+      render(composeOverlay: (overlay: UiOverlay) => UiOverlay) {
+        viewer.updateMotion();
         const { overlay, playback } = controls.render(viewer.scene, viewer.camera);
-        renderer.render(viewer.scene, composeOverlay?.(overlay) ?? overlay, viewer.camera, undefined, playback);
+        renderer.render(viewer.scene, composeOverlay(overlay), viewer.camera, undefined, playback);
       },
     };
   }
@@ -160,16 +169,26 @@ async function start(): Promise<void> {
     canvas.tabIndex = 0;
     canvas.setAttribute('aria-label', 'Read-only artboard');
     document.body.dataset.screen = 'viewer';
-    viewerToolbar.hidden = false;
     const status = document.querySelector<HTMLOutputElement>('#viewer-status')!;
-    const viewer = await createPlayback(board.scene, events.signal);
+    const playback = await createPlayback(board.scene, events.signal);
+    const { viewer } = playback;
+    const zoomToolbar = createZoomToolbar(canvas, {
+      zoomIn: viewer.zoomIn, zoomOut: viewer.zoomOut, resetZoom: viewer.fit,
+    }, motion, {
+      parent: document.body, semanticPrefix: 'viewer', id: 'viewer-zoom-toolbar', resetLabel: 'Fit to content',
+      layout: (zoom, minZoom) => layoutZoomToolbarInBounds(appToolbarFrame(canvas.clientWidth, canvas.clientHeight), zoom, minZoom),
+    });
+    events.signal.addEventListener('abort', zoomToolbar.destroy, { once: true });
     subscribeBoardView(board, (scene) => {
       boardImages?.hydrate(scene);
       viewer.applyBoardScene(scene);
     }, (message) => {
       showBoardStatus(status, message);
     }, events.signal);
-    drawWorkspace = () => viewer.render();
+    drawWorkspace = (timestamp) => playback.render((overlay) => {
+      zoomToolbar.update(viewer.camera.zoom, false, viewer.minZoom);
+      return drawOverlay(overlay, uiLayers(zoomToolbar.overlay), timestamp);
+    });
     clock.invalidate();
     import.meta.hot?.dispose(() => { stop(); renderer.destroy(); });
     return;
@@ -200,17 +219,6 @@ async function start(): Promise<void> {
     initialCamera: board || glassDemo ? undefined : initialSceneCamera(EXAMPLE_SCENE_BOUNDS, canvas.clientWidth, canvas.clientHeight),
     initialCollapsedFrameIds: board || glassDemo ? undefined : AFTERGLOW_COLLAPSED_FRAMES,
   });
-  const tooltips = createTooltipController(window, events.signal, motion);
-
-  function drawOverlay(overlay: UiOverlay, extra: readonly UiLayer[], timestamp: number) {
-    const layers = [...uiLayers(overlay), ...extra];
-    const target = tooltips.resolve(layers.flatMap((layer) => layer.tooltipTargets ?? []), timestamp);
-    clock.wakeAt(tooltips.nextDeadline);
-    const tooltip = target && tooltips.render(target, canvas.clientWidth, canvas.clientHeight);
-    if (tooltip) layers.push(...uiLayers(tooltip));
-    return { rectangles: [], labels: [], icons: [], layers: drawGlyphLabels(layers, shapeUiLabel), foreground: overlay.foreground };
-  }
-
   async function togglePreview() {
     if (loadingPreview) return;
     if (previewSession) {

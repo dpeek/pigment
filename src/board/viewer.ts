@@ -1,6 +1,7 @@
-import { DEFAULT_CAMERA, MAX_ZOOM, MIN_ZOOM, panCamera, zoomCameraAt, type Camera } from '../core/camera.ts';
+import { DEFAULT_CAMERA, MIN_ZOOM, panCamera, zoomCameraAt, type Camera } from '../core/camera.ts';
 import type { Point } from '../core/geometry.ts';
-import { nextZoomLevel } from '../core/zoom-motion.ts';
+import type { Motion } from '../core/motion.ts';
+import { createZoomMotion, nextZoomLevel } from '../core/zoom-motion.ts';
 import { initialSceneCamera } from '../editor/initial-camera.ts';
 import { mapNodes, resolveScene } from '../editor/scene-tree.ts';
 import { getSelectionBounds } from '../editor/selection.ts';
@@ -9,8 +10,6 @@ import type { Scene } from '../scene.ts';
 import { refreshTextBounds } from '../text-layout.ts';
 import { onFontMetricsChange } from '../text-metrics.ts';
 import { createPinchZoom } from '../ui/pinch-zoom.ts';
-
-type ViewerControls = { zoomIn: HTMLButtonElement; zoomOut: HTMLButtonElement; fit: HTMLButtonElement };
 
 function layoutScene(scene: Scene): Scene {
   const children = mapNodes(scene.children, node => node.type === 'text' ? refreshTextBounds(node) : node);
@@ -24,12 +23,14 @@ function boardBounds(scene: Scene) {
 
 /** The viewer only projects shared scenes. All input acts on this visitor's camera. */
 export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene, invalidate: () => void,
-  controls: ViewerControls | undefined, signal: AbortSignal, initialCamera?: Camera) {
+  signal: AbortSignal, { initialCamera, motion }: { initialCamera?: Camera; motion?: Motion } = {}) {
   let source = initialScene;
   let scene = layoutScene(source);
   let bounds = boardBounds(scene);
   let camera = initialCamera ?? fittedCamera();
   let pan: { id: number; start: Point; camera: Camera } | undefined;
+  const zoomMotion = createZoomMotion(motion);
+  let zoomViewport: { width: number; height: number } | undefined;
 
   function fittedCamera(): Camera {
     return bounds ? initialSceneCamera(bounds, canvas.clientWidth, canvas.clientHeight, { allowZoomOutToFit: true })
@@ -40,33 +41,50 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
     // navigable if an incoming change shrinks the board's extent.
     return Math.min(MIN_ZOOM, fittedCamera().zoom, camera.zoom);
   }
-  function refresh(): void {
-    if (controls) {
-      controls.zoomIn.disabled = camera.zoom >= MAX_ZOOM;
-      controls.zoomOut.disabled = camera.zoom <= minimumZoom();
-    }
-    invalidate();
-  }
   function setCamera(next: Camera): void {
     camera = next;
-    refresh();
+    invalidate();
   }
   function at(event: MouseEvent): Point {
     const rect = canvas.getBoundingClientRect();
     return { x: (event.clientX - rect.left) * canvas.clientWidth / (rect.width || 1),
       y: (event.clientY - rect.top) * canvas.clientHeight / (rect.height || 1) };
   }
-  function setZoom(value: number, anchor = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }): void {
-    setCamera(zoomCameraAt(camera, anchor, value, minimumZoom()));
+  function stopZoom(): void {
+    zoomMotion.stop();
+    zoomViewport = undefined;
   }
-  function zoom(factor: number, anchor?: Point): void {
-    setZoom(camera.zoom * factor, anchor);
+  function updateMotion(): void {
+    if (!zoomViewport) return;
+    if (zoomViewport.width !== canvas.clientWidth || zoomViewport.height !== canvas.clientHeight) {
+      stopZoom();
+      return;
+    }
+    const next = zoomMotion.sample();
+    if (next) camera = next;
+    else zoomViewport = undefined;
+  }
+  function animateCamera(destination: Camera): void {
+    if (pan || pinch.active) return;
+    const next = zoomMotion.toCamera(camera, destination);
+    zoomViewport = { width: canvas.clientWidth, height: canvas.clientHeight };
+    if (next !== camera) setCamera(next);
+    updateMotion();
+  }
+  function setZoom(value: number): void {
+    const anchor = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+    const destination = zoomCameraAt(camera, anchor, value, minimumZoom());
+    if (destination.zoom !== zoomMotion.targetZoom(camera.zoom)) animateCamera(destination);
+  }
+  function fit(): void {
+    animateCamera(fittedCamera());
   }
   function zoomIn(): void {
-    setZoom(controls ? camera.zoom * 1.5 : nextZoomLevel(camera.zoom, 1));
+    setZoom(nextZoomLevel(zoomMotion.targetZoom(camera.zoom), 1));
   }
   function zoomOut(): void {
-    setZoom(controls || camera.zoom <= MIN_ZOOM ? camera.zoom / 1.5 : nextZoomLevel(camera.zoom, -1));
+    const target = zoomMotion.targetZoom(camera.zoom);
+    setZoom(target <= MIN_ZOOM ? target / 1.5 : nextZoomLevel(target, -1));
   }
   function endPan(): void {
     if (!pan) return;
@@ -78,7 +96,7 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
   const pinch = createPinchZoom(canvas, {
     pointFromEvent: at,
     canStart: (_event, _point, first) => !pan || pan.id === first,
-    begin() { endPan(); return camera; },
+    begin() { stopZoom(); endPan(); return camera; },
     minZoom: minimumZoom,
     update: setCamera,
   }, signal);
@@ -86,6 +104,7 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
   const events = { signal };
   canvas.addEventListener('pointerdown', event => {
     if (pan || pinch.active || !event.isPrimary || (event.button !== 0 && event.button !== 1)) return;
+    stopZoom();
     event.preventDefault();
     canvas.focus({ preventScroll: true });
     pan = { id: event.pointerId, start: at(event), camera };
@@ -109,50 +128,52 @@ export function createBoardViewer(canvas: HTMLCanvasElement, initialScene: Scene
   for (const type of ['pointercancel', 'lostpointercapture'] as const) {
     canvas.addEventListener(type, event => { if (pan?.id === event.pointerId) endPan(); }, events);
   }
-  window.addEventListener('blur', endPan, events);
-  signal.addEventListener('abort', endPan, { once: true });
+  function cancelNavigation(): void { stopZoom(); endPan(); }
+  window.addEventListener('blur', cancelNavigation, events);
+  signal.addEventListener('abort', cancelNavigation, { once: true });
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     if (pan || pinch.active) return;
+    stopZoom();
     const line = event.deltaMode === WheelEvent.DOM_DELTA_LINE, page = event.deltaMode === WheelEvent.DOM_DELTA_PAGE;
     const dx = event.deltaX * (line ? 16 : page ? canvas.clientWidth : 1);
     const dy = event.deltaY * (line ? 16 : page ? canvas.clientHeight : 1);
-    if (event.ctrlKey || event.metaKey) zoom(Math.exp(-Math.max(-1000, Math.min(1000, dy)) * 0.002), at(event));
-    else setCamera(panCamera(camera, event.shiftKey && !dx ? { x: -dy, y: 0 } : { x: -dx, y: -dy }));
+    if (event.ctrlKey || event.metaKey) {
+      const factor = Math.exp(-Math.max(-1000, Math.min(1000, dy)) * 0.002);
+      setCamera(zoomCameraAt(camera, at(event), camera.zoom * factor, minimumZoom()));
+    } else setCamera(panCamera(camera, event.shiftKey && !dx ? { x: -dy, y: 0 } : { x: -dx, y: -dy }));
   }, { signal, passive: false });
   canvas.addEventListener('keydown', event => {
     if (pan || pinch.active || event.metaKey || event.ctrlKey || event.altKey) return;
     const step = event.shiftKey ? 120 : 40;
     switch (event.key) {
-      case 'ArrowLeft': setCamera(panCamera(camera, { x: step, y: 0 })); break;
-      case 'ArrowRight': setCamera(panCamera(camera, { x: -step, y: 0 })); break;
-      case 'ArrowUp': setCamera(panCamera(camera, { x: 0, y: step })); break;
-      case 'ArrowDown': setCamera(panCamera(camera, { x: 0, y: -step })); break;
+      case 'ArrowLeft': stopZoom(); setCamera(panCamera(camera, { x: step, y: 0 })); break;
+      case 'ArrowRight': stopZoom(); setCamera(panCamera(camera, { x: -step, y: 0 })); break;
+      case 'ArrowUp': stopZoom(); setCamera(panCamera(camera, { x: 0, y: step })); break;
+      case 'ArrowDown': stopZoom(); setCamera(panCamera(camera, { x: 0, y: -step })); break;
       case '+': case '=': zoomIn(); break;
       case '-': zoomOut(); break;
-      case 'Home': setCamera(fittedCamera()); break;
+      case 'Home': fit(); break;
       default: return;
     }
     event.preventDefault();
   }, events);
-  controls?.zoomIn.addEventListener('click', zoomIn, events);
-  controls?.zoomOut.addEventListener('click', zoomOut, events);
-  controls?.fit.addEventListener('click', () => setCamera(fittedCamera()), events);
-
   function applyBoardScene(next: Scene): void {
     source = next;
     scene = layoutScene(source);
     bounds = boardBounds(scene);
-    refresh();
+    invalidate();
   }
   onFontMetricsChange(() => applyBoardScene(source), signal);
-  refresh();
+  invalidate();
   return {
     get scene() { return scene; },
     get camera() { return camera; },
     get minZoom() { return minimumZoom(); },
     zoomIn,
     zoomOut,
+    fit,
+    updateMotion,
     resetZoom() { setZoom(DEFAULT_CAMERA.zoom); },
     applyBoardScene,
   };

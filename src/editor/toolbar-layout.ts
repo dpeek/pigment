@@ -12,7 +12,7 @@ export { containsPoint } from '../ui/action-toolbar-layout.ts';
 const TOOL_SHORTCUTS = { select: 'V', rectangle: 'R', text: 'T', icon: 'I' } as const;
 export type EditorTool = keyof typeof TOOL_SHORTCUTS;
 const TOOLS = Object.keys(TOOL_SHORTCUTS) as EditorTool[];
-export const MODE_ACTIONS = [...TOOLS, 'insertSelect', 'insertCheckbox', 'snap', 'preview'] as const;
+export const MODE_ACTIONS = [...TOOLS, 'insertSelect', 'insertCheckbox', 'insertTextInput', 'snap', 'preview'] as const;
 export type ToolbarAction = typeof MODE_ACTIONS[number] | OrderingAction | 'frameSelection' | 'unframeSelection'
   | 'duplicate' | 'delete' | 'undo' | 'redo' | 'reset';
 export type ToolbarButton = ActionToolbarButton<ToolbarAction> & { icon: IconId; label: string };
@@ -38,7 +38,7 @@ export type ToolbarAvailability = {
 };
 
 export function toolbarActionAvailable(action: ToolbarAction, state: ToolbarAvailability): boolean {
-  if (action === 'insertSelect' || action === 'insertCheckbox') return !!state.canInsertComponents;
+  if (action === 'insertSelect' || action === 'insertCheckbox' || action === 'insertTextInput') return !!state.canInsertComponents;
   if (action === 'preview') return !!state.canPreview;
   if (isOrderingAction(action)) return !!state.hasSelection && (!state.tool || state.tool === 'select') && state.ordering?.[action] === true;
   if (action === 'frameSelection') return !!state.hasSelection && !!state.canFrameSelection;
@@ -94,7 +94,7 @@ export function layoutToolbar(viewportWidth: number, viewportHeight: number, sta
 const LABELS: Record<ToolbarAction, string> = {
   ...LAYER_ORDER_LABELS,
   select: 'Select', rectangle: 'Rectangle', text: 'Text', icon: 'Icon',
-  insertSelect: 'Insert Select', insertCheckbox: 'Insert Checkbox', snap: 'Snap to shapes', preview: 'Preview',
+  insertSelect: 'Insert Select', insertCheckbox: 'Insert Checkbox', insertTextInput: 'Insert Text Input', snap: 'Snap to shapes', preview: 'Preview',
   frameSelection: 'Frame selection', unframeSelection: 'Unframe selection', duplicate: 'Duplicate selection', delete: 'Delete',
   undo: 'Undo', redo: 'Redo', reset: 'Reset',
 };
@@ -102,7 +102,8 @@ const LABELS: Record<ToolbarAction, string> = {
 export function toolbarIcon(action: ToolbarAction): IconId {
   if (action === 'preview') return 'eye';
   if (action === 'insertSelect') return 'chevrons-up-down';
-  if (action === 'insertCheckbox') return 'check';
+  if (action === 'insertCheckbox') return 'square-check';
+  if (action === 'insertTextInput') return 'square-letter-i';
   return action === 'icon' ? 'icons' : action === 'frameSelection' ? 'frame'
     : action === 'unframeSelection' ? 'unframe' : action;
 }

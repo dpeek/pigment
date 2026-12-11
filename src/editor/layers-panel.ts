@@ -30,8 +30,10 @@ type SelectionModifiers = { range?: boolean; toggle?: boolean };
 type Press = SelectionModifiers & { pointerId: number; start: Point; rowId?: string; disclosure?: boolean; thumbGrab?: number };
 type Drag = { ids: string[]; selected: Set<string>; label: string; target?: LayerDropTarget; lastTime?: number };
 const DRAG_THRESHOLD = 5;
-const LAYER_TYPE_ICONS = { rect: 'rectangle', text: 'text', icon: 'icons', frame: 'frame', select: 'chevrons-up-down', checkbox: 'check' } as const;
-const LAYER_TYPE_LABELS = { rect: 'Rectangle', text: 'Text', icon: 'Icon', frame: 'Frame', select: 'Select component', checkbox: 'Checkbox component' } as const;
+const LAYER_TYPE_ICONS = { rect: 'rectangle', text: 'text', icon: 'icons', frame: 'frame',
+  select: 'chevrons-up-down', checkbox: 'check', 'text-input': 'case-sensitive' } as const;
+const LAYER_TYPE_LABELS = { rect: 'Rectangle', text: 'Text', icon: 'Icon', frame: 'Frame',
+  select: 'Select component', checkbox: 'Checkbox component', 'text-input': 'Text Input component' } as const;
 
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */
 export function createLayersPanel(surface: HTMLElement,
@@ -184,11 +186,14 @@ export function createLayersPanel(surface: HTMLElement,
 
   function flattenRows(scene: Scene): LayerTreeRow[] {
     const result: LayerTreeRow[] = [];
-    const visit = (children: readonly SceneNode[], parentId: string | null, depth: number) => {
-      for (let index = children.length - 1; index >= 0; index--) {
+    const visit = (children: readonly SceneNode[], parentId: string | null, depth: number, layoutOrder = false) => {
+      for (let position = 0; position < children.length; position++) {
+        const index = layoutOrder ? position : children.length - 1 - position;
         const node = children[index];
-        result.push({ node, parentId, depth, siblingIndex: index });
-        if (node.type === 'frame' && !collapsed.has(node.id)) visit(node.children, node.id, depth + 1);
+        result.push({ node, parentId, depth, siblingIndex: index, layoutOrder });
+        if (node.type === 'frame' && !collapsed.has(node.id)) {
+          visit(node.children, node.id, depth + 1, !!node.layout);
+        }
       }
     };
     visit(scene.children, null, 0);
