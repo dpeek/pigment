@@ -358,7 +358,7 @@ export function documentLayers(
         let field: UiLayer;
         if (node.component === "checkbox") {
           field = renderCheckbox(
-            { id: node.id, bounds, label: node.props.label },
+            { id: node.id, bounds, label: node.props.label, flush: true },
             live?.component === "checkbox"
               ? live.appearance
               : {

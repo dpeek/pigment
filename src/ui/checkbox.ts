@@ -12,6 +12,7 @@ type CheckboxProps = {
   bounds: Rect;
   label?: string;
   labelPosition?: "left" | "right";
+  flush?: boolean;
   motion?: InteractionFills;
   shapeLabel?: ShapeLabel;
 };
@@ -46,13 +47,14 @@ export function createCheckboxInput(
   return input;
 }
 
-/** An unlabeled indicator is centered in its hit area. A label shares that hit area. */
+/** The indicator and label share a hit area. A flush checkbox draws from its top edge. */
 export function renderCheckbox(
   {
     id,
     bounds,
     label,
     labelPosition = "right",
+    flush = false,
     motion,
     shapeLabel,
   }: CheckboxProps,
@@ -60,8 +62,8 @@ export function renderCheckbox(
 ): UiLayer {
   const size = Math.min(20, bounds.width, bounds.height);
   if (size <= 0) return { rectangles: [], icons: [], labels: [] };
-  const inset = Math.min(4, (bounds.width - size) / 2);
-  let x = bounds.x + (bounds.width - size) / 2;
+  const inset = flush ? 0 : Math.min(4, (bounds.width - size) / 2);
+  let x = flush ? bounds.x : bounds.x + (bounds.width - size) / 2;
   if (label)
     x =
       labelPosition === "left"
@@ -69,7 +71,7 @@ export function renderCheckbox(
         : bounds.x + inset;
   const box = {
     x,
-    y: bounds.y + (bounds.height - size) / 2,
+    y: flush ? bounds.y : bounds.y + (bounds.height - size) / 2,
     width: size,
     height: size,
   };
@@ -129,7 +131,7 @@ export function renderCheckbox(
       text: label,
       font,
       x: box.x + size + gap,
-      y: bounds.y + bounds.height / 2,
+      y: box.y + size / 2,
       color: foreground,
     },
     shapeLabel,

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { transformBounds, translation } from "../src/core/geometry.ts";
 
 const { renderCheckbox } = await import("../src/ui/checkbox.ts");
 const { iconCatalog } = await import("../src/icons/index.ts");
+const { documentLayers } = await import("../src/renderer.ts");
 
 const textWidth = (text) => text.length * 6;
 globalThis.OffscreenCanvas = class {
@@ -15,6 +17,54 @@ const bounds = { x: 15, y: 11, width: 160, height: 32 };
 const props = { id: "clip", bounds };
 const indicator = (layer) =>
   layer.rectangles.find((rect) => rect.id === props.id);
+
+test("artboard checkboxes align with the top-left of their frame’s content area", () => {
+  const parent = {
+    id: "form",
+    type: "frame",
+    x: 0,
+    y: 0,
+    width: 128,
+    height: 48,
+    transform: translation(100, 50),
+    layout: { direction: "column", paddingX: 12, paddingY: 6 },
+    children: [
+      {
+        id: "remember",
+        type: "component",
+        component: "checkbox",
+        version: 1,
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 32,
+        props: { label: "Remember me", initialChecked: true },
+      },
+    ],
+  };
+  const layers = documentLayers(
+    {
+      background: { type: "solid", color: { r: 0, g: 0, b: 0, a: 1 } },
+      children: [parent],
+    },
+    { x: 0, y: 0, zoom: 1 },
+    300,
+    200,
+  );
+  const box = layers
+    .flatMap(({ rectangles }) => rectangles)
+    .find(({ id }) => id === "remember");
+  assert.deepEqual(transformBounds(box.transform, box), {
+    x: 112,
+    y: 56,
+    width: 20,
+    height: 20,
+  });
+  const label = layers
+    .flatMap(({ labels }) => labels)
+    .find(({ text }) => text === "Remember me");
+  assert.equal(label.y, box.y + box.height / 2);
+});
 
 test("checkbox labels default to the right and can sit to the left of the indicator", () => {
   for (const labelPosition of [undefined, "right", "left"]) {
