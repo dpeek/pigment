@@ -120,7 +120,7 @@ async function mockRaster(t, pathBackend = "canvas") {
       submit() {},
       copyExternalImageToTexture: (...args) => uploads.push(args),
       writeBuffer: (_buffer, _offset, data, start, length) =>
-        writes.push([...data.slice(start, start + length)]),
+        writes.push(Array.from(data.subarray(start, start + length))),
     },
   };
   const renderer = await createRasterRenderer(

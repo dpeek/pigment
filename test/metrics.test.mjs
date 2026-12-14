@@ -44,7 +44,7 @@ test("control spacing resolves against each label size and restores both earlier
   const {
     controlPaddingXEm,
     controlPaddingYEm,
-    contentGapEm,
+    contentGapEm: _contentGapEm,
     listItemRadius,
     ...rest
   } = snapshotMetrics();

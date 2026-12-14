@@ -1577,7 +1577,7 @@ test("each floating accordion has one rounded surface and its selection mask fol
     () => {},
     () => now,
   );
-  const { editor, surface, element, select, overlayRect } = dragFixture(
+  const { editor, element, select, overlayRect } = dragFixture(
     t,
     "abc",
     false,
@@ -4506,7 +4506,7 @@ test("outline text editing shares geometry, document history, and IME state insi
     transform,
     children: [child],
   };
-  const { editor, element, surface, pointer, key } = setup(t, [frame]);
+  const { editor, element, pointer, key } = setup(t, [frame]);
   const current = () => findNode(editor.scene, child.id);
   const decoration = () =>
     editor.overlay.foreground.find((layer) => layer.clipFrames?.length);
@@ -5301,7 +5301,7 @@ test("nested text editing places the native input in world coordinates and retai
     transform: { a: 0, b: 1, c: -1, d: 0, tx: 500, ty: 100 },
     children: [text],
   };
-  const { editor, element, surface, key } = setup(t, [parent]);
+  const { editor, element, key } = setup(t, [parent]);
   emit(
     element("editor-layers").children.find(
       (row) => row.dataset.layerId === text.id,

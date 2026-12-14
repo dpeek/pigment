@@ -930,15 +930,15 @@ test("dismissed menus and clipped select fields stop requesting motion frames", 
   );
   open();
   pointer("pointermove", rowPoint(2));
-  select.popupLayers;
+  void select.popupLayers;
   const before = wakes;
   assert.ok(before > 0);
   select.close();
   motion.sample((now += 10));
   assert.equal(wakes, before);
-  select.layers;
+  void select.layers;
   pointer("pointermove", center(anchor));
-  select.layers;
+  void select.layers;
   assert.ok(wakes > before);
   assert.deepEqual(
     select.fieldLayers({}, { x: 0, y: 0, width: 20, height: 20 }),

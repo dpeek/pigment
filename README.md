@@ -390,6 +390,8 @@ Disabled. Invalid values give the field a red glow, even while it has focus.
 Correcting the value restores the focus glow. Use the Columns or Rows menu to swap
 state and value format. Each cell holds its state so the examples can be compared side by side.
 
+## Local development
+
 Requires Bun 1.4.4 or later, a Node.js version supported by the Cloudflare CLI (22.23+, 24.22+, or 26.12+ within those major versions), and a browser with WebGPU support.
 
 ```sh
@@ -980,10 +982,15 @@ node that remains selectable through its bounds or the layer list. Solid and gra
 borders add no triangles or draw calls.
 
 ```sh
-bun run check   # TypeScript checks
-bun run test    # Run the suite with per-file isolation
-bun run build   # Check and build to .cloudflare/output/
+bun run oru commands --json  # Discover commands and tool versions
+bun run oru verify           # Check formatting, types, lint, tests and build
+bun run oru browser guide    # Test with the managed or local Chrome session
 ```
+
+[DevTools](docs/devtools.md) provides the same verification locally and in the
+Orumai runner. Use `bun run oru format` to apply formatting. The standalone
+`bun run check` covers both the app and Worker, `bun run test` isolates test
+files, and `bun run build` checks types before building to `.cloudflare/output/`.
 
 Use `bun run deploy` to build and publish Pigment at [dpeek.com/pigment](https://dpeek.com/pigment/). Run
 `bun run deploy:check` to build and check the deployment without uploading it.

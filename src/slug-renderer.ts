@@ -257,9 +257,9 @@ function packPaths(
     pathCount++;
   }
   return {
-    curves: new Float32Array(
-      allCurves.length ? allCurves : new Array<number>(8).fill(0),
-    ),
+    curves: allCurves.length
+      ? new Float32Array(allCurves)
+      : new Float32Array(8),
     paths: pathBuffer.slice(0, Math.max(32, pathCount * 32)),
     bands: new Uint32Array(headers.length ? headers : [0, 0]),
     indices: new Uint32Array(indices.length ? indices : [0]),

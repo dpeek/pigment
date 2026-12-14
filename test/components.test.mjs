@@ -393,7 +393,7 @@ test("keyboard use reveals the scrolled field, cancels a pending choice, and clo
   surface.clientHeight = 460;
   const scroller = find("button-matrix-scroll");
   scroller.scrollTop = 120;
-  screen.overlay;
+  void screen.overlay;
   const trigger = find("button-axis-columns");
   trigger.focus();
   assert.ok(scroller.scrollTop < 120);
@@ -495,7 +495,7 @@ test("page switches restore the comparison, its scroll offsets and sensible focu
   assert.equal(specimens(screen)[0].x, before.x);
   assert.equal(surface.dataset.scrollOffset, "75");
   surface.clientWidth = 0;
-  screen.overlay;
+  void screen.overlay;
   assert.equal(find("button-axis-columns").disabled, true);
 });
 

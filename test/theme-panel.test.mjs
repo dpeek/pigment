@@ -989,7 +989,7 @@ test("compact theme sections keep the icon rail fixed and show color rows in an 
 });
 
 test("activating the sidebar never steals keyboard focus and deactivation releases a numeric scrub", (t) => {
-  const { panel, surface, element, click, pointer } = setup(t);
+  const { panel, surface, element, pointer } = setup(t);
   assert.equal(document.activeElement, undefined);
   const input = element("theme-metric-controlPaddingXEm");
   input.focus();
@@ -1098,14 +1098,14 @@ test("all three sections open independently and collapsing a section finishes it
 });
 
 test("growing the control padding keeps the active spacing row revealed through commit", (t) => {
-  const { panel, surface, element, click, draft, key } = setup(t);
+  const { panel, surface, element, draft, key } = setup(t);
   surface.clientWidth = 640;
   surface.clientHeight = 480;
   const input = element("theme-metric-controlPaddingYEm");
   input.focus();
   const before = Number(surface.dataset.scrollOffset);
   draft(input.id, 2);
-  panel.overlay;
+  void panel.overlay;
   assert.equal(input.dataset.editing, "true");
   assert.equal(document.activeElement, input);
   assert.ok(Number(surface.dataset.scrollOffset) > before);

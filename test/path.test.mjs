@@ -63,12 +63,14 @@ test("path validation rejects malformed commands, missing contours, and nonfinit
 });
 
 test("graphic validation rejects invalid viewBoxes and styles before reaching a backend", () => {
+  const sparseShapes = [];
+  sparseShapes.length = 1;
   for (const value of [
     null,
     {},
     { viewBox: box },
     { viewBox: box, shapes: [null] },
-    { viewBox: box, shapes: new Array(1) },
+    { viewBox: box, shapes: sparseShapes },
   ])
     assert.equal(isValidVectorGraphic(value), false);
   for (const patch of [

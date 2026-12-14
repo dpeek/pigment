@@ -27,7 +27,7 @@ export function boardPosition(node: SceneNode): NodePlacement {
 }
 
 export function boardLayer<T extends SceneNode>(node: T): PositionedLayer<T> {
-  const { transform, ...fields } = node;
+  const { transform: _transform, ...fields } = node;
   return { ...fields, ...boardPosition(node) } as PositionedLayer<T>;
 }
 

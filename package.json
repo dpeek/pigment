@@ -10,14 +10,15 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "check": "bun --bun tsc --noEmit && bun --bun tsc -p worker",
+    "check": "bun check --no-script && bun check --no-script -p worker",
     "test": "bun --no-env-file test --isolate ./test",
     "fonts:build": "uv run tools/fonts/build.py",
     "bench:slug-strokes": "bun test/slug-stroke-bench.mjs",
-    "build": "bun run check && vite build",
+    "build": "bun run check && bun run build:app",
+    "build:app": "vite build",
     "orumai:setup": "bun --no-env-file install --frozen-lockfile",
     "orumai:session": "node tools/runner-session.ts",
-    "orumai:verify": "bun --no-env-file run test && bun --no-env-file run build",
+    "orumai:verify": "oru verify",
     "orumai:deploy": "bun run deploy",
     "deploy": "bun run build && cf deploy --prebuilt",
     "deploy:check": "bun run build && cf deploy --prebuilt --dry-run",
@@ -33,10 +34,9 @@
     "@cloudflare/vite-plugin": "2.0.1",
     "@cloudflare/workers-types": "5.20261208.1",
     "@webgpu/types": "0.1.74",
-    "agent-browser": "0.45.0",
+    "@orumai/devtools": "0.4.0",
     "cf": "1.0.0",
     "miniflare": "5.20261207.1",
-    "typescript": "7.0.2",
     "vite": "8.4.0"
   }
 }
