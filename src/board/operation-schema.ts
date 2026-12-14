@@ -4,6 +4,7 @@ import { BOARD_IMAGE_ID_PATTERN } from "./image-assets.ts";
 import {
   STACK_ALIGNMENTS,
   STACK_DIRECTIONS,
+  STACK_MAIN_SIZES,
   TEXT_SIZING_MODES,
   type Scene,
   type SceneNode,
@@ -23,6 +24,12 @@ import {
   TEXT_INPUT_LABEL_LIMIT,
   TEXT_INPUT_MODES,
 } from "../text-input-component.ts";
+import {
+  BUTTON_COMPONENT_VERSION,
+  BUTTON_LABEL_LIMIT,
+  BUTTON_STYLES,
+} from "../button-component.ts";
+import { FIELD_COMPONENT_VERSION } from "../field-component.ts";
 
 type Schema = {
   type?: "object" | "array" | "string" | "number" | "boolean" | "null";
@@ -108,6 +115,8 @@ const componentProps = {
   select: ref("selectProps"),
   checkbox: ref("checkboxProps"),
   "text-input": ref("textInputProps"),
+  button: ref("buttonProps"),
+  field: ref("fieldProps"),
 };
 const component = {
   ...geometry,
@@ -152,6 +161,15 @@ const componentNode = (
       type: values("component"),
       id,
       ...component,
+      ...(kind === "field"
+        ? {
+            height: {
+              ...size,
+              description:
+                "Derived from Field props. Use 56 with a visible label or 36 with showLabel set to false.",
+            },
+          }
+        : {}),
       component: values(kind),
       version: { enum: [version] },
       props: componentProps[kind],
@@ -220,6 +238,11 @@ const definitions: Record<string, Schema> = {
     {
       direction: values(...STACK_DIRECTIONS),
       align: values(...STACK_ALIGNMENTS),
+      mainSize: {
+        ...values(...STACK_MAIN_SIZES),
+        description:
+          "Hug derives height for a column or width for a row. Defaults to fixed.",
+      },
       gap: number,
       paddingX: number,
       paddingY: number,
@@ -300,11 +323,32 @@ const definitions: Record<string, Schema> = {
     },
     ["label"],
   ),
+  buttonProps: object(
+    {
+      label: { type: "string", minLength: 1, maxLength: BUTTON_LABEL_LIMIT },
+      style: values(...BUTTON_STYLES),
+      disabled: bool,
+    },
+    ["label"],
+  ),
+  fieldProps: object(
+    {
+      showLabel: bool,
+      control: object({
+        component: values("text-input"),
+        version: { enum: [TEXT_INPUT_COMPONENT_VERSION] },
+        props: ref("textInputProps"),
+      }),
+    },
+    ["control"],
+  ),
   component: {
     anyOf: [
       componentNode("select", SELECT_COMPONENT_VERSION),
       componentNode("checkbox", CHECKBOX_COMPONENT_VERSION),
       componentNode("text-input", TEXT_INPUT_COMPONENT_VERSION),
+      componentNode("button", BUTTON_COMPONENT_VERSION),
+      componentNode("field", FIELD_COMPONENT_VERSION),
     ],
   },
 };

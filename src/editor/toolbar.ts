@@ -25,6 +25,8 @@ const BUTTON_IDS: Record<ToolbarAction, string> = {
   insertSelect: "editor-insert-select",
   insertCheckbox: "editor-insert-checkbox",
   insertTextInput: "editor-insert-text-input",
+  insertButton: "editor-insert-button",
+  insertField: "editor-insert-field",
   snap: "editor-snap",
   preview: "editor-preview",
   frameSelection: "editor-frame-selection",

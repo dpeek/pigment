@@ -416,11 +416,66 @@ test("an agent-authored Select and Checkbox form survives a board restart", asyn
     const dialog = (
       await (await fetch(origin + sceneUrl)).json()
     ).scene.children.find(({ id }) => id === "login");
+    expect(dialog.layout.mainSize).toBe("hug");
+    const fields = dialog.children.filter(
+      ({ component }) => component === "field",
+    );
+    expect(fields.map(({ props }) => props.control.props.mode)).toEqual([
+      "email",
+      "password",
+    ]);
+    expect(fields.map(({ height }) => height)).toEqual([56, 56]);
+    const emailProps = fields[0].props;
     expect(
-      dialog.children
-        .filter(({ component }) => component === "text-input")
-        .map(({ props }) => props.mode),
-    ).toEqual(["email", "password"]);
+      (
+        await post(operationsUrl, {
+          requestId: "hide-field-label",
+          operations: [
+            {
+              op: "set",
+              id: "email",
+              values: { props: { ...emailProps, showLabel: false } },
+            },
+          ],
+        })
+      ).status,
+    ).toBe(200);
+    expect(dialog.children.at(-1)).toMatchObject({
+      id: "sign-in",
+      component: "button",
+      version: 1,
+      props: { label: "Sign in", style: "primary" },
+    });
+    const editButton = (requestId, props) =>
+      post(operationsUrl, {
+        requestId,
+        operations: [{ op: "set", id: "sign-in", values: { props } }],
+      });
+    expect(
+      (
+        await editButton("invalid-button-style", {
+          label: "Sign in",
+          style: "loud",
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (await editButton("invalid-button-label", { label: "Sign\nin" })).status,
+    ).toBe(422);
+    const buttonProps = {
+      label: "Continue",
+      style: "secondary",
+      disabled: true,
+    };
+    expect((await editButton("edit-button", buttonProps)).status).toBe(200);
+    const savedDialog = (
+      await (await fetch(origin + sceneUrl)).json()
+    ).scene.children.find(({ id }) => id === "login");
+    expect(savedDialog.height).toBe(dialog.height - 20);
+    expect(savedDialog.children.at(-1).props).toEqual(buttonProps);
+    expect(savedDialog.children.find(({ id }) => id === "email")).toMatchObject(
+      { height: 36, props: { showLabel: false } },
+    );
     expect(
       (
         await post(operationsUrl, {
@@ -431,9 +486,15 @@ test("an agent-authored Select and Checkbox form survives a board restart", asyn
               id: "password",
               values: {
                 props: {
-                  label: "Password",
-                  mode: "password",
-                  value: "test-only",
+                  control: {
+                    component: "text-input",
+                    version: 1,
+                    props: {
+                      label: "Password",
+                      mode: "password",
+                      value: "test-only",
+                    },
+                  },
                 },
               },
             },

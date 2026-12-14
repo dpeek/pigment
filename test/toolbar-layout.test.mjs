@@ -162,7 +162,7 @@ test("editable boards place Insert Select with the tools and the Preview eye dir
       canInsertComponents: true,
       canPreview: true,
     });
-    assert.deepEqual(actions(layout).slice(0, 9), [
+    assert.deepEqual(actions(layout).slice(0, 11), [
       "select",
       "rectangle",
       "text",
@@ -170,13 +170,18 @@ test("editable boards place Insert Select with the tools and the Preview eye dir
       "insertSelect",
       "insertCheckbox",
       "insertTextInput",
+      "insertField",
+      "insertButton",
       "snap",
       "preview",
     ]);
-    const [select, checkbox, textInput, , preview] = layout.buttons.slice(4);
+    const [select, checkbox, textInput, field, button, , preview] =
+      layout.buttons.slice(4);
     assert.equal(select.icon, "chevrons-up-down");
     assert.equal(checkbox.icon, "square-check");
     assert.equal(textInput.icon, "square-letter-i");
+    assert.equal(field.icon, "case-sensitive");
+    assert.equal(button.icon, "square-mouse-pointer");
     assert.equal(
       pickToolbarButton(layout, center(select))?.action,
       "insertSelect",

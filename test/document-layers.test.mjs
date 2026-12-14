@@ -7,6 +7,7 @@ import {
   translation,
 } from "../src/core/geometry.ts";
 import { cameraTransform } from "../src/core/camera.ts";
+import { reflowScene } from "../src/frame-layout.ts";
 
 const { documentLayers } = await import("../src/renderer.ts");
 
@@ -193,6 +194,91 @@ test("rendering an authored stack positions its children before applying frame a
     ],
   );
   assert.deepEqual(scene, before);
+});
+
+test("Hug measures nested stacks inside out and shares their bounds with clipping and rendering", () => {
+  const inner = {
+    ...frame("inner", [
+      { ...rect("fill"), layoutFill: true },
+      rect("scaled", { a: 1, b: 0, c: 0, d: 0.5, tx: 0, ty: 0 }),
+    ]),
+    width: 120,
+    height: 100,
+    layoutFill: true,
+    layout: { direction: "column", mainSize: "hug", paddingY: 3, gap: 4 },
+  };
+  const outer = {
+    ...frame("outer", [inner, rect("bottom")], translation(100, 80)),
+    width: 180,
+    height: 200,
+    clipContent: true,
+    fill,
+    layout: {
+      direction: "column",
+      mainSize: "hug",
+      align: "stretch",
+      paddingX: 10,
+      paddingY: 5,
+      gap: 8,
+    },
+  };
+  const scene = { background: fill, children: [outer] };
+  const resolved = reflowScene(scene);
+  const [card] = resolved.children;
+  assert.deepEqual([card.width, card.height], [180, 103]);
+  assert.equal(card.transform, outer.transform);
+  const [nested, bottom] = card.children;
+  assert.deepEqual([nested.width, nested.height], [160, 55]);
+  assert.equal(
+    nested.children[0].height,
+    30,
+    "Fill contributes its existing size on the hugged axis",
+  );
+  assert.equal(bottom.transform.ty, 68);
+  assert.equal(reflowScene(resolved), resolved);
+  assert.equal(scene.children[0].height, 200);
+  const painted = documentLayers(scene, { x: 0, y: 0, zoom: 1 }, 800, 600);
+  const drawing = painted.find(({ clipFrames }) =>
+    clipFrames.some(({ id }) => id === card.id),
+  );
+  assert.equal(drawing.clipFrames[0].height, card.height);
+  assert.equal(
+    drawing.rectangles.find(({ id }) => id === "bottom").transform.ty,
+    148,
+  );
+});
+
+test("a row hugs width including gaps and padding and honors a nested column’s hugged height", () => {
+  const inner = {
+    ...frame("inner", [rect("item")]),
+    width: 40,
+    height: 110,
+    layout: { direction: "column", mainSize: "hug" },
+  };
+  const row = {
+    ...frame("row", [inner, rect("last")]),
+    width: 200,
+    height: 80,
+    layout: {
+      direction: "row",
+      mainSize: "hug",
+      align: "stretch",
+      paddingX: 4,
+      gap: 6,
+    },
+  };
+  const [resolved] = reflowScene({
+    background: fill,
+    children: [row],
+  }).children;
+  assert.deepEqual([resolved.width, resolved.height], [74, 80]);
+  assert.equal(resolved.children[0].height, 30);
+  assert.equal(resolved.children[1].height, 80);
+  const empty = { ...row, width: 0, children: [] };
+  assert.equal(
+    reflowScene({ background: fill, children: [empty] }).children[0].width,
+    8,
+  );
 });
 
 test("one bundled-font run supplies advances, source clusters and scene paths without browser metrics", async () => {

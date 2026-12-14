@@ -1,11 +1,12 @@
 import { IDENTITY, transformBounds } from "./core/geometry.ts";
-import { box, column, layout, row } from "./core/layout.ts";
-import { resizeNodeGeometry, translateNode } from "./editor/geometry.ts";
-import { isBoxNode } from "./scene.ts";
+import { box, column, layout, measureLayout, row } from "./core/layout.ts";
+import { resizeBoxOrComponent, translateNode } from "./scene-geometry.ts";
+import { frameHugDimension, isBoxNode } from "./scene.ts";
 import type { FrameLayout, FrameNode, Scene, SceneNode } from "./scene.ts";
 
 type Dimension = "width" | "height";
 export type StackChildGeometry = {
+  canFill: boolean;
   fillDimension?: Dimension;
   stretchDimension?: Dimension;
 };
@@ -15,12 +16,13 @@ function stackFillDimension(
   child: SceneNode,
   stack: FrameLayout,
 ): Dimension | undefined {
-  if (!isBoxNode(child) || !child.layoutFill) return;
+  if (!isBoxNode(child) || stack.mainSize === "hug") return;
   const { a, b, c, d } = child.transform ?? IDENTITY;
   const width = Math.abs(stack.direction === "row" ? a : b);
   const height = Math.abs(stack.direction === "row" ? c : d);
   if (Math.max(width, height) < 1e-9) return;
-  return width >= height ? "width" : "height";
+  const dimension = width >= height ? "width" : "height";
+  if (dimension !== frameHugDimension(child)) return dimension;
 }
 
 /** Stretch across the stack without changing the child's local affine transform. */
@@ -49,19 +51,20 @@ export function stackChildGeometry(
   child: SceneNode,
   stack: FrameLayout,
 ): StackChildGeometry {
+  const fill = stackFillDimension(child, stack);
+  const stretch = stackStretchDimension(child, stack);
   return {
-    fillDimension: stackFillDimension(child, stack),
-    stretchDimension: stackStretchDimension(child, stack),
+    canFill: fill !== undefined,
+    fillDimension: isBoxNode(child) && child.layoutFill ? fill : undefined,
+    stretchDimension:
+      stretch === frameHugDimension(child) ? undefined : stretch,
   };
 }
 
-/** Resolve immediate child geometry in the frame's local coordinates. */
-export function layoutFrameChildren(frame: FrameNode): SceneNode[] {
-  const stack = frame.layout;
-  if (!stack || !frame.children.length) return frame.children;
+function stackLayout(frame: FrameNode, stack: FrameLayout) {
   const horizontal = stack.direction === "row";
-  const main = horizontal ? "width" : "height";
-  const cross = horizontal ? "height" : "width";
+  const main: Dimension = horizontal ? "width" : "height";
+  const cross: Dimension = horizontal ? "height" : "width";
   const padding = {
     left: stack.paddingX,
     right: stack.paddingX,
@@ -69,7 +72,6 @@ export function layoutFrameChildren(frame: FrameNode): SceneNode[] {
     bottom: stack.paddingY,
   };
   const alignment = stack.align ?? "start";
-  const factor = alignment === "center" ? 0.5 : alignment === "end" ? 1 : 0;
   const items = frame.children.map((child) => {
     const transform = child.transform ?? IDENTITY;
     const bounds = transformBounds(transform, child);
@@ -86,6 +88,17 @@ export function layoutFrameChildren(frame: FrameNode): SceneNode[] {
     ),
     { padding, align: alignment, gap: stack.gap },
   );
+  return { stackNode, items, horizontal, main, cross, alignment };
+}
+
+/** Resolve immediate child geometry in the frame's local coordinates. */
+function layoutFrameChildren(frame: FrameNode): SceneNode[] {
+  if (!frame.layout || !frame.children.length) return frame.children;
+  const { stackNode, items, horizontal, main, cross, alignment } = stackLayout(
+    frame,
+    frame.layout,
+  );
+  const factor = alignment === "center" ? 0.5 : alignment === "end" ? 1 : 0;
   const result = layout(stackNode, frame);
   let changed = false;
   const children = items.map(
@@ -110,7 +123,10 @@ export function layoutFrameChildren(frame: FrameNode): SceneNode[] {
       };
       fit(main, fillDimension);
       fit(cross, stretchDimension);
-      let positioned = resizeNodeGeometry(child, size.width, size.height);
+      let positioned =
+        isBoxNode(child) || child.type === "component"
+          ? resizeBoxOrComponent(child, size.width, size.height)
+          : child;
       const placed =
         positioned === child ? bounds : transformBounds(transform, positioned);
       const crossShift = (target[cross] - placed[cross]) * factor;
@@ -127,14 +143,35 @@ export function layoutFrameChildren(frame: FrameNode): SceneNode[] {
 
 /** Store the arranged geometry so editor operations and snapshots use canvas positions. */
 export function reflowScene(scene: Scene): Scene {
-  function visit(nodes: SceneNode[]): SceneNode[] {
-    const next = nodes.map((node) => {
-      if (node.type !== "frame") return node;
-      const children = visit(layoutFrameChildren(node));
-      return children === node.children ? node : { ...node, children };
-    });
+  function mapFrames(
+    nodes: SceneNode[],
+    visit: (frame: FrameNode) => FrameNode,
+  ): SceneNode[] {
+    const next = nodes.map((node) =>
+      node.type === "frame" ? visit(node) : node,
+    );
     return next.every((node, index) => node === nodes[index]) ? nodes : next;
   }
-  const children = visit(scene.children);
+  function measure(frame: FrameNode): FrameNode {
+    const children = mapFrames(frame.children, measure);
+    if (children !== frame.children) frame = { ...frame, children };
+    const dimension = frameHugDimension(frame);
+    if (!dimension || !frame.layout) return frame;
+    const size = Math.max(
+      0.01,
+      measureLayout(stackLayout(frame, frame.layout).stackNode)[dimension],
+    );
+    if (frame[dimension] === size) return frame;
+    if (!frame.width || !frame.height) return { ...frame, [dimension]: size };
+    const width = dimension === "width" ? size : frame.width;
+    const height = dimension === "height" ? size : frame.height;
+    return resizeBoxOrComponent(frame, width, height);
+  }
+  function arrange(frame: FrameNode): FrameNode {
+    const children = mapFrames(layoutFrameChildren(frame), arrange);
+    return children === frame.children ? frame : { ...frame, children };
+  }
+  // Measure inside out, then distribute the space of fixed stacks from their roots.
+  const children = mapFrames(mapFrames(scene.children, measure), arrange);
   return children === scene.children ? scene : { ...scene, children };
 }

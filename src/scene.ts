@@ -16,6 +16,14 @@ import type {
   TEXT_INPUT_COMPONENT_VERSION,
   TextInputComponentProps,
 } from "./text-input-component.ts";
+import type {
+  BUTTON_COMPONENT_VERSION,
+  ButtonComponentProps,
+} from "./button-component.ts";
+import type {
+  FIELD_COMPONENT_VERSION,
+  FieldComponentProps,
+} from "./field-component.ts";
 
 /** Offsets and blur are measured in the casting shape's local pixels. */
 export type DropShadow = {
@@ -131,8 +139,12 @@ export const STACK_DIRECTIONS = ["row", "column"] as const;
 export const FRAME_LAYOUT_MODES = ["free", ...STACK_DIRECTIONS] as const;
 export type FrameLayoutMode = (typeof FRAME_LAYOUT_MODES)[number];
 export const STACK_ALIGNMENTS = ["start", "center", "end", "stretch"] as const;
+export const STACK_MAIN_SIZES = ["fixed", "hug"] as const;
+export type StackMainSize = (typeof STACK_MAIN_SIZES)[number];
 export type FrameLayout = {
   direction: (typeof STACK_DIRECTIONS)[number];
+  /** Omitted means a fixed size on the stack axis. */
+  mainSize?: StackMainSize;
   align?: (typeof STACK_ALIGNMENTS)[number];
   gap?: number;
   paddingX?: number;
@@ -172,12 +184,36 @@ export type TextInputComponentNode = NodeBounds & {
   version: typeof TEXT_INPUT_COMPONENT_VERSION;
   props: TextInputComponentProps;
 };
+export type ButtonComponentNode = NodeBounds & {
+  type: "component";
+  component: "button";
+  version: typeof BUTTON_COMPONENT_VERSION;
+  props: ButtonComponentProps;
+};
+export type FieldComponentNode = NodeBounds & {
+  type: "component";
+  component: "field";
+  version: typeof FIELD_COMPONENT_VERSION;
+  props: FieldComponentProps;
+};
 export type ComponentNode =
-  SelectComponentNode | CheckboxComponentNode | TextInputComponentNode;
+  | SelectComponentNode
+  | CheckboxComponentNode
+  | TextInputComponentNode
+  | ButtonComponentNode
+  | FieldComponentNode;
 export type SceneNode = BoxNode | TextNode | IconNode | ComponentNode;
 
 export function isBoxNode(node: SceneNode | undefined): node is BoxNode {
   return node?.type === "rect" || node?.type === "frame";
+}
+
+export function frameHugDimension(
+  node: SceneNode,
+): "width" | "height" | undefined {
+  if (node.type === "frame" && node.layout?.mainSize === "hug") {
+    return node.layout.direction === "row" ? "width" : "height";
+  }
 }
 
 export type Scene = {

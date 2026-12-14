@@ -9,9 +9,11 @@ import {
 } from "../core/geometry.ts";
 import type { Point } from "../core/geometry.ts";
 import { roundedRectDistance } from "../core/shapes.ts";
-import type { LinearGradientPaint } from "../core/paint.ts";
-import type { BoxNode, FrameNode, RectNode, SceneNode } from "../scene.ts";
+import type { FrameNode, RectNode, SceneNode } from "../scene.ts";
+import { frameHugDimension } from "../scene.ts";
+import { resizeBoxOrComponent } from "../scene-geometry.ts";
 import { layoutOutlineText, layoutText, sizeTextNode } from "../text-layout.ts";
+export { translateNode } from "../scene-geometry.ts";
 
 export type Corner = "nw" | "ne" | "se" | "sw";
 export type Edge = "n" | "e" | "s" | "w";
@@ -24,6 +26,7 @@ export type CornerHandle = { kind: "resize" | "rotate"; corner: Corner };
 const CORNERS: Corner[] = ["nw", "ne", "se", "sw"];
 const EDGES: Edge[] = ["n", "e", "s", "w"];
 const HORIZONTAL_RESIZE_EDGES = ["e", "w"] as const;
+const VERTICAL_RESIZE_EDGES = ["n", "s"] as const;
 const EDGE_CORNERS: Record<Edge, [Corner, Corner]> = {
   n: ["nw", "ne"],
   e: ["ne", "se"],
@@ -37,6 +40,14 @@ const OPPOSITE: Record<Corner, Corner> = {
   sw: "ne",
 };
 const MIN_EDGE_LENGTH = 8;
+
+function resizeEdges(node: SceneNode): readonly Edge[] {
+  const hug = frameHugDimension(node);
+  if (node.type === "component" || hug === "height")
+    return HORIZONTAL_RESIZE_EDGES;
+  if (hug === "width") return VERTICAL_RESIZE_EDGES;
+  return EDGES;
+}
 
 function localCorners(node: SceneNode): Record<Corner, Point> {
   return {
@@ -156,8 +167,9 @@ function pickNearCorner(
     }
   }
   if (!nearest || nearestDistance > ROTATE_HIT_RADIUS) return undefined;
-  if (node.type !== "rect" && node.type !== "frame") {
-    const edges = node.type === "component" ? HORIZONTAL_RESIZE_EDGES : EDGES;
+  const edges = resizeEdges(node);
+  const singleAxis = edges !== EDGES;
+  if (singleAxis || (node.type !== "rect" && node.type !== "frame")) {
     const centers = getRectEdgeCenters(node);
     let midpoint: Edge | undefined;
     let bestDistance = nearestDistance;
@@ -167,7 +179,7 @@ function pickNearCorner(
       if (distance > EDGE_HIT_RADIUS || distance >= bestDistance) continue;
       // A midpoint too close to a corner has no separate visible handle.
       if (
-        node.type !== "component" &&
+        !singleAxis &&
         CORNERS.some(
           (corner) =>
             screenDistance(center, corners[corner], screenScale) <=
@@ -179,8 +191,7 @@ function pickNearCorner(
       bestDistance = distance;
     }
     if (midpoint) return { edge: midpoint };
-    if (node.type === "component" && nearestDistance <= RESIZE_HIT_RADIUS)
-      return undefined;
+    if (singleAxis && nearestDistance <= RESIZE_HIT_RADIUS) return undefined;
     // Keep the middle available for moving small icons and editing short labels.
     if (
       nearestDistance > EDGE_HIT_RADIUS &&
@@ -232,9 +243,7 @@ export function pickResizeEdge(
   const corners = getRectCorners(node);
   let nearest: Edge | undefined;
   let nearestDistance = Infinity;
-  for (const edge of node.type === "component"
-    ? HORIZONTAL_RESIZE_EDGES
-    : EDGES) {
+  for (const edge of resizeEdges(node)) {
     const [a, b] = EDGE_CORNERS[edge].map((corner) => corners[corner]);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -335,16 +344,6 @@ export function pickNode(
   return undefined;
 }
 
-export function translateNode<T extends SceneNode>(node: T, delta: Point): T {
-  return {
-    ...node,
-    transform: compose(
-      translation(delta.x, delta.y),
-      node.transform ?? IDENTITY,
-    ),
-  };
-}
-
 /**
  * Scale about the opposite corner using the gesture's original node. Paint,
  * stroke widths, and radii scale with the transform; local geometry is unchanged.
@@ -399,19 +398,6 @@ export function scaleNode(
   return { ...node, transform: compose(transform, localScale) };
 }
 
-/** The editor keeps gradient endpoints at the same proportional shape positions. */
-function resizeGradient(
-  paint: LinearGradientPaint,
-  sx: number,
-  sy: number,
-): LinearGradientPaint {
-  return {
-    ...paint,
-    start: { x: paint.start.x * sx, y: paint.start.y * sy },
-    end: { x: paint.end.x * sx, y: paint.end.y * sy },
-  };
-}
-
 /** Resize local dimensions without moving the origin or stretching borders/radii. */
 export function resizeNodeGeometry(
   node: SceneNode,
@@ -419,46 +405,26 @@ export function resizeNodeGeometry(
   height: number,
   fixHeight = height !== node.height,
 ): SceneNode {
+  if (node.type !== "icon" && node.type !== "text")
+    return resizeBoxOrComponent(node, width, height);
   if (
     ![node.width, node.height, width, height].every(
       (value) => Number.isFinite(value) && value > 0,
     )
   )
     return node;
-  if (node.type === "component")
-    return width === node.width ? node : { ...node, width };
   if (width === node.width && height === node.height) return node;
   if (node.type === "icon") {
     const side = width !== node.width ? width : height;
     return { ...node, width: side, height: side };
   }
-  if (node.type === "text") {
-    if (
-      Math.abs(width - node.width) < 1e-9 &&
-      Math.abs(height - node.height) < 1e-9
-    )
-      return node;
-    const sizing =
-      fixHeight || node.sizing === "fixed" ? "fixed" : "auto-height";
-    return sizeTextNode({ ...node, sizing, width, height });
-  }
-  const sx = width / node.width;
-  const sy = height / node.height;
-  if (!Number.isFinite(sx) || !Number.isFinite(sy)) return node;
-  const resized: BoxNode = { ...node, width, height };
-  if (node.fill?.type === "linear-gradient")
-    resized.fill = resizeGradient(node.fill, sx, sy);
-  if (node.stroke?.paint.type === "linear-gradient") {
-    resized.stroke = {
-      ...node.stroke,
-      paint: resizeGradient(node.stroke.paint, sx, sy),
-    };
-  }
-  if (node.fillAlternate?.type === "linear-gradient")
-    resized.fillAlternate = resizeGradient(node.fillAlternate, sx, sy);
-  if (node.strokeAlternate?.type === "linear-gradient")
-    resized.strokeAlternate = resizeGradient(node.strokeAlternate, sx, sy);
-  return resized;
+  if (
+    Math.abs(width - node.width) < 1e-9 &&
+    Math.abs(height - node.height) < 1e-9
+  )
+    return node;
+  const sizing = fixHeight || node.sizing === "fixed" ? "fixed" : "auto-height";
+  return sizeTextNode({ ...node, sizing, width, height });
 }
 
 function resizeFrameOrigin(frame: FrameNode, x: number, y: number): FrameNode {
@@ -484,10 +450,18 @@ export function resizeNode(
   lockAspect = false,
   minimumEdgeLength = MIN_EDGE_LENGTH,
 ): SceneNode {
-  if (node.type === "component") {
+  if (node.type === "component" || frameHugDimension(node) === "height") {
     return resizeNodeEdge(
       node,
       corner === "nw" || corner === "sw" ? "w" : "e",
+      scenePoint,
+      minimumEdgeLength,
+    );
+  }
+  if (frameHugDimension(node) === "width") {
+    return resizeNodeEdge(
+      node,
+      corner === "nw" || corner === "ne" ? "n" : "s",
       scenePoint,
       minimumEdgeLength,
     );
@@ -548,7 +522,7 @@ export function resizeNodeEdge(
   minimumEdgeLength = MIN_EDGE_LENGTH,
 ): SceneNode {
   const horizontal = edge === "e" || edge === "w";
-  if (node.type === "component" && !horizontal) return node;
+  if (!resizeEdges(node).includes(edge)) return node;
   const transform = node.transform ?? IDENTITY;
   const inverse = invert(transform);
   if (

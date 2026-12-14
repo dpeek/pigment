@@ -18,13 +18,16 @@ import { createEffectSelect } from "../ui/effect-select.ts";
 import { drawGlyphLabels } from "../ui/glyph-labels.ts";
 import { createSelect } from "../ui/select.ts";
 import { shapeUiLabel } from "../ui/text.ts";
+import { layoutBoardField } from "../ui/board-field.ts";
 import { createCheckboxPlayback } from "./checkbox-playback.ts";
 import { createTextInputPlayback } from "./text-input-playback.ts";
+import { createButtonPlayback } from "./button-playback.ts";
 
 type Instance =
   | ReturnType<typeof createSelectPlayback>
   | ReturnType<typeof createCheckboxPlayback>
-  | ReturnType<typeof createTextInputPlayback>;
+  | ReturnType<typeof createTextInputPlayback>
+  | ReturnType<typeof createButtonPlayback>;
 
 function createSelectPlayback(
   canvas: HTMLCanvasElement,
@@ -139,19 +142,18 @@ export function createBoardComponentPlayback(
     const popupHit = popup?.select.hitPopup(popupPoint);
     const instance = captured ?? (popupHit ? popup : hit);
     for (const other of instances.values())
-      if (other !== instance && other.component !== "text-input")
-        other.clearHover();
+      if (other !== instance && "clearHover" in other) other.clearHover();
     if (!instance) {
       if (event.type === "pointermove" && !event.buttons)
         canvas.style.cursor = "";
       return;
     }
-    if (instance.component === "text-input") {
+    if ("update" in instance) {
       if (instance.handlePointer(event, point, hit === instance))
         event.stopImmediatePropagation();
       return;
     }
-    if (instance.component === "checkbox") {
+    if (instance.component === "checkbox" || instance.component === "button") {
       if (instance.handlePointer(event, hit === instance))
         event.stopImmediatePropagation();
       return;
@@ -184,7 +186,7 @@ export function createBoardComponentPlayback(
     "pointerleave",
     () => {
       for (const instance of instances.values())
-        if (instance.component !== "text-input") instance.clearHover();
+        if ("clearHover" in instance) instance.clearHover();
     },
     { signal },
   );
@@ -227,10 +229,12 @@ export function createBoardComponentPlayback(
             continue;
           previous?.destroy();
           let instance: Instance;
-          if (node.component === "text-input")
+          if (node.component === "text-input" || node.component === "field")
             instance = createTextInputPlayback(canvas, node, invalidate);
           else if (node.component === "checkbox")
             instance = createCheckboxPlayback(canvas, node, invalidate);
+          else if (node.component === "button")
+            instance = createButtonPlayback(canvas, node, invalidate);
           else
             instance = createSelectPlayback(
               canvas,
@@ -273,7 +277,11 @@ export function createBoardComponentPlayback(
         if (!instance || entry.world.type !== "component") continue;
         const { world } = entry;
         const transform = compose(screen, world.transform ?? IDENTITY);
-        const bounds = transformBounds(transform, world);
+        const control =
+          world.component === "field"
+            ? layoutBoardField(world, world.props).control
+            : world;
+        const bounds = transformBounds(transform, control);
         let visible = intersectRects(bounds, viewport);
         for (const frame of entry.clipFrames) {
           if (visible)
@@ -285,9 +293,9 @@ export function createBoardComponentPlayback(
               ),
             );
         }
-        if (instance.component === "text-input") {
-          const origin = compose(transform, translation(world.x, world.y));
-          instance.update(world.width, world.height, origin, !!visible);
+        if ("update" in instance) {
+          const origin = compose(transform, translation(control.x, control.y));
+          instance.update(control.width, control.height, origin, !!visible);
           if (visible)
             playback.set(world.id, {
               component: "text-input",
@@ -300,7 +308,14 @@ export function createBoardComponentPlayback(
               component: "checkbox",
               appearance: instance.appearance,
             });
-        } else {
+        } else if (instance.component === "button") {
+          instance.setVisible(!!visible);
+          if (visible)
+            playback.set(world.id, {
+              component: "button",
+              appearance: instance.appearance,
+            });
+        } else if (world.component === "select") {
           instance.select.update(
             instance.value,
             visible ? transformBounds(toSelectSpace, bounds) : undefined,

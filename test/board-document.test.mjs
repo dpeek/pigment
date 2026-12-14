@@ -27,6 +27,28 @@ const frame = (id) => ({
 });
 const gold = { type: "solid", color: { r: 1, g: 0.8, b: 0.3, a: 1 } };
 
+test("switching from Hug sends the editor’s measured dimension even when it did not change locally", () => {
+  const layout = { direction: "column", mainSize: "hug" };
+  const server = applyBoardOperations(emptyBoardScene(), [
+    create({ ...frame("form"), layout }),
+    create({ ...rect("label"), width: 50, height: 24 }, "form"),
+  ]);
+  const editor = {
+    ...server,
+    children: [{ ...server.children[0], height: 17 }],
+  };
+  const fixedLayout = { ...layout, mainSize: "fixed" };
+  const fixed = {
+    ...editor,
+    children: [{ ...editor.children[0], layout: fixedLayout }],
+  };
+  const ops = diffBoardScenes(editor, fixed);
+  assert.deepEqual(ops, [
+    { op: "set", id: "form", values: { layout: fixedLayout, height: 17 } },
+  ]);
+  assert.equal(applyBoardOperations(server, ops).children[0].height, 17);
+});
+
 test("create, set, move and delete apply atomically without sharing mutable input", () => {
   const empty = emptyBoardScene();
   const scene = applyBoardOperations(empty, [

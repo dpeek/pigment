@@ -4,6 +4,7 @@ import { fontFamilies, resolveFontFamily, type FontFamilyId } from "../font";
 import {
   FRAME_LAYOUT_MODES,
   STACK_ALIGNMENTS,
+  STACK_MAIN_SIZES,
   TEXT_SIZING_MODES,
   isBoxNode,
 } from "../scene";
@@ -12,6 +13,7 @@ import type {
   FrameLayoutMode,
   Scene,
   SceneNode,
+  StackMainSize,
   TextSizing,
 } from "../scene";
 import type { StackChildGeometry } from "../frame-layout";
@@ -93,7 +95,8 @@ const FIELD_ICONS: Partial<Record<GeometryProperty, IconId>> = {
 };
 const CLIP_CONTENT_LABEL = "Clip content";
 type StackAlignment = NonNullable<FrameLayout["align"]>;
-type FieldChoice = TextSizing | "clipContent" | "fillStack";
+type StackSizeChoice = `stack-${StackMainSize}`;
+type FieldChoice = TextSizing | StackSizeChoice | "clipContent" | "fillStack";
 type InspectorChoice = FieldChoice | FrameLayoutMode | StackAlignment;
 const SIZING_LABELS: Record<TextSizing, string> = {
   "auto-width": "Auto width",
@@ -101,6 +104,13 @@ const SIZING_LABELS: Record<TextSizing, string> = {
   fixed: "Fixed size",
 };
 const FILL_STACK_LABEL = "Fill remaining space";
+const CHOICE_LABELS: Record<FieldChoice, string> = {
+  ...SIZING_LABELS,
+  "stack-fixed": "Fixed",
+  "stack-hug": "Hug contents",
+  clipContent: CLIP_CONTENT_LABEL,
+  fillStack: FILL_STACK_LABEL,
+};
 const FLOW_OPTIONS: Record<FrameLayoutMode, { label: string; icon: IconId }> = {
   free: { label: "Free layout", icon: "flow-free" },
   row: { label: "Horizontal flow", icon: "flow-horizontal" },
@@ -143,6 +153,7 @@ export function createPropertiesInspector(
     | "setFontFamily"
     | "setFrameLayoutMode"
     | "setFrameLayoutAlignment"
+    | "setStackMainSize"
     | "setStackFill"
   >,
   motion?: Motion,
@@ -350,6 +361,38 @@ export function createPropertiesInspector(
       };
     }),
   });
+  const stackSizeGroup = document.createElement("div");
+  stackSizeGroup.className = "visually-hidden";
+  stackSizeGroup.setAttribute("role", "radiogroup");
+  const stackSizeInputs = new Map(
+    STACK_MAIN_SIZES.map((mode) => {
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.id = `editor-layout-size-${mode}`;
+      input.name = "editor-layout-size";
+      input.setAttribute("aria-label", CHOICE_LABELS[`stack-${mode}`]);
+      input.addEventListener(
+        "focus",
+        () => {
+          const option = getLayout().stackSizing.find(
+            (region) => region.mode === mode,
+          );
+          if (option) reveal(option.bounds);
+        },
+        { signal: events.signal },
+      );
+      input.addEventListener(
+        "change",
+        () => {
+          if (input.checked && !input.disabled) actions.setStackMainSize(mode);
+        },
+        { signal: events.signal },
+      );
+      stackSizeGroup.append(input);
+      return [mode, input] as const;
+    }),
+  );
+  accordion.content.append(stackSizeGroup);
   accordion.content.append(stackNumbers);
   const fillLabel = document.createElement("label");
   fillLabel.className = "visually-hidden";
@@ -375,6 +418,10 @@ export function createPropertiesInspector(
     ...align.inputs,
     ["clipContent", clipInput],
     ["fillStack", fillInput],
+    ...Array.from(
+      stackSizeInputs,
+      ([mode, input]) => [`stack-${mode}` as const, input] as const,
+    ),
   ]);
 
   function activateChoice(choice: InspectorChoice): void {
@@ -384,6 +431,12 @@ export function createPropertiesInspector(
         break;
       case "fillStack":
         actions.setStackFill(!fillInput.checked);
+        break;
+      case "stack-fixed":
+        actions.setStackMainSize("fixed");
+        break;
+      case "stack-hug":
+        actions.setStackMainSize("hug");
         break;
       case "free":
       case "row":
@@ -496,6 +549,8 @@ export function createPropertiesInspector(
       choice: mode,
       bounds,
     }));
+    for (const { mode, bounds } of current.stackSizing)
+      fieldChoices.push({ choice: `stack-${mode}`, bounds });
     if (current.stackFill)
       fieldChoices.push({ choice: "fillStack", bounds: current.stackFill });
     if (current.clipContent)
@@ -538,10 +593,29 @@ export function createPropertiesInspector(
       frame?.layout && (frame.layout.align ?? "start"),
       disabled,
     );
+    stackSizeGroup.hidden = !frame?.layout;
+    stackSizeGroup.setAttribute(
+      "aria-label",
+      frame?.layout?.direction === "row"
+        ? "Stack width sizing"
+        : "Stack height sizing",
+    );
+    for (const [mode, input] of stackSizeInputs) {
+      input.hidden = !current.stackSizing.some(
+        (region) =>
+          region.mode === mode &&
+          region.bounds.width > 0 &&
+          region.bounds.height <= current.clip.height,
+      );
+      input.disabled = input.hidden || disabled || stackSizeGroup.hidden;
+      input.checked =
+        !stackSizeGroup.hidden && (frame?.layout?.mainSize ?? "fixed") === mode;
+      if (input.hidden) fills.clear(`ui-stack-${mode}`);
+    }
     const fillRow = current.stackFill;
     fillLabel.hidden = fillInput.hidden =
       !fillRow || fillRow.width <= 0 || fillRow.height > current.clip.height;
-    fillInput.disabled = fillInput.hidden || disabled;
+    fillInput.disabled = fillInput.hidden || disabled || !parentStack?.canFill;
     fillInput.checked = isBoxNode(displayedNode) && !!displayedNode.layoutFill;
     if (fillInput.hidden) fills.clear("ui-stack-fillStack");
     for (const [property, field] of fields) {
@@ -663,7 +737,9 @@ export function createPropertiesInspector(
         return selector.handlePointer(event);
       }
       hoveredChoice = [...fieldChoices, ...flow.regions, ...align.regions].find(
-        ({ bounds }) => containsFieldPoint(bounds, point),
+        ({ choice, bounds }) =>
+          !choiceInputs.get(choice)?.disabled &&
+          containsFieldPoint(bounds, point),
       )?.choice;
       if (panelPress) {
         if (event.pointerId !== panelPress.pointerId) return true;
@@ -832,20 +908,17 @@ export function createPropertiesInspector(
             ? "ui-frame-clip-content"
             : choice === "fillStack"
               ? "ui-stack-fillStack"
-              : `ui-text-sizing-${choice}`;
-        const label =
-          choice === "clipContent"
-            ? CLIP_CONTENT_LABEL
-            : choice === "fillStack"
-              ? FILL_STACK_LABEL
-              : SIZING_LABELS[choice];
+              : choice.startsWith("stack-")
+                ? `ui-${choice}`
+                : `ui-text-sizing-${choice}`;
+        const label = CHOICE_LABELS[choice];
         const state = {
           hovered: hoveredChoice === choice,
           pressed:
             (panelPress?.choice === choice && hoveredChoice === choice) ||
             input.matches(":active"),
           focused: input.matches(":focus-visible"),
-          disabled,
+          disabled: input.disabled,
         };
         const control =
           input.type === "checkbox"

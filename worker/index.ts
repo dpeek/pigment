@@ -6,6 +6,13 @@ import {
 import { createCustomPersister, type Persists } from "tinybase/persisters";
 import { WsServerDurableObject } from "tinybase/synchronizers/synchronizer-ws-server-durable-object";
 import { basePath } from "../src/base-path.ts";
+import { BUTTON_COMPONENT_VERSION } from "../src/button-component.ts";
+import {
+  FIELD_COMPONENT_VERSION,
+  fieldHeight,
+  type FieldComponentProps,
+} from "../src/field-component.ts";
+import { TEXT_INPUT_COMPONENT_VERSION } from "../src/text-input-component.ts";
 import {
   BOARD_SCHEMA_VERSION,
   applyBoardOperations,
@@ -77,18 +84,9 @@ const loginText = {
   type: "solid",
   color: { r: 0.94, g: 0.95, b: 0.97, a: 1 },
 } as const;
-const loginAccent = {
-  type: "solid",
-  color: { r: 0.12, g: 0.42, b: 0.84, a: 1 },
-} as const;
-const loginLabel = (
-  id: string,
-  text: string,
-  parentId = "login",
-  fontSize = 14,
-) => ({
+const loginLabel = (id: string, text: string, fontSize = 14) => ({
   op: "create",
-  parentId,
+  parentId: "login",
   node: {
     id,
     type: "text",
@@ -105,21 +103,30 @@ const loginField = (
   id: "email" | "password",
   label: string,
   placeholder: string,
-) => ({
-  op: "create",
-  parentId: "login",
-  node: {
-    id,
-    type: "component",
-    component: "text-input",
-    version: 1,
-    x: 0,
-    y: 0,
-    width: 180,
-    height: 36,
-    props: { label, placeholder, mode: id },
-  },
-});
+) => {
+  const props: FieldComponentProps = {
+    control: {
+      component: "text-input",
+      version: TEXT_INPUT_COMPONENT_VERSION,
+      props: { label, placeholder, mode: id },
+    },
+  };
+  return {
+    op: "create",
+    parentId: "login",
+    node: {
+      id,
+      type: "component",
+      component: "field",
+      version: FIELD_COMPONENT_VERSION,
+      x: 0,
+      y: 0,
+      width: 180,
+      height: fieldHeight(props),
+      props,
+    },
+  };
+};
 
 const batchSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -229,6 +236,7 @@ const batchSchema = {
             cornerRadius: 16,
             layout: {
               direction: "column",
+              mainSize: "hug",
               align: "stretch",
               paddingX: 20,
               paddingY: 20,
@@ -236,10 +244,8 @@ const batchSchema = {
             },
           },
         },
-        loginLabel("heading", "Sign in", "login", 23),
-        loginLabel("email-label", "Email"),
+        loginLabel("heading", "Sign in", 23),
         loginField("email", "Email", "name@example.com"),
-        loginLabel("password-label", "Password"),
         loginField("password", "Password", "Enter your password"),
         {
           op: "create",
@@ -261,18 +267,16 @@ const batchSchema = {
           parentId: "login",
           node: {
             id: "sign-in",
-            type: "frame",
-            name: "Sign in button",
+            type: "component",
+            component: "button",
+            version: BUTTON_COMPONENT_VERSION,
             x: 0,
             y: 0,
             width: 180,
             height: 36,
-            fill: loginAccent,
-            cornerRadius: 8,
-            layout: { direction: "column", align: "center", paddingY: 11 },
+            props: { label: "Sign in", style: "primary" },
           },
         },
-        loginLabel("sign-in-label", "Sign in", "sign-in"),
       ],
     },
   ],

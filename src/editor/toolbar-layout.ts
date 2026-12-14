@@ -38,6 +38,8 @@ export const MODE_ACTIONS = [
   "insertSelect",
   "insertCheckbox",
   "insertTextInput",
+  "insertField",
+  "insertButton",
   "snap",
   "preview",
 ] as const;
@@ -87,12 +89,7 @@ export function toolbarActionAvailable(
   action: ToolbarAction,
   state: ToolbarAvailability,
 ): boolean {
-  if (
-    action === "insertSelect" ||
-    action === "insertCheckbox" ||
-    action === "insertTextInput"
-  )
-    return !!state.canInsertComponents;
+  if (action.startsWith("insert")) return !!state.canInsertComponents;
   if (action === "preview") return !!state.canPreview;
   if (isOrderingAction(action))
     return (
@@ -223,6 +220,8 @@ const LABELS: Record<ToolbarAction, string> = {
   insertSelect: "Insert Select",
   insertCheckbox: "Insert Checkbox",
   insertTextInput: "Insert Text Input",
+  insertField: "Insert Text Field",
+  insertButton: "Insert Button",
   snap: "Snap to shapes",
   preview: "Preview",
   frameSelection: "Frame selection",
@@ -239,6 +238,8 @@ export function toolbarIcon(action: ToolbarAction): IconId {
   if (action === "insertSelect") return "chevrons-up-down";
   if (action === "insertCheckbox") return "square-check";
   if (action === "insertTextInput") return "square-letter-i";
+  if (action === "insertField") return "case-sensitive";
+  if (action === "insertButton") return "square-mouse-pointer";
   return action === "icon"
     ? "icons"
     : action === "frameSelection"

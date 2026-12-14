@@ -37,8 +37,15 @@ and includes a batch example that inserts them together.
 Use **Insert Text Input** to add a single-line field. Its panel lets you edit the
 accessible **Label**, **Placeholder**, input type, and **Disabled** state. Email
 mode uses the email keyboard on touch devices, and password mode masks the
-value. The board API includes a login dialog example with both fields and a
-visual sign-in button. Text entered during playback stays in that session.
+value. Text entered during playback stays in that session. Use **Insert Text
+Field** to group an input with a visible label. Its **Label** names both the
+visible label and the input, and **Show label** toggles the visible row. Click
+the label in playback to focus its input.
+
+Use **Insert Button** to add a button with an editable **Label**, **Primary** or
+**Secondary** style, and a **Disabled** state. Buttons respond to click, Enter,
+and Space in playback. The board API includes a login dialog example with email
+and password fields, a Remember me checkbox, and a Sign in button.
 
 Toggle the **Preview** eye beside **Snap** or open the board’s view link to try the controls.
 Choices made in playback belong to that viewing session. The authored defaults come
@@ -776,6 +783,10 @@ Set the gap, horizontal and vertical padding, and cross-axis alignment. Use
 **Stretch** to size axis-aligned child rectangles and frames across the stack.
 In a column, it also stretches Select and Checkbox to the width inside the frame’s padding.
 Those layers can also share the remaining space along the stack with **Fill remaining space**.
+Choose **Hug contents** to size a column's height or a row's width from its
+children, gaps, and padding. The top-left stays anchored and **Stretch** can
+still size children across the stack. Fill children use their current size
+while the stack hugs. Choose **Fixed** to edit the dimension from its current size.
 Layers lists stacked children in canvas order, top to bottom for columns and
 left to right for rows. Drag the layer rows to reorder the stack.
 Choose **Free** to edit child positions independently from their current positions.

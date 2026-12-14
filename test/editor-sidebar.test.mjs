@@ -21,6 +21,7 @@ import {
   AFTERGLOW_COLLAPSED_FRAMES,
   scene as afterglow,
 } from "../src/example-scene.ts";
+import { applyBoardOperations } from "../src/board/document.ts";
 import { createTooltipController, renderTooltip } from "../src/ui/tooltip.ts";
 import {
   restoreTypography,
@@ -349,6 +350,8 @@ function setup(
         "insert-select",
         "insert-checkbox",
         "insert-text-input",
+        "insert-field",
+        "insert-button",
         "snap",
         "preview",
       ],
@@ -651,6 +654,108 @@ test("the Text Input inspector authors type and placeholder independently of pla
   );
   key("keydown", "z", { metaKey: true });
   assert.equal(node().props.mode, undefined);
+});
+
+test("Insert Button adds a button to the selected stack and its style and disabled state round trip through history", (t) => {
+  const frame = {
+    type: "frame",
+    id: "login",
+    x: 0,
+    y: 0,
+    width: 240,
+    height: 160,
+    layout: { direction: "column", align: "stretch", paddingX: 12 },
+    children: [],
+  };
+  const { editor, element, select, key } = treeFixture(t, [frame], {
+    board: { commit() {} },
+  });
+  select(frame.id);
+  emit(element("editor-insert-button"), "click");
+  const node = () => editor.scene.children[0].children[0];
+  assert.equal(node().component, "button");
+  assert.equal(node().width, 216);
+  assert.equal(node().height, 36);
+  const label = element("editor-button-label");
+  label.focus();
+  label.value = "Sign in";
+  emit(label, "input");
+  emit(label, "keydown", { key: "Enter" });
+  emit(element("editor-button-style-secondary"), "click");
+  changeCheckbox(element("editor-button-disabled"), true);
+  assert.deepEqual(node().props, {
+    label: "Sign in",
+    style: "secondary",
+    disabled: true,
+  });
+  assert.equal(
+    element("editor-button-style-secondary").getAttribute("aria-pressed"),
+    "true",
+  );
+  key("keydown", "z", { metaKey: true });
+  assert.deepEqual(node().props, { label: "Sign in", style: "secondary" });
+});
+
+test("a Field edits its Text Input label and reflows as one node when toggling label visibility", (t) => {
+  const frame = {
+    type: "frame",
+    id: "login",
+    x: 0,
+    y: 0,
+    width: 240,
+    height: 200,
+    layout: { direction: "column", align: "stretch", gap: 8, paddingX: 12 },
+    children: orderingShapes("a"),
+  };
+  const persisted = {
+    background: { type: "solid", color: { r: 0, g: 0, b: 0, a: 1 } },
+    children: [frame],
+  };
+  let server = persisted;
+  const { editor, element, select, key } = treeFixture(
+    t,
+    [structuredClone(frame)],
+    {
+      board: {
+        commit(operations) {
+          server = applyBoardOperations(server, operations);
+        },
+      },
+    },
+  );
+  select(frame.id);
+  emit(element("editor-insert-field"), "click");
+  const node = () =>
+    editor.scene.children[0].children.find(
+      (child) => child.component === "field",
+    );
+  assert.equal(node().width, 216);
+  assert.equal(node().height, 56);
+  const label = element("editor-field-label");
+  label.focus();
+  label.value = "Work email";
+  emit(label, "input");
+  emit(label, "keydown", { key: "Enter" });
+  emit(element("editor-field-mode-email"), "click");
+  assert.equal(node().props.control.props.label, "Work email");
+  assert.equal(node().props.control.props.mode, "email");
+  select(node().id);
+  key("keydown", "[", { metaKey: true });
+  const nextLayerY = () =>
+    getRectCorners(editor.scene.children[0].children[1]).nw.y;
+  assert.equal(editor.scene.children[0].children[0].id, node().id);
+  assert.equal(nextLayerY(), 64);
+  changeCheckbox(element("editor-field-show-label"), false);
+  assert.equal(node().height, 36);
+  assert.equal(nextLayerY(), 44);
+  assert.equal(
+    server.children[0].children[0].props.control.props.label,
+    "Work email",
+  );
+  assert.equal(server.children[0].children[0].height, 36);
+  key("keydown", "z", { metaKey: true });
+  assert.equal(node().height, 56);
+  assert.equal(nextLayerY(), 64);
 });
 
 function dragFixture(t, ids = "abcde", clocked = false, motion) {
@@ -5077,6 +5182,55 @@ test("frame layout choices, gap edits and child sizing reflow the canvas and und
     origins().map(({ y }) => y),
     [100, 115],
   );
+});
+
+test("Hug contents sizes a column, locks height, and switches back to Fixed at its current size", (t) => {
+  const shapes = [
+    { id: "first", type: "rect", x: 0, y: 0, width: 80, height: 30 },
+    { id: "second", type: "rect", x: 0, y: 0, width: 50, height: 20 },
+  ];
+  const stack = {
+    ...reparentFrame("stack", shapes),
+    layout: { direction: "column", paddingY: 6, gap: 8 },
+  };
+  const { editor, element, select, key, overlayRect, pointer } = treeFixture(
+    t,
+    [stack],
+  );
+  const frame = () => editor.scene.children[0];
+  select(stack.id);
+  const hug = overlayRect("ui-stack-hug");
+  assert.ok(hug);
+  const point = [hug.x + hug.width / 2, hug.y + hug.height / 2];
+  pointer("pointerdown", ...point);
+  pointer("pointerup", ...point);
+  assert.equal(frame().layout.mainSize, "hug");
+  assert.equal(frame().height, 70);
+  assert.deepEqual(getRectCorners(frame()).nw, { x: 200, y: 100 });
+  assert.equal(element("editor-property-height").disabled, true);
+  assert.equal(element("editor-property-width").disabled, false);
+  const handles = editor.overlay.foreground
+    .flatMap(({ rectangles }) => rectangles)
+    .map(({ id }) => id);
+  assert.ok(!handles.includes("resize-handle-s"));
+  assert.ok(handles.includes("resize-handle-e"));
+  select(shapes[0].id);
+  assert.equal(element("editor-layout-fill").disabled, true);
+  const height = element("editor-property-height");
+  height.focus();
+  height.value = "60";
+  emit(height, "input");
+  emit(height, "keydown", { key: "Enter" });
+  assert.equal(frame().height, 100);
+  select(stack.id);
+  const fixed = element("editor-layout-size-fixed");
+  fixed.checked = true;
+  emit(fixed, "change");
+  assert.equal(frame().height, 100);
+  assert.equal(element("editor-property-height").disabled, false);
+  key("keydown", "z", { metaKey: true });
+  assert.equal(frame().layout.mainSize, "hug");
+  assert.equal(frame().height, 100);
 });
 
 test("Stretch in a column owns component widths without changing their heights", (t) => {

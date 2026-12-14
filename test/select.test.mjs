@@ -40,9 +40,11 @@ class ElementStub extends EventTarget {
   }
   setAttribute(name, value) {
     this.attributes.set(name, value);
+    if (name === "disabled") this.disabled = true;
   }
   removeAttribute(name) {
     this.attributes.delete(name);
+    if (name === "disabled") this.disabled = false;
   }
   click() {
     if (!this.disabled) this.dispatchEvent(new Event("click"));
@@ -513,6 +515,157 @@ test("board text fields type locally and expose only masked password text to the
   ).render(scene, camera).playback;
   assert.equal(reopened.get("email").appearance.text, "");
   assert.equal(reopened.get("password").appearance.text, "");
+});
+
+test("a board Button activates through Effect UI and discards playback state when closed", (t) => {
+  installDom(t);
+  const canvas = new ElementStub("canvas");
+  const session = new AbortController();
+  const nextSession = new AbortController();
+  t.after(() => {
+    session.abort();
+    nextSession.abort();
+  });
+  const fill = { type: "solid", color: { r: 0, g: 0, b: 0, a: 1 } };
+  const button = {
+    type: "component",
+    component: "button",
+    version: 1,
+    x: 80,
+    width: 160,
+    height: 36,
+  };
+  const scene = {
+    background: fill,
+    children: [
+      { ...button, id: "submit", y: 80, props: { label: "Sign in" } },
+      {
+        ...button,
+        id: "cancel",
+        y: 130,
+        props: { label: "Cancel", style: "secondary" },
+      },
+      {
+        ...button,
+        id: "disabled",
+        y: 180,
+        props: { label: "Disabled", disabled: true },
+      },
+    ],
+  };
+  const authored = structuredClone(scene);
+  const camera = { x: 10, y: 20, zoom: 2 };
+  const controls = createBoardComponentPlayback(
+    canvas,
+    () => {},
+    session.signal,
+  );
+  const state = () => controls.render(scene, camera).playback;
+  const field = (id) =>
+    descendants(document.body).find(
+      (element) => element.dataset.componentId === id,
+    );
+  assert.equal(state().get("submit").appearance.pressed, false);
+  assert.equal(field("submit").attributes.get("aria-label"), "Sign in");
+  const press = (type, x, y) =>
+    canvas.dispatchEvent(pointerEvent(type, { x, y }));
+  press("pointerdown", 210, 210);
+  press("pointerup", 610, 210);
+  assert.equal(state().get("submit").appearance.pressed, false);
+  press("pointerdown", 210, 210);
+  press("pointerup", 210, 210);
+  assert.equal(state().get("submit").appearance.pressed, true);
+  field("cancel").dispatchEvent(new Event("click"));
+  assert.equal(state().get("cancel").appearance.pressed, true);
+  field("disabled").dispatchEvent(new Event("click"));
+  assert.equal(state().get("disabled").appearance.pressed, false);
+  assert.deepEqual(scene, authored);
+  session.abort();
+  assert.equal(field("submit"), undefined);
+  const reopened = createBoardComponentPlayback(
+    canvas,
+    () => {},
+    nextSession.signal,
+  ).render(scene, camera).playback;
+  assert.equal(reopened.get("submit").appearance.pressed, false);
+});
+
+test("Field labels name and focus the correct native input at artboard zoom", (t) => {
+  installDom(t);
+  const canvas = new ElementStub("canvas");
+  const session = new AbortController();
+  t.after(() => session.abort());
+  const scene = {
+    background: { type: "solid", color: { r: 0, g: 0, b: 0, a: 1 } },
+    children: [],
+  };
+  const field = (id, label, y, showLabel, disabled) => ({
+    id,
+    type: "component",
+    component: "field",
+    version: 1,
+    x: 80,
+    y,
+    width: 160,
+    height: showLabel ? 56 : 36,
+    props: {
+      showLabel,
+      control: {
+        component: "text-input",
+        version: 1,
+        props: { label, disabled },
+      },
+    },
+  });
+  scene.children.push(
+    field("email", "Email address", 80, true, false),
+    field("disabled", "Unavailable", 160, true, true),
+    field("hidden", "Search", 240, false, false),
+  );
+  const camera = { x: 10, y: 20, zoom: 2 };
+  const controls = createBoardComponentPlayback(
+    canvas,
+    () => {},
+    session.signal,
+  );
+  controls.render(scene, camera);
+  const input = (id) =>
+    descendants(document.body).find(
+      (entry) => entry.dataset.componentId === id,
+    );
+  const label = (id) =>
+    input(id).parent.children.find((entry) => entry.tagName === "label");
+  assert.equal(label("email").textContent, "Email address");
+  assert.equal(
+    label("email").attributes.get("for"),
+    input("email").attributes.get("id"),
+  );
+  assert.notEqual(
+    input("email").attributes.get("id"),
+    input("disabled").attributes.get("id"),
+  );
+  assert.equal(label("hidden"), undefined);
+  assert.equal(input("hidden").attributes.get("aria-label"), "Search");
+  assert.equal(input("email").style.height, "36px");
+  const press = (y) => {
+    const point = { x: 200, y };
+    canvas.dispatchEvent(pointerEvent("pointerdown", point));
+    canvas.dispatchEvent(pointerEvent("pointerup", point));
+  };
+  press(196);
+  assert.equal(document.activeElement, input("email"));
+  input("email").value = "reader@example.test";
+  input("email").dispatchEvent(new Event("input"));
+  assert.equal(
+    controls.render(scene, camera).playback.get("email").appearance.text,
+    "reader@example.test",
+  );
+  press(356);
+  assert.equal(
+    document.activeElement,
+    input("email"),
+    "a disabled Field does not take focus",
+  );
 });
 
 test("a select in a pane positions its open menu and hit region inside the current pane bounds", (t) => {

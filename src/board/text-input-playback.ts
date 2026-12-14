@@ -6,7 +6,8 @@ import {
 } from "../core/geometry.ts";
 import { graphemes } from "../core/text-segments.ts";
 import { lineCaretStops } from "../core/text-selection.ts";
-import type { TextInputComponentNode } from "../scene.ts";
+import { fieldShowsLabel } from "../field-component.ts";
+import type { FieldComponentNode, TextInputComponentNode } from "../scene.ts";
 import {
   BOARD_INPUT_PADDING,
   boardInputFont,
@@ -43,12 +44,14 @@ function maskDraft(draft: InputDraft, offsets: readonly number[]): InputDraft {
 /** The native input handles text entry, selection and IME for the Effect UI playback model. */
 export function createTextInputPlayback(
   canvas: HTMLCanvasElement,
-  node: TextInputComponentNode,
+  node: TextInputComponentNode | FieldComponentNode,
   invalidate: () => void,
 ) {
   const events = new AbortController();
   const { signal } = events;
-  const { props } = node;
+  const props =
+    node.component === "field" ? node.props.control.props : node.props;
+  const showLabel = node.component === "field" && fieldShowsLabel(node.props);
   const password = props.mode === "password";
   const input = document.createElement("input");
   input.type = password ? "password" : "text";
@@ -58,14 +61,29 @@ export function createTextInputPlayback(
   input.spellcheck = false;
   input.className = "scene-text-input board-text-input";
   input.dataset.componentId = node.id;
-  input.setAttribute("aria-label", props.label);
+  if (!showLabel) input.setAttribute("aria-label", props.label);
   input.hidden = true;
-  const runtime = mountBoardTextInput(input, !!props.disabled, invalidate);
-  document.body.append(input);
+  const group =
+    node.component === "field" ? document.createElement("div") : undefined;
+  const label = showLabel ? document.createElement("label") : undefined;
+  if (label) {
+    label.className = "visually-hidden";
+    label.textContent = props.label;
+    group!.append(label);
+  }
+  group?.append(input);
+  const runtime = mountBoardTextInput(
+    input,
+    !!props.disabled,
+    invalidate,
+    group && { div: group, label },
+  );
+  document.body.append(group ?? input);
   const tracking = trackInputDraft(input, signal);
   let inverse: Affine2D | null = null;
   let placementKey = "";
-  let drag: { id: number; anchor: number; touch: boolean } | undefined;
+  let drag:
+    { id: number; anchor: number; touch: boolean; label: boolean } | undefined;
 
   for (const type of [
     "focus",
@@ -130,8 +148,8 @@ export function createTextInputPlayback(
   }
 
   return {
-    component: "text-input" as const,
-    configuration: JSON.stringify(props),
+    component: node.component,
+    configuration: JSON.stringify(node.props),
     get pointerId() {
       return drag?.id;
     },
@@ -179,7 +197,15 @@ export function createTextInputPlayback(
     handlePointer(event: PointerEvent, point: Point, over: boolean): boolean {
       if (drag && event.pointerId !== drag.id) return true;
       const enabled = !input.hidden && !input.disabled;
-      if (over) canvas.style.cursor = enabled ? "text" : "default";
+      const overLabel = Boolean(
+        showLabel && inverse && transformPoint(inverse, point).y < 0,
+      );
+      if (over)
+        canvas.style.cursor = enabled
+          ? overLabel
+            ? "pointer"
+            : "text"
+          : "default";
       if (
         event.type === "pointerdown" &&
         over &&
@@ -196,9 +222,10 @@ export function createTextInputPlayback(
             id: event.pointerId,
             anchor,
             touch: event.pointerType === "touch",
+            label: overLabel,
           };
           canvas.setPointerCapture(event.pointerId);
-          if (!drag.touch) {
+          if (!drag.touch && !drag.label) {
             input.focus({ preventScroll: true });
             select(anchor, event.shiftKey ? caretAt(point) : anchor);
           }
@@ -207,7 +234,10 @@ export function createTextInputPlayback(
       }
       if (!drag) return over && event.type === "pointermove";
       if (event.type === "pointerup") {
-        if (drag.touch && over) {
+        if (drag.label) {
+          if (over && overLabel && enabled)
+            input.focus({ preventScroll: true });
+        } else if (drag.touch && over) {
           input.focus({ preventScroll: true });
           select(caretAt(point));
         } else if (!drag.touch) select(drag.anchor, caretAt(point));
@@ -218,7 +248,7 @@ export function createTextInputPlayback(
         !event.buttons
       ) {
         release();
-      } else if (event.type === "pointermove" && !drag.touch)
+      } else if (event.type === "pointermove" && !drag.touch && !drag.label)
         select(drag.anchor, caretAt(point));
       return true;
     },
@@ -226,7 +256,7 @@ export function createTextInputPlayback(
       events.abort();
       release();
       runtime.destroy();
-      input.remove();
+      (group ?? input).remove();
     },
   };
 }

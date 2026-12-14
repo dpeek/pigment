@@ -1,4 +1,5 @@
 import {
+  frameHugDimension,
   localizeGeometry,
   type LinearTransform,
   type RectNode,
@@ -8,6 +9,9 @@ import {
 import { validateSelectComponentProps } from "../select-component.ts";
 import { validateCheckboxComponentProps } from "../checkbox-component.ts";
 import { validateTextInputComponentProps } from "../text-input-component.ts";
+import { validateButtonComponentProps } from "../button-component.ts";
+import { fieldHeight } from "../field-component.ts";
+import { reflowScene } from "../frame-layout.ts";
 import { validateOperation, validatePatch } from "./operation-schema.ts";
 import { boardLayer, boardPosition, type BoardNode } from "./scene.ts";
 export {
@@ -57,7 +61,13 @@ function validateComponent(
   if (node.component === "select") validateSelectComponentProps(node.props);
   else if (node.component === "checkbox")
     validateCheckboxComponentProps(node.props);
-  else validateTextInputComponentProps(node.props);
+  else if (node.component === "text-input")
+    validateTextInputComponentProps(node.props);
+  else if (node.component === "field") {
+    validateTextInputComponentProps(node.props.control.props);
+    if (node.height !== fieldHeight(node.props))
+      throw new Error("Field height is determined by its label visibility");
+  } else validateButtonComponentProps(node.props);
 }
 
 function materialize(source: BoardNode | NewRect): SceneNode {
@@ -120,6 +130,7 @@ export function applyBoardOperations(
       if (
         "type" in target &&
         target.type === "component" &&
+        target.component !== "field" &&
         op.values.height !== undefined &&
         op.values.height !== target.height
       ) {
@@ -147,8 +158,11 @@ export function applyBoardOperations(
         if (value === null) delete props[key];
         else props[key] = value;
       }
-      if ("type" in target && target.type === "component")
+      if ("type" in target && target.type === "component") {
+        if (target.component === "field" && op.values.height === undefined)
+          target.height = fieldHeight(target.props);
         validateComponent(target);
+      }
       continue;
     }
     if (op.op === "delete") {
@@ -191,7 +205,13 @@ export function applyBoardOperations(
     );
   }
   // Cap structural depth before any nested document reaches the renderer.
-  indexScene(draft);
+  const layers = indexScene(draft);
+  // Older fixed-only boards keep their authored geometry. Publish the derived
+  // bounds of Hug stacks so clients and agents can read their allocated size.
+  for (const { node } of layers.values()) {
+    if (node.type === "frame" && node.layout?.mainSize === "hug")
+      return reflowScene(draft);
+  }
   return draft;
 }
 
@@ -260,6 +280,12 @@ function addPatch(
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
     if (key === "children" || key === "type" || key === "id") continue;
     if (!sameValue(left[key], right[key])) patch[key] = right[key] ?? null;
+  }
+  if ("type" in from && "type" in to && to.type === "frame") {
+    const axis = frameHugDimension(from);
+    // Once the dimension becomes explicit, send the size measured by the editor.
+    // The worker may still have different authored text bounds.
+    if (axis && axis !== frameHugDimension(to)) patch[axis] = to[axis];
   }
   if (Object.keys(patch).length) ops.push({ op: "set", id, values: patch });
 }

@@ -72,6 +72,8 @@ const LAYER_TYPE_ICONS = {
   select: "chevrons-up-down",
   checkbox: "check",
   "text-input": "case-sensitive",
+  field: "case-sensitive",
+  button: "square-mouse-pointer",
 } as const;
 const LAYER_TYPE_LABELS = {
   rect: "Rectangle",
@@ -81,6 +83,8 @@ const LAYER_TYPE_LABELS = {
   select: "Select component",
   checkbox: "Checkbox component",
   "text-input": "Text Input component",
+  field: "Field component",
+  button: "Button component",
 } as const;
 
 /** GPU visuals with a semantic button list for keyboard and assistive technology. */

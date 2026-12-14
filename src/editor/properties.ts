@@ -6,6 +6,7 @@ import {
 } from "../font.ts";
 import type { FontFamilyId } from "../font.ts";
 import {
+  frameHugDimension,
   isBoxNode,
   type FrameNode,
   type RectNode,
@@ -64,6 +65,7 @@ export function isNodePropertyLocked(
   stack?: StackChildGeometry,
 ): boolean {
   if (node.type === "component" && property === "height") return true;
+  if (property === frameHugDimension(node)) return true;
   return (
     !!stack &&
     (property === "x" ||

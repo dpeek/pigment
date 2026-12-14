@@ -10,7 +10,7 @@ import {
 import type { LayoutNode, LayoutResult } from "../core/layout.ts";
 import { layoutNumericField } from "../ui/numeric-field-layout.ts";
 import type { NumericFieldLayout } from "../ui/numeric-field-layout.ts";
-import { TEXT_SIZING_MODES } from "../scene.ts";
+import { STACK_MAIN_SIZES, TEXT_SIZING_MODES } from "../scene.ts";
 import type { SceneNode } from "../scene.ts";
 import {
   FRAME_LAYOUT_PROPERTIES,
@@ -197,6 +197,12 @@ function propertiesContent(
                 ...(type === "frame" ? [fieldBox("layout-flow")] : []),
                 ...(type === "frame" && stack.enabled
                   ? [
+                      row(
+                        STACK_MAIN_SIZES.map((mode) =>
+                          fieldBox(`stack-size-${mode}`),
+                        ),
+                        { width: "fill", gap: 4 },
+                      ),
                       fieldBox("layout-align"),
                       propertyBox("gap"),
                       row([propertyBox("paddingX"), propertyBox("paddingY")], {
@@ -283,6 +289,7 @@ export function layoutPropertiesPanel(
       popover,
       fields: [],
       sizing: [],
+      stackSizing: [],
       flow: undefined,
       align: undefined,
       stackFill: undefined,
@@ -344,6 +351,13 @@ export function layoutPropertiesPanel(
     flow && stack.enabled
       ? findLayout(content, "layout-align").bounds
       : undefined;
+  const stackSizing =
+    flow && stack.enabled
+      ? STACK_MAIN_SIZES.map((mode) => ({
+          mode,
+          bounds: findLayout(content, `stack-size-${mode}`).bounds,
+        }))
+      : [];
   const stackFill = stack.childFill
     ? findLayout(content, "stack-fill").bounds
     : undefined;
@@ -355,6 +369,7 @@ export function layoutPropertiesPanel(
     popover,
     fields,
     sizing,
+    stackSizing,
     flow,
     align,
     stackFill,

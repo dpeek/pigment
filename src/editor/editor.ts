@@ -18,6 +18,16 @@ import {
   validateTextInputComponentProps,
   type TextInputComponentProps,
 } from "../text-input-component.ts";
+import {
+  BUTTON_COMPONENT_VERSION,
+  validateButtonComponentProps,
+  type ButtonComponentProps,
+} from "../button-component.ts";
+import {
+  FIELD_COMPONENT_VERSION,
+  fieldHeight,
+  type FieldComponentProps,
+} from "../field-component.ts";
 import { rebaseBoardEdit } from "./board-edit.ts";
 import {
   DEFAULT_CAMERA,
@@ -37,10 +47,16 @@ import type {
   FrameLayoutMode,
   Scene,
   SceneNode,
+  StackMainSize,
   TextNode,
   TextSizing,
 } from "../scene";
-import { FRAME_LAYOUT_MODES, STACK_ALIGNMENTS, isBoxNode } from "../scene";
+import {
+  FRAME_LAYOUT_MODES,
+  STACK_ALIGNMENTS,
+  STACK_MAIN_SIZES,
+  isBoxNode,
+} from "../scene";
 import { reflowScene, stackChildGeometry } from "../frame-layout";
 import type { StackChildGeometry } from "../frame-layout";
 import type { IconId } from "../icons";
@@ -249,6 +265,8 @@ export function createEditor(
       insertSelect,
       insertCheckbox,
       insertTextInput,
+      insertField,
+      insertButton,
       toggleSnap,
       duplicate,
       deleteSelection,
@@ -286,8 +304,13 @@ export function createEditor(
         setComponentProps(id, { component: "checkbox", props }),
       setTextInputProps: (id, props) =>
         setComponentProps(id, { component: "text-input", props }),
+      setFieldProps: (id, props) =>
+        setComponentProps(id, { component: "field", props }),
+      setButtonProps: (id, props) =>
+        setComponentProps(id, { component: "button", props }),
       setFrameLayoutMode,
       setFrameLayoutAlignment,
+      setStackMainSize,
       setStackFill,
     },
     options,
@@ -702,7 +725,9 @@ export function createEditor(
     config:
       | { component: "select"; props: SelectComponentProps }
       | { component: "checkbox"; props: CheckboxComponentProps }
-      | { component: "text-input"; props: TextInputComponentProps },
+      | { component: "text-input"; props: TextInputComponentProps }
+      | { component: "field"; props: FieldComponentProps }
+      | { component: "button"; props: ButtonComponentProps },
   ): void {
     if (!active || tool !== "select" || gesture || pan || marquee)
       throw new Error("Finish the current edit first.");
@@ -717,11 +742,20 @@ export function createEditor(
       validateSelectComponentProps(config.props);
     else if (config.component === "checkbox")
       validateCheckboxComponentProps(config.props);
-    else validateTextInputComponentProps(config.props);
+    else if (config.component === "text-input")
+      validateTextInputComponentProps(config.props);
+    else if (config.component === "field")
+      validateTextInputComponentProps(config.props.control.props);
+    else validateButtonComponentProps(config.props);
     if (JSON.stringify(node.props) === JSON.stringify(config.props)) return;
     endPropertyEdit(true);
     record(snapshot());
-    replaceNode({ ...node, ...config });
+    replaceNode({
+      ...node,
+      ...config,
+      height:
+        config.component === "field" ? fieldHeight(config.props) : node.height,
+    });
     publish();
   }
 
@@ -778,7 +812,7 @@ export function createEditor(
     const node = selectedNode();
     if (
       !isBoxNode(node) ||
-      !stackGeometry(node.id) ||
+      !stackGeometry(node.id)?.canFill ||
       !!node.layoutFill === enabled
     )
       return;
@@ -787,6 +821,29 @@ export function createEditor(
     if (enabled) next.layoutFill = true;
     else delete next.layoutFill;
     replaceNode(next);
+    publish();
+  }
+
+  function setStackMainSize(size: StackMainSize): void {
+    if (
+      !active ||
+      tool !== "select" ||
+      gesture ||
+      pan ||
+      marquee ||
+      !STACK_MAIN_SIZES.includes(size)
+    )
+      return;
+    endPropertyEdit(true);
+    const node = selectedNode();
+    if (
+      node?.type !== "frame" ||
+      !node.layout ||
+      (node.layout.mainSize ?? "fixed") === size
+    )
+      return;
+    record(snapshot());
+    replaceNode({ ...node, layout: { ...node.layout, mainSize: size } });
     publish();
   }
 
@@ -1164,6 +1221,12 @@ export function createEditor(
   function insertTextInput(): void {
     insertComponent("text-input");
   }
+  function insertField(): void {
+    insertComponent("field");
+  }
+  function insertButton(): void {
+    insertComponent("button");
+  }
 
   function insertComponent(component: ComponentNode["component"]): void {
     if (!active || gesture || pan || marquee || view.isLayerDragging) return;
@@ -1183,14 +1246,33 @@ export function createEditor(
           x: surface.clientWidth / 2,
           y: surface.clientHeight / 2,
         });
+    const textInputProps = { label: "Text input", placeholder: "Enter text" };
+    const fieldProps: FieldComponentProps = {
+      control: {
+        component: "text-input",
+        version: TEXT_INPUT_COMPONENT_VERSION,
+        props: textInputProps,
+      },
+    };
+    const width = 160,
+      height =
+        component === "field"
+          ? fieldHeight(fieldProps)
+          : component === "button"
+            ? 36
+            : 32;
     const geometry = {
       type: "component" as const,
       id: allocateId("component"),
       x: 0,
       y: 0,
-      width: 160,
-      height: 32,
-      transform: { ...IDENTITY, tx: center.x - 80, ty: center.y - 16 },
+      width,
+      height,
+      transform: {
+        ...IDENTITY,
+        tx: center.x - width / 2,
+        ty: center.y - height / 2,
+      },
     };
     let node: ComponentNode;
     if (component === "select")
@@ -1207,12 +1289,26 @@ export function createEditor(
         version: CHECKBOX_COMPONENT_VERSION,
         props: { label: "Checkbox" },
       };
+    else if (component === "button")
+      node = {
+        ...geometry,
+        component,
+        version: BUTTON_COMPONENT_VERSION,
+        props: { label: "Button" },
+      };
+    else if (component === "field")
+      node = {
+        ...geometry,
+        component,
+        version: FIELD_COMPONENT_VERSION,
+        props: fieldProps,
+      };
     else
       node = {
         ...geometry,
         component,
         version: TEXT_INPUT_COMPONENT_VERSION,
-        props: { label: "Text input", placeholder: "Enter text" },
+        props: textInputProps,
       };
     record(snapshot());
     scopeId = frame?.id ?? null;

@@ -2,12 +2,14 @@ import type { Point, Rect } from "../core/geometry";
 import { worldToScreen } from "../core/camera";
 import type { Camera } from "../core/camera";
 import type { SnapGuide } from "../core/snapping";
-import type {
-  FrameLayout,
-  FrameLayoutMode,
-  Scene,
-  SceneNode,
-  TextSizing,
+import {
+  frameHugDimension,
+  type FrameLayout,
+  type FrameLayoutMode,
+  type Scene,
+  type SceneNode,
+  type StackMainSize,
+  type TextSizing,
 } from "../scene";
 import { stackChildGeometry } from "../frame-layout";
 import type { StackChildGeometry } from "../frame-layout";
@@ -32,7 +34,9 @@ import { createLayersPanel } from "./layers-panel";
 import { createPropertiesInspector } from "./properties-inspector";
 import { createSelectInspector } from "./select-inspector.ts";
 import {
+  createButtonInspector,
   createCheckboxInspector,
+  createFieldInspector,
   createTextInputInspector,
 } from "./component-fields-inspector.ts";
 import type { NodeProperty, PropertyValue } from "./properties";
@@ -48,6 +52,8 @@ import { findNode, selectionRoots } from "./scene-tree";
 import type { SelectComponentProps } from "../select-component.ts";
 import type { CheckboxComponentProps } from "../checkbox-component.ts";
 import type { TextInputComponentProps } from "../text-input-component.ts";
+import type { ButtonComponentProps } from "../button-component.ts";
+import type { FieldComponentProps } from "../field-component.ts";
 
 export type EditorActions = {
   select(id: string, toggle?: boolean): void;
@@ -57,6 +63,8 @@ export type EditorActions = {
   insertSelect(): void;
   insertCheckbox(): void;
   insertTextInput(): void;
+  insertField(): void;
+  insertButton(): void;
   toggleSnap(): void;
   duplicate(): void;
   frameSelection(): void;
@@ -81,6 +89,7 @@ export type EditorActions = {
   setTextSizing(sizing: TextSizing): void;
   setFrameClipContent(enabled: boolean): void;
   setFrameLayoutMode(mode: FrameLayoutMode): void;
+  setStackMainSize(size: StackMainSize): void;
   setFrameLayoutAlignment(align: NonNullable<FrameLayout["align"]>): void;
   setStackFill(enabled: boolean): void;
   setFontFamily(family: FontFamilyId): void;
@@ -88,6 +97,8 @@ export type EditorActions = {
   setSelectProps(id: string, props: SelectComponentProps): void;
   setCheckboxProps(id: string, props: CheckboxComponentProps): void;
   setTextInputProps(id: string, props: TextInputComponentProps): void;
+  setFieldProps(id: string, props: FieldComponentProps): void;
+  setButtonProps(id: string, props: ButtonComponentProps): void;
   beginPropertyEdit(property: NodeProperty): boolean;
   previewPropertyEdit(value: PropertyValue): void;
   endPropertyEdit(commit: boolean): void;
@@ -215,7 +226,7 @@ function drawSelection(
         stroke: { width: 1.5, paint },
       });
     }
-    if (node.type !== "component") {
+    if (node.type !== "component" && !frameHugDimension(node)) {
       for (const corner of CORNERS) handle(corner, corners[corner]);
     }
     for (const edge of EDGES) {
@@ -336,16 +347,36 @@ export function createEditorView(
     toolbar.layout,
     options.motion,
   );
+  const buttonInspector = createButtonInspector(
+    surface,
+    inspector,
+    actions.setButtonProps,
+    toolbar.layout,
+    options.motion,
+  );
+  const fieldInspector = createFieldInspector(
+    surface,
+    inspector,
+    actions.setFieldProps,
+    toolbar.layout,
+    options.motion,
+  );
+  const componentInspectors = [
+    selectInspector,
+    checkboxInspector,
+    textInputInspector,
+    buttonInspector,
+    fieldInspector,
+  ];
   const properties = createPropertiesInspector(
     surface,
     actions,
     options.motion,
     () => {
       const bounds = toolbar.layout();
-      const top =
-        selectInspector.bottom ??
-        checkboxInspector.bottom ??
-        textInputInspector.bottom;
+      const top = componentInspectors.find(
+        (panel) => panel.bottom !== undefined,
+      )?.bottom;
       if (top === undefined) return bounds;
       const panel = bounds.panelViewport;
       const bottom = panel.y + panel.height;
@@ -368,9 +399,7 @@ export function createEditorView(
   const controls = [
     toolbar,
     zoomToolbar,
-    selectInspector,
-    checkboxInspector,
-    textInputInspector,
+    ...componentInspectors,
     properties,
     arrangement,
     layers,
@@ -380,12 +409,10 @@ export function createEditorView(
     layers.trigger.closest("h2")!,
     properties.trigger.closest("h2")!,
     arrangement.trigger.closest("h2")!,
-    selectInspector.trigger.closest("h2")!,
-    selectInspector.content,
-    checkboxInspector.trigger.closest("h2")!,
-    checkboxInspector.content,
-    textInputInspector.trigger.closest("h2")!,
-    textInputInspector.content,
+    ...componentInspectors.flatMap((panel) => [
+      panel.trigger.closest("h2")!,
+      panel.content,
+    ]),
     document.getElementById("editor-toolbar")!,
     document.getElementById("editor-selection-toolbar")!,
     zoomToolbar.element,
@@ -426,6 +453,14 @@ export function createEditorView(
     );
     textInputInspector.update(
       component?.component === "text-input" ? component : undefined,
+      propertyDisabled,
+    );
+    fieldInspector.update(
+      component?.component === "field" ? component : undefined,
+      propertyDisabled,
+    );
+    buttonInspector.update(
+      component?.component === "button" ? component : undefined,
       propertyDisabled,
     );
     properties.update(
@@ -509,9 +544,7 @@ export function createEditorView(
         layers: [
           ...uiLayers(layers.overlay),
           ...uiLayers(properties.overlay),
-          ...uiLayers(selectInspector.overlay),
-          ...uiLayers(checkboxInspector.overlay),
-          ...uiLayers(textInputInspector.overlay),
+          ...componentInspectors.flatMap((panel) => uiLayers(panel.overlay)),
           ...uiLayers(arrangement.overlay),
           ...uiLayers(toolbar.overlay),
           ...uiLayers(zoomToolbar.overlay),
@@ -576,9 +609,7 @@ export function createEditorView(
         return true;
       }
       if (
-        selectInspector.handleWheel(event) ||
-        checkboxInspector.handleWheel(event) ||
-        textInputInspector.handleWheel(event) ||
+        componentInspectors.some((panel) => panel.handleWheel(event)) ||
         properties.handleWheel(event) ||
         arrangement.handleWheel(event) ||
         layers.handleWheel(event)
@@ -685,9 +716,7 @@ export function createEditorView(
       toolbar.destroy();
       zoomToolbar.destroy();
       properties.destroy();
-      selectInspector.destroy();
-      checkboxInspector.destroy();
-      textInputInspector.destroy();
+      for (const panel of componentInspectors) panel.destroy();
       arrangement.destroy();
     },
   };

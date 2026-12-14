@@ -40,14 +40,17 @@ import type {
 import type { GlyphRun } from "./core/glyph-run";
 import { layoutOutlineText, layoutText } from "./text-layout";
 import { GpuTimer } from "./gpu-timer";
-import { layoutFrameChildren } from "./frame-layout";
+import { reflowScene } from "./frame-layout";
 import { renderSelectField, type SelectFieldAppearance } from "./ui/select.ts";
 import { renderCheckbox, type CheckboxState } from "./ui/checkbox.ts";
+import { renderBoardButton } from "./ui/board-button.ts";
+import type { ButtonState } from "./ui/button.ts";
 import {
   BOARD_INPUT_PADDING,
   renderBoardTextInput,
   type BoardTextInputAppearance,
 } from "./ui/board-text-input.ts";
+import { layoutBoardField, renderBoardFieldLabel } from "./ui/board-field.ts";
 import { drawGlyphLabels } from "./ui/glyph-labels.ts";
 
 // GPU vertex-buffer ABI: bounds, fill paint (two RGBA stops + gradient endpoints),
@@ -133,7 +136,8 @@ export type ComponentPlaybackState =
       appearance: SelectFieldAppearance;
     }
   | { component: "checkbox"; appearance: CheckboxState }
-  | { component: "text-input"; appearance: BoardTextInputAppearance };
+  | { component: "text-input"; appearance: BoardTextInputAppearance }
+  | { component: "button"; appearance: ButtonState };
 export type ComponentPlayback = ReadonlyMap<string, ComponentPlaybackState>;
 const noClipFrames: readonly FrameNode[] = [];
 
@@ -272,7 +276,7 @@ export function documentLayers(
         frameEdge,
       });
     }
-    visit(layoutFrameChildren(node), world, contents);
+    visit(node.children, world, contents);
     if (stroke)
       batch("rect", contents).rectangles.push({
         ...rect,
@@ -306,18 +310,31 @@ export function documentLayers(
           height: node.height,
         };
         const live = playback?.get(node.id);
-        if (node.component === "text-input") {
+        if (node.component === "text-input" || node.component === "field") {
           const appearance =
             live?.component === "text-input" ? live.appearance : undefined;
+          const props =
+            node.component === "field" ? node.props.control.props : node.props;
+          const parts =
+            node.component === "field"
+              ? layoutBoardField(bounds, node.props)
+              : { control: bounds };
+          if (parts.label)
+            paintComponentContent(
+              renderBoardFieldLabel(parts.label, props.label, props.disabled),
+              transform,
+              clips,
+            );
+          const { control } = parts;
           const { surface, content } = renderBoardTextInput(
             node.id,
-            bounds,
-            node.props,
+            control,
+            props,
             appearance,
           );
           batch("rect", clips).rectangles.push({ ...surface, transform });
-          if (appearance?.draft && !node.props.disabled) {
-            const width = bounds.width - 2 * (BOARD_INPUT_PADDING - 1);
+          if (appearance?.draft && !props.disabled) {
+            const width = control.width - 2 * (BOARD_INPUT_PADDING - 1);
             if (width <= 0) continue;
             const clip: FrameNode = {
               type: "frame",
@@ -325,11 +342,11 @@ export function documentLayers(
               x: 0,
               y: 0,
               width,
-              height: bounds.height,
+              height: control.height,
               children: [],
               transform: compose(
                 world,
-                translation(bounds.x + BOARD_INPUT_PADDING - 1, bounds.y),
+                translation(control.x + BOARD_INPUT_PADDING - 1, control.y),
               ),
             };
             paintComponentContent(content, transform, [...clips, clip]);
@@ -348,6 +365,13 @@ export function documentLayers(
                   checked: node.props.initialChecked ?? false,
                   disabled: node.props.disabled,
                 },
+          );
+        } else if (node.component === "button") {
+          field = renderBoardButton(
+            node.id,
+            bounds,
+            node.props,
+            live?.component === "button" ? live.appearance : undefined,
           );
         } else {
           const { props } = node;
@@ -422,7 +446,7 @@ export function documentLayers(
       }
     }
   }
-  visit(scene.children, IDENTITY, noClipFrames);
+  visit(reflowScene(scene).children, IDENTITY, noClipFrames);
   return layers;
 }
 

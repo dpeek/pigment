@@ -8,6 +8,16 @@ import {
   type TextInputComponentProps,
   type TextInputMode,
 } from "../text-input-component.ts";
+import {
+  BUTTON_LABEL_LIMIT,
+  BUTTON_STYLES,
+  type ButtonComponentProps,
+  type ButtonStyle,
+} from "../button-component.ts";
+import {
+  fieldShowsLabel,
+  type FieldComponentProps,
+} from "../field-component.ts";
 import type { Point, Rect } from "../core/geometry.ts";
 import { box, column, row } from "../core/layout.ts";
 import type { Motion } from "../core/motion.ts";
@@ -47,6 +57,61 @@ const modeLabels: Record<TextInputMode, string> = {
   email: "Email",
   password: "Password",
 };
+const styleLabels: Record<ButtonStyle, string> = {
+  primary: "Primary",
+  secondary: "Secondary",
+};
+
+type LabelledControl = { label: string; disabled?: boolean };
+type FieldBinding<Props, Value> = {
+  read(props: Props): Value;
+  write(props: Props, value: Value): Props;
+};
+
+function controlFields<Props, Control extends LabelledControl>(
+  read: (props: Props) => Control,
+  write: (props: Props, change: Partial<LabelledControl>) => Props,
+) {
+  return {
+    label: {
+      read: (props: Props) => read(props).label,
+      write: (props: Props, label: string) => write(props, { label }),
+    },
+    disabled: {
+      read: (props: Props) => !!read(props).disabled,
+      write: (props: Props, disabled: boolean) => write(props, { disabled }),
+    },
+  };
+}
+
+function ownControlFields<Props extends LabelledControl>() {
+  return controlFields(
+    (props: Props) => props,
+    (props, change) => ({ ...props, ...change }),
+  );
+}
+
+function textInputFields<Props>(
+  read: (props: Props) => TextInputComponentProps,
+  write: (props: Props, change: Partial<TextInputComponentProps>) => Props,
+) {
+  return {
+    ...controlFields(read, write),
+    placeholder: {
+      read: (props: Props) => read(props).placeholder ?? "",
+      write: (props: Props, placeholder: string) =>
+        write(props, { placeholder }),
+    },
+    choice: {
+      id: "mode",
+      label: "Input type",
+      values: TEXT_INPUT_MODES,
+      labels: modeLabels,
+      read: (props: Props) => read(props).mode ?? "text",
+      write: (props: Props, mode: TextInputMode) => write(props, { mode }),
+    },
+  };
+}
 
 export function createCheckboxInspector(
   surface: HTMLElement,
@@ -61,6 +126,7 @@ export function createCheckboxInspector(
     icon: "check",
     labelLimit: CHECKBOX_LABEL_LIMIT,
     save,
+    ...ownControlFields<CheckboxComponentProps>(),
     checks: [
       {
         id: "initial-checked",
@@ -85,22 +151,79 @@ export function createTextInputInspector(
     icon: "case-sensitive",
     labelLimit: TEXT_INPUT_LABEL_LIMIT,
     save,
-    placeholder: {
-      read: (props) => props.placeholder ?? "",
-      write: (props, placeholder) => ({ ...props, placeholder }),
-    },
-    mode: {
-      read: (props) => props.mode ?? "text",
-      write: (props, mode) => ({ ...props, mode }),
+    ...textInputFields(
+      (props: TextInputComponentProps) => props,
+      (props, change) => ({ ...props, ...change }),
+    ),
+  });
+}
+
+export function createFieldInspector(
+  surface: HTMLElement,
+  parent: HTMLElement,
+  save: (id: string, props: FieldComponentProps) => void,
+  sidebar: () => EditorSidebarBounds,
+  motion?: Motion,
+) {
+  return createComponentFieldsInspector(surface, parent, sidebar, motion, {
+    id: "field",
+    title: "Field",
+    icon: "case-sensitive",
+    labelLimit: TEXT_INPUT_LABEL_LIMIT,
+    save,
+    ...textInputFields(
+      (props: FieldComponentProps) => props.control.props,
+      (props, change) => ({
+        ...props,
+        control: {
+          ...props.control,
+          props: { ...props.control.props, ...change },
+        },
+      }),
+    ),
+    checks: [
+      {
+        id: "show-label",
+        label: "Show label",
+        read: fieldShowsLabel,
+        write: (props, showLabel) => ({ ...props, showLabel }),
+      },
+    ],
+  });
+}
+
+export function createButtonInspector(
+  surface: HTMLElement,
+  parent: HTMLElement,
+  save: (id: string, props: ButtonComponentProps) => void,
+  sidebar: () => EditorSidebarBounds,
+  motion?: Motion,
+) {
+  return createComponentFieldsInspector(surface, parent, sidebar, motion, {
+    id: "button",
+    title: "Button",
+    icon: "square-mouse-pointer",
+    labelLimit: BUTTON_LABEL_LIMIT,
+    save,
+    ...ownControlFields<ButtonComponentProps>(),
+    choice: {
+      id: "style",
+      label: "Style",
+      values: BUTTON_STYLES,
+      labels: styleLabels,
+      read: (props) => props.style ?? "primary",
+      write: (props, style) => ({ ...props, style }),
     },
   });
 }
 
-type Options<Props> = {
+type Options<Props, Choice extends string> = {
   id: string;
   title: string;
   icon: IconId;
   labelLimit: number;
+  label: FieldBinding<Props, string>;
+  disabled: FieldBinding<Props, boolean>;
   save(id: string, props: Props): void;
   checks?: {
     id: string;
@@ -112,20 +235,22 @@ type Options<Props> = {
     read(props: Props): string;
     write(props: Props, value: string): Props;
   };
-  mode?: {
-    read(props: Props): TextInputMode;
-    write(props: Props, value: TextInputMode): Props;
+  choice?: {
+    id: string;
+    label: string;
+    values: readonly Choice[];
+    labels: Record<Choice, string>;
+    read(props: Props): Choice;
+    write(props: Props, value: Choice): Props;
   };
 };
 
-function createComponentFieldsInspector<
-  Props extends { label: string; disabled?: boolean },
->(
+function createComponentFieldsInspector<Props, Choice extends string>(
   surface: HTMLElement,
   parent: HTMLElement,
   sidebar: () => EditorSidebarBounds,
   motion: Motion | undefined,
-  options: Options<Props>,
+  options: Options<Props, Choice>,
 ) {
   const events = new AbortController();
   const { signal } = events;
@@ -162,13 +287,7 @@ function createComponentFieldsInspector<
   error.setAttribute("aria-live", "polite");
   content.append(error);
   const textFields = [
-    {
-      id: "label",
-      label: "Label",
-      required: true,
-      read: (props: Props) => props.label,
-      write: (props: Props, label: string) => ({ ...props, label }),
-    },
+    { id: "label", label: "Label", required: true, ...options.label },
     ...(options.placeholder
       ? [
           {
@@ -191,25 +310,25 @@ function createComponentFieldsInspector<
       onCommit: (value) => apply((props) => write(props, value)),
     }),
   }));
-  const mode = options.mode;
-  const choices = mode
-    ? TEXT_INPUT_MODES.map((value) => {
+  const choice = options.choice;
+  const choices = choice
+    ? choice.values.map((value) => {
         const button = createButton(() =>
-          apply((props) => mode.write(props, value)),
+          apply((props) => choice.write(props, value)),
         );
-        button.element.id = `${prefix}-mode-${value}`;
+        button.element.id = `${prefix}-${choice.id}-${value}`;
         content.append(button.element);
-        return { value, button };
+        return {
+          value,
+          button,
+          label: choice.labels[value],
+          accessibleLabel: `${choice.label} ${choice.labels[value]}`,
+        };
       })
     : [];
   const checks = [
     ...(options.checks ?? []),
-    {
-      id: "disabled",
-      label: "Disabled",
-      read: (props: Props) => !!props.disabled,
-      write: (props: Props, disabled: boolean) => ({ ...props, disabled }),
-    },
+    { id: "disabled", label: "Disabled", ...options.disabled },
   ].map(({ id, label, read, write }) => {
     const hit = document.createElement("label");
     hit.className = "component-inspector-check";
@@ -257,8 +376,8 @@ function createComponentFieldsInspector<
       accordion.update(undefined);
       for (const { field } of textFields)
         field.update("", undefined, zero, true);
-      for (const { button, value } of choices)
-        button.update({ bounds: zero, label: modeLabels[value] });
+      for (const { button, label, accessibleLabel } of choices)
+        button.update({ bounds: zero, label, accessibleLabel });
       for (const { hit, input } of checks) {
         hit.hidden = true;
         input.disabled = true;
@@ -316,15 +435,15 @@ function createComponentFieldsInspector<
         disabled,
         node.id,
       );
-    for (const { value, button } of choices) {
+    for (const { value, button, label, accessibleLabel } of choices) {
       const bounds = show ? layout.bounds(value) : zero;
       button.update({
         bounds,
-        label: modeLabels[value],
-        accessibleLabel: `Input type ${modeLabels[value]}`,
+        label,
+        accessibleLabel,
         labelStyle: inspectorLabelStyle,
         cornerRadius: ACCORDION_CONTENT_RADIUS,
-        selected: mode?.read(node.props) === value,
+        selected: choice?.read(node.props) === value,
         disabled,
       });
       button.element.style.pointerEvents =
