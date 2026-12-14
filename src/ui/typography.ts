@@ -1,14 +1,15 @@
-import { DEFAULT_TEXT_FAMILY, fontForFamily } from '../font.ts';
-import { invalidateAppearance } from '../app-invalidation.ts';
+import { DEFAULT_TEXT_FAMILY, fontForFamily } from "../font.ts";
+import { invalidateAppearance } from "../app-invalidation.ts";
 
 export type TypographySettings = {
   baseSize: number;
-  interval: 'standard' | 'subtle';
+  interval: "standard" | "subtle";
 };
 
 export const typographyBaseRange = { minimum: 14, maximum: 28 } as const;
 export const defaultTypographySettings: Readonly<TypographySettings> = {
-  baseSize: 14, interval: 'standard',
+  baseSize: 14,
+  interval: "standard",
 };
 const values = { ...defaultTypographySettings };
 export const typographySettings: Readonly<TypographySettings> = values;
@@ -26,31 +27,58 @@ const roles = {
 export type TextRole = keyof typeof roles;
 
 export function resolveRoleFamily(role: TextRole) {
-  return role === 'code' ? 'katagami-mono' : DEFAULT_TEXT_FAMILY;
+  return role === "code" ? "katagami-mono" : DEFAULT_TEXT_FAMILY;
 }
 
-export function fontForRole(role: TextRole, size: number, weight?: number): string {
+export function fontForRole(
+  role: TextRole,
+  size: number,
+  weight?: number,
+): string {
   return fontForFamily(resolveRoleFamily(role), size, weight);
 }
 
 /** Resolve a role's font and line height, optionally moving along the theme's type scale. */
 export function resolveTextStyle(role: TextRole, stepOffset = 0) {
   const { step, leading, weight } = roles[role];
-  const fontSize = Math.round(values.baseSize * ratios[values.interval] ** (step + stepOffset));
+  const fontSize = Math.round(
+    values.baseSize * ratios[values.interval] ** (step + stepOffset),
+  );
   const lineHeight = Math.round(fontSize * leading);
-  return { font: fontForRole(role, fontSize, weight), fontSize, lineHeight, weight };
+  return {
+    font: fontForRole(role, fontSize, weight),
+    fontSize,
+    lineHeight,
+    weight,
+  };
 }
 
-export type ControlLabelStyle = Pick<ReturnType<typeof resolveTextStyle>, 'font' | 'fontSize'>;
+export type ControlLabelStyle = Pick<
+  ReturnType<typeof resolveTextStyle>,
+  "font" | "fontSize"
+>;
 
-export const inspectorLabelStyle = resolveTextStyle('label');
+export const inspectorLabelStyle = resolveTextStyle("label");
 
-export function typographyRevision(): number { return revision; }
-export function snapshotTypography(): TypographySettings { return { ...values }; }
+export function typographyRevision(): number {
+  return revision;
+}
+export function snapshotTypography(): TypographySettings {
+  return { ...values };
+}
 
-export function restoreTypography({ baseSize, interval }: TypographySettings): void {
-  if (!Number.isFinite(baseSize) || baseSize < typographyBaseRange.minimum || baseSize > typographyBaseRange.maximum
-    || typeof interval !== 'string' || !Object.hasOwn(ratios, interval)) throw new RangeError('Invalid typography settings.');
+export function restoreTypography({
+  baseSize,
+  interval,
+}: TypographySettings): void {
+  if (
+    !Number.isFinite(baseSize) ||
+    baseSize < typographyBaseRange.minimum ||
+    baseSize > typographyBaseRange.maximum ||
+    typeof interval !== "string" ||
+    !Object.hasOwn(ratios, interval)
+  )
+    throw new RangeError("Invalid typography settings.");
   const size = Math.round(baseSize);
   if (size === values.baseSize && interval === values.interval) return;
   Object.assign(values, { baseSize: size, interval });
@@ -62,4 +90,6 @@ export function updateTypography(settings: Partial<TypographySettings>): void {
   restoreTypography({ ...values, ...settings });
 }
 
-export function resetTypography(): void { restoreTypography(defaultTypographySettings); }
+export function resetTypography(): void {
+  restoreTypography(defaultTypographySettings);
+}

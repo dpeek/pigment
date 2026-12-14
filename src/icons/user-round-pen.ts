@@ -1,10 +1,24 @@
-import { circle, close, cubic, line, move, strokeIcon } from './path-helpers.ts';
+import {
+  circle,
+  close,
+  cubic,
+  line,
+  move,
+  strokeIcon,
+} from "./path-helpers.ts";
 
 /** Lucide user-round-pen (ISC): https://lucide.dev/icons/user-round-pen. See LICENSE. */
 export const userRoundPenGraphic = strokeIcon(
   [
     move(2, 21),
-    cubic(1.99971037, 18.37374029, 3.28844703, 15.91460226, 5.44815392, 14.42031102),
+    cubic(
+      1.99971037,
+      18.37374029,
+      3.28844703,
+      15.91460226,
+      5.44815392,
+      14.42031102,
+    ),
     cubic(7.60786082, 12.92601978, 10.36343881, 12.58691515, 12.821, 13.513),
   ],
   [
@@ -14,7 +28,14 @@ export const userRoundPenGraphic = strokeIcon(
     line(14.364, 17.634),
     cubic(14.12624733, 17.87162175, 13.95222068, 18.16533471, 13.858, 18.488),
     line(13.021, 21.358),
-    cubic(12.96988107, 21.53326491, 13.01835181, 21.7224586, 13.14744661, 21.85155339),
+    cubic(
+      12.96988107,
+      21.53326491,
+      13.01835181,
+      21.7224586,
+      13.14744661,
+      21.85155339,
+    ),
     cubic(13.2765414, 21.98064819, 13.46573509, 22.02911893, 13.641, 21.978),
     line(16.511, 21.141),
     cubic(16.83366529, 21.04677932, 17.12737825, 20.87275267, 17.365, 20.635),

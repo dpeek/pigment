@@ -1,4 +1,4 @@
-import { circle, close, line, move, strokeIcon } from './path-helpers.ts';
+import { circle, close, line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Original pen-nib diagram in the catalog's editable monochrome path format. */
 export const penGraphic = strokeIcon(

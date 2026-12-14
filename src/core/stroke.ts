@@ -1,7 +1,11 @@
-import type { PremultipliedColor } from './color.ts';
-import type { Point } from './geometry.ts';
-import type { Paint } from './paint.ts';
-import { clampCornerRadius, distanceToCoverage, roundedRectDistance } from './shapes.ts';
+import type { PremultipliedColor } from "./color.ts";
+import type { Point } from "./geometry.ts";
+import type { Paint } from "./paint.ts";
+import {
+  clampCornerRadius,
+  distanceToCoverage,
+  roundedRectDistance,
+} from "./shapes.ts";
 
 export type Stroke = {
   /** Inset width in local CSS pixels. Nonpositive widths draw no stroke. */
@@ -54,9 +58,10 @@ export function roundedRectCoverages(
   const outer = distanceToCoverage(outerDistance, outerPixelWidth);
   const inset = Math.max(strokeWidth, 0);
   if (inset === 0) return { outer, inner: outer, stroke: 0 };
-  const inner = width <= 2 * inset || height <= 2 * inset
-    ? 0
-    : Math.min(outer, distanceToCoverage(innerDistance, innerPixelWidth));
+  const inner =
+    width <= 2 * inset || height <= 2 * inset
+      ? 0
+      : Math.min(outer, distanceToCoverage(innerDistance, innerPixelWidth));
   return { outer, inner, stroke: outer - inner };
 }
 

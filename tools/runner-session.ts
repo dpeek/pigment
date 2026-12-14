@@ -16,8 +16,8 @@ const disconnected = Promise.withResolvers<void>();
 const close = () => disconnected.resolve();
 process.once("SIGINT", close);
 process.once("SIGTERM", close);
-process.stdin.once('end', close);
-process.stdin.once('error', close);
+process.stdin.once("end", close);
+process.stdin.once("error", close);
 process.stdin.resume();
 
 try {

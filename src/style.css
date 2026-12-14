@@ -39,7 +39,7 @@ canvas {
   pointer-events: auto;
 }
 
-#screen-navigation [role='tablist'] {
+#screen-navigation [role="tablist"] {
   position: absolute;
 }
 
@@ -254,8 +254,13 @@ canvas {
   cursor: ew-resize;
 }
 
-#specimen-properties { position: absolute; }
-#specimen-properties > label { position: absolute; cursor: pointer; }
+#specimen-properties {
+  position: absolute;
+}
+#specimen-properties > label {
+  position: absolute;
+  cursor: pointer;
+}
 
 #board-header {
   position: fixed;
@@ -295,7 +300,9 @@ canvas {
   outline: none;
   text-box-trim: none;
 }
-.board-text-input { position: fixed; }
+.board-text-input {
+  position: fixed;
+}
 
 #share-fallback:not([hidden]) {
   position: absolute;
@@ -310,9 +317,18 @@ canvas {
   box-shadow: 0 4px 12px #0004;
   pointer-events: auto;
 }
-#share-copy-text { min-width: 0; font: inherit; resize: vertical; }
-body:is([data-screen="viewer"], [data-screen="preview"]) canvas { touch-action: none; cursor: grab; }
-body:is([data-screen="viewer"], [data-screen="preview"]) canvas:active { cursor: grabbing; }
+#share-copy-text {
+  min-width: 0;
+  font: inherit;
+  resize: vertical;
+}
+body:is([data-screen="viewer"], [data-screen="preview"]) canvas {
+  touch-action: none;
+  cursor: grab;
+}
+body:is([data-screen="viewer"], [data-screen="preview"]) canvas:active {
+  cursor: grabbing;
+}
 #viewer-status {
   position: absolute;
   top: 16px;
@@ -324,5 +340,8 @@ body:is([data-screen="viewer"], [data-screen="preview"]) canvas:active { cursor:
   pointer-events: none;
 }
 @media (max-width: 420px) {
-  #viewer-status { top: 8px; left: 8px; }
+  #viewer-status {
+    top: 8px;
+    left: 8px;
+  }
 }

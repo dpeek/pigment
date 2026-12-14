@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Fixed bounds extend beyond the four frame edges. */
 export const frameGraphic = strokeIcon(

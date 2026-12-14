@@ -1,44 +1,98 @@
-import { CHECKBOX_LABEL_LIMIT, type CheckboxComponentProps } from '../checkbox-component.ts';
-import { TEXT_INPUT_LABEL_LIMIT, TEXT_INPUT_MODES, type TextInputComponentProps, type TextInputMode } from '../text-input-component.ts';
-import type { Point, Rect } from '../core/geometry.ts';
-import { box, column, row } from '../core/layout.ts';
-import type { Motion } from '../core/motion.ts';
-import type { IconId } from '../icons/index.ts';
-import { themeColor } from '../theme.ts';
-import { clipUiLayers, type UiOverlay } from '../ui.ts';
-import { createAccordion } from '../ui/accordion.ts';
-import { ACCORDION_CONTENT_RADIUS } from '../ui/accordion-layout.ts';
-import { createButton } from '../ui/button.ts';
-import { createCheckboxInput, renderCheckbox } from '../ui/checkbox.ts';
-import { containsFieldPoint, fieldFitsClip } from '../ui/numeric-field-layout.ts';
-import { clampScrollOffset, scrollbarGrab, scrollOffsetFromThumb, scrollToReveal } from '../ui/scroll-container.ts';
-import { renderScrollbar } from '../ui/scroll-view.ts';
-import { resolveSelectSize } from '../ui/select-layout.ts';
-import { layoutLabel } from '../ui/text.ts';
-import { createTextField } from '../ui/text-field.ts';
-import { inspectorLabelStyle } from '../ui/typography.ts';
-import { editorPanelHit, EDITOR_PANEL_GAP, layoutComponentInspector } from './panel-layout.ts';
-import type { EditorSidebarBounds } from './toolbar-layout.ts';
+import {
+  CHECKBOX_LABEL_LIMIT,
+  type CheckboxComponentProps,
+} from "../checkbox-component.ts";
+import {
+  TEXT_INPUT_LABEL_LIMIT,
+  TEXT_INPUT_MODES,
+  type TextInputComponentProps,
+  type TextInputMode,
+} from "../text-input-component.ts";
+import type { Point, Rect } from "../core/geometry.ts";
+import { box, column, row } from "../core/layout.ts";
+import type { Motion } from "../core/motion.ts";
+import type { IconId } from "../icons/index.ts";
+import { themeColor } from "../theme.ts";
+import { clipUiLayers, type UiOverlay } from "../ui.ts";
+import { createAccordion } from "../ui/accordion.ts";
+import { ACCORDION_CONTENT_RADIUS } from "../ui/accordion-layout.ts";
+import { createButton } from "../ui/button.ts";
+import { createCheckboxInput, renderCheckbox } from "../ui/checkbox.ts";
+import {
+  containsFieldPoint,
+  fieldFitsClip,
+} from "../ui/numeric-field-layout.ts";
+import {
+  clampScrollOffset,
+  scrollbarGrab,
+  scrollOffsetFromThumb,
+  scrollToReveal,
+} from "../ui/scroll-container.ts";
+import { renderScrollbar } from "../ui/scroll-view.ts";
+import { resolveSelectSize } from "../ui/select-layout.ts";
+import { layoutLabel } from "../ui/text.ts";
+import { createTextField } from "../ui/text-field.ts";
+import { inspectorLabelStyle } from "../ui/typography.ts";
+import {
+  editorPanelHit,
+  EDITOR_PANEL_GAP,
+  layoutComponentInspector,
+} from "./panel-layout.ts";
+import type { EditorSidebarBounds } from "./toolbar-layout.ts";
 
 const empty: UiOverlay = { rectangles: [], labels: [], icons: [] };
 const zero: Rect = { x: 0, y: 0, width: 0, height: 0 };
-const modeLabels: Record<TextInputMode, string> = { text: 'Text', email: 'Email', password: 'Password' };
+const modeLabels: Record<TextInputMode, string> = {
+  text: "Text",
+  email: "Email",
+  password: "Password",
+};
 
-export function createCheckboxInspector(surface: HTMLElement, parent: HTMLElement, save: (id: string, props: CheckboxComponentProps) => void,
-  sidebar: () => EditorSidebarBounds, motion?: Motion) {
+export function createCheckboxInspector(
+  surface: HTMLElement,
+  parent: HTMLElement,
+  save: (id: string, props: CheckboxComponentProps) => void,
+  sidebar: () => EditorSidebarBounds,
+  motion?: Motion,
+) {
   return createComponentFieldsInspector(surface, parent, sidebar, motion, {
-    id: 'checkbox', title: 'Checkbox', icon: 'check', labelLimit: CHECKBOX_LABEL_LIMIT, save,
-    checks: [{ id: 'initial-checked', label: 'Initially checked', read: (props) => !!props.initialChecked,
-      write: (props, checked) => ({ ...props, initialChecked: checked }) }],
+    id: "checkbox",
+    title: "Checkbox",
+    icon: "check",
+    labelLimit: CHECKBOX_LABEL_LIMIT,
+    save,
+    checks: [
+      {
+        id: "initial-checked",
+        label: "Initially checked",
+        read: (props) => !!props.initialChecked,
+        write: (props, checked) => ({ ...props, initialChecked: checked }),
+      },
+    ],
   });
 }
 
-export function createTextInputInspector(surface: HTMLElement, parent: HTMLElement, save: (id: string, props: TextInputComponentProps) => void,
-  sidebar: () => EditorSidebarBounds, motion?: Motion) {
+export function createTextInputInspector(
+  surface: HTMLElement,
+  parent: HTMLElement,
+  save: (id: string, props: TextInputComponentProps) => void,
+  sidebar: () => EditorSidebarBounds,
+  motion?: Motion,
+) {
   return createComponentFieldsInspector(surface, parent, sidebar, motion, {
-    id: 'text-input', title: 'Text Input', icon: 'case-sensitive', labelLimit: TEXT_INPUT_LABEL_LIMIT, save,
-    placeholder: { read: (props) => props.placeholder ?? '', write: (props, placeholder) => ({ ...props, placeholder }) },
-    mode: { read: (props) => props.mode ?? 'text', write: (props, mode) => ({ ...props, mode }) },
+    id: "text-input",
+    title: "Text Input",
+    icon: "case-sensitive",
+    labelLimit: TEXT_INPUT_LABEL_LIMIT,
+    save,
+    placeholder: {
+      read: (props) => props.placeholder ?? "",
+      write: (props, placeholder) => ({ ...props, placeholder }),
+    },
+    mode: {
+      read: (props) => props.mode ?? "text",
+      write: (props, mode) => ({ ...props, mode }),
+    },
   });
 }
 
@@ -48,13 +102,30 @@ type Options<Props> = {
   icon: IconId;
   labelLimit: number;
   save(id: string, props: Props): void;
-  checks?: { id: string; label: string; read(props: Props): boolean; write(props: Props, value: boolean): Props }[];
-  placeholder?: { read(props: Props): string; write(props: Props, value: string): Props };
-  mode?: { read(props: Props): TextInputMode; write(props: Props, value: TextInputMode): Props };
+  checks?: {
+    id: string;
+    label: string;
+    read(props: Props): boolean;
+    write(props: Props, value: boolean): Props;
+  }[];
+  placeholder?: {
+    read(props: Props): string;
+    write(props: Props, value: string): Props;
+  };
+  mode?: {
+    read(props: Props): TextInputMode;
+    write(props: Props, value: TextInputMode): Props;
+  };
 };
 
-function createComponentFieldsInspector<Props extends { label: string; disabled?: boolean }>(
-  surface: HTMLElement, parent: HTMLElement, sidebar: () => EditorSidebarBounds, motion: Motion | undefined, options: Options<Props>,
+function createComponentFieldsInspector<
+  Props extends { label: string; disabled?: boolean },
+>(
+  surface: HTMLElement,
+  parent: HTMLElement,
+  sidebar: () => EditorSidebarBounds,
+  motion: Motion | undefined,
+  options: Options<Props>,
 ) {
   const events = new AbortController();
   const { signal } = events;
@@ -65,9 +136,17 @@ function createComponentFieldsInspector<Props extends { label: string; disabled?
   let current: ReturnType<typeof layoutComponentInspector> | undefined;
   let drag: { id: number; grab: number } | undefined;
   const accordion = createAccordion(parent, {
-    id: `${prefix}-panel-trigger`, label: options.title, icon: options.icon, labelStyle: inspectorLabelStyle,
-    initiallyExpanded: true, viewportWidth: () => surface.clientWidth, surfaceId: `ui-${options.id}-inspector`, shadow: 'panel', motion,
-    ownsPopoverEvent: (event) => event.type === 'keydown' && textFields.some(({ field }) => field.editing),
+    id: `${prefix}-panel-trigger`,
+    label: options.title,
+    icon: options.icon,
+    labelStyle: inspectorLabelStyle,
+    initiallyExpanded: true,
+    viewportWidth: () => surface.clientWidth,
+    surfaceId: `ui-${options.id}-inspector`,
+    shadow: "panel",
+    motion,
+    ownsPopoverEvent: (event) =>
+      event.type === "keydown" && textFields.some(({ field }) => field.editing),
     onChange(expanded) {
       if (!expanded) {
         for (const { field } of textFields) field.finish(true);
@@ -77,35 +156,70 @@ function createComponentFieldsInspector<Props extends { label: string; disabled?
     },
   });
   const { content, trigger } = accordion;
-  content.classList.add('component-inspector-content');
-  const error = document.createElement('output');
-  error.className = 'visually-hidden';
-  error.setAttribute('aria-live', 'polite');
+  content.classList.add("component-inspector-content");
+  const error = document.createElement("output");
+  error.className = "visually-hidden";
+  error.setAttribute("aria-live", "polite");
   content.append(error);
   const textFields = [
-    { id: 'label', label: 'Label', required: true, read: (props: Props) => props.label,
-      write: (props: Props, label: string) => ({ ...props, label }) },
-    ...(options.placeholder ? [{ id: 'placeholder', label: 'Placeholder', required: false, ...options.placeholder }] : []),
+    {
+      id: "label",
+      label: "Label",
+      required: true,
+      read: (props: Props) => props.label,
+      write: (props: Props, label: string) => ({ ...props, label }),
+    },
+    ...(options.placeholder
+      ? [
+          {
+            id: "placeholder",
+            label: "Placeholder",
+            required: false,
+            ...options.placeholder,
+          },
+        ]
+      : []),
   ].map(({ id, label, required, read, write }) => ({
-    id, label, read, field: createTextField(content, { id: `${prefix}-${id}`, label, maxLength: options.labelLimit, required,
-      onCommit: (value) => apply((props) => write(props, value)) }),
+    id,
+    label,
+    read,
+    field: createTextField(content, {
+      id: `${prefix}-${id}`,
+      label,
+      maxLength: options.labelLimit,
+      required,
+      onCommit: (value) => apply((props) => write(props, value)),
+    }),
   }));
   const mode = options.mode;
-  const choices = mode ? TEXT_INPUT_MODES.map((value) => {
-    const button = createButton(() => apply((props) => mode.write(props, value)));
-    button.element.id = `${prefix}-mode-${value}`;
-    content.append(button.element);
-    return { value, button };
-  }) : [];
+  const choices = mode
+    ? TEXT_INPUT_MODES.map((value) => {
+        const button = createButton(() =>
+          apply((props) => mode.write(props, value)),
+        );
+        button.element.id = `${prefix}-mode-${value}`;
+        content.append(button.element);
+        return { value, button };
+      })
+    : [];
   const checks = [
     ...(options.checks ?? []),
-    { id: 'disabled', label: 'Disabled', read: (props: Props) => !!props.disabled,
-      write: (props: Props, disabled: boolean) => ({ ...props, disabled }) },
+    {
+      id: "disabled",
+      label: "Disabled",
+      read: (props: Props) => !!props.disabled,
+      write: (props: Props, disabled: boolean) => ({ ...props, disabled }),
+    },
   ].map(({ id, label, read, write }) => {
-    const hit = document.createElement('label');
-    hit.className = 'component-inspector-check';
-    const input = createCheckboxInput(`${prefix}-${id}`, hit, (checked) => apply((props) => write(props, checked)), signal);
-    input.setAttribute('aria-label', label);
+    const hit = document.createElement("label");
+    hit.className = "component-inspector-check";
+    const input = createCheckboxInput(
+      `${prefix}-${id}`,
+      hit,
+      (checked) => apply((props) => write(props, checked)),
+      signal,
+    );
+    input.setAttribute("aria-label", label);
     content.append(hit);
     return { id, label, read, hit, input };
   });
@@ -114,7 +228,7 @@ function createComponentFieldsInspector<Props extends { label: string; disabled?
     if (!node || disabled) return;
     try {
       options.save(node.id, change(node.props));
-      error.value = '';
+      error.value = "";
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause);
       refresh();
@@ -123,89 +237,186 @@ function createComponentFieldsInspector<Props extends { label: string; disabled?
   function release(): void {
     const previous = drag;
     drag = undefined;
-    if (previous && surface.hasPointerCapture(previous.id)) surface.releasePointerCapture(previous.id);
+    if (previous && surface.hasPointerCapture(previous.id))
+      surface.releasePointerCapture(previous.id);
   }
   function at(event: MouseEvent): Point {
     const bounds = surface.getBoundingClientRect();
-    return { x: (event.clientX - bounds.left) * surface.clientWidth / (bounds.width || 1),
-      y: (event.clientY - bounds.top) * surface.clientHeight / (bounds.height || 1) };
+    return {
+      x:
+        ((event.clientX - bounds.left) * surface.clientWidth) /
+        (bounds.width || 1),
+      y:
+        ((event.clientY - bounds.top) * surface.clientHeight) /
+        (bounds.height || 1),
+    };
   }
   function refresh(): void {
     if (!node) {
       current = undefined;
       accordion.update(undefined);
-      for (const { field } of textFields) field.update('', undefined, zero, true);
-      for (const { button, value } of choices) button.update({ bounds: zero, label: modeLabels[value] });
-      for (const { hit, input } of checks) { hit.hidden = true; input.disabled = true; }
+      for (const { field } of textFields)
+        field.update("", undefined, zero, true);
+      for (const { button, value } of choices)
+        button.update({ bounds: zero, label: modeLabels[value] });
+      for (const { hit, input } of checks) {
+        hit.hidden = true;
+        input.disabled = true;
+      }
       return;
     }
     const height = resolveSelectSize(inspectorLabelStyle).height;
-    const tree = column([
-      ...textFields.map(({ id }) => row([box(`${id}-caption`, { width: 100, height }), box(id, { width: 'fill', height })],
-        { width: 'fill', gap: 6 })),
-      ...(choices.length ? [row(choices.map(({ value }) => box(value, { width: 'fill', height })), { width: 'fill', gap: 4 })] : []),
-      ...checks.map(({ id }) => box(id, { width: 'fill', height })),
-    ], { width: 'fill', gap: 6, padding: { left: 4, right: 4, bottom: 4 } });
-    const layout = current = layoutComponentInspector(sidebar(), offset, accordion.expansion, tree, height);
+    const tree = column(
+      [
+        ...textFields.map(({ id }) =>
+          row(
+            [
+              box(`${id}-caption`, { width: 100, height }),
+              box(id, { width: "fill", height }),
+            ],
+            { width: "fill", gap: 6 },
+          ),
+        ),
+        ...(choices.length
+          ? [
+              row(
+                choices.map(({ value }) =>
+                  box(value, { width: "fill", height }),
+                ),
+                { width: "fill", gap: 4 },
+              ),
+            ]
+          : []),
+        ...checks.map(({ id }) => box(id, { width: "fill", height })),
+      ],
+      { width: "fill", gap: 6, padding: { left: 4, right: 4, bottom: 4 } },
+    );
+    const layout = (current = layoutComponentInspector(
+      sidebar(),
+      offset,
+      accordion.expansion,
+      tree,
+      height,
+    ));
     offset = layout.scroll.offset;
-    accordion.update(layout.header, layout.header, undefined, layout.panel, layout.popover);
+    accordion.update(
+      layout.header,
+      layout.header,
+      undefined,
+      layout.panel,
+      layout.popover,
+    );
     const clip = layout.clip ?? layout.body;
     const show = !!layout.clip && accordion.expanded;
-    for (const { id, field, read } of textFields) field.update(read(node.props), show ? layout.bounds(id) : undefined, clip, disabled, node.id);
+    for (const { id, field, read } of textFields)
+      field.update(
+        read(node.props),
+        show ? layout.bounds(id) : undefined,
+        clip,
+        disabled,
+        node.id,
+      );
     for (const { value, button } of choices) {
       const bounds = show ? layout.bounds(value) : zero;
-      button.update({ bounds, label: modeLabels[value], accessibleLabel: `Input type ${modeLabels[value]}`,
-        labelStyle: inspectorLabelStyle, cornerRadius: ACCORDION_CONTENT_RADIUS,
-        selected: mode?.read(node.props) === value, disabled });
-      button.element.style.pointerEvents = !button.element.disabled && fieldFitsClip(bounds, clip) ? 'auto' : 'none';
+      button.update({
+        bounds,
+        label: modeLabels[value],
+        accessibleLabel: `Input type ${modeLabels[value]}`,
+        labelStyle: inspectorLabelStyle,
+        cornerRadius: ACCORDION_CONTENT_RADIUS,
+        selected: mode?.read(node.props) === value,
+        disabled,
+      });
+      button.element.style.pointerEvents =
+        !button.element.disabled && fieldFitsClip(bounds, clip)
+          ? "auto"
+          : "none";
     }
     for (const { id, hit, input, read } of checks) {
       const area = layout.bounds(id);
       hit.hidden = !show;
       input.disabled = !show || disabled;
       input.checked = read(node.props);
-      Object.assign(hit.style, { left: area.x + 'px', top: area.y + 'px', width: area.width + 'px', height: area.height + 'px',
-        pointerEvents: !input.disabled && fieldFitsClip(area, clip) ? 'auto' : 'none' });
+      Object.assign(hit.style, {
+        left: area.x + "px",
+        top: area.y + "px",
+        width: area.width + "px",
+        height: area.height + "px",
+        pointerEvents:
+          !input.disabled && fieldFitsClip(area, clip) ? "auto" : "none",
+      });
     }
   }
   for (const { input, id } of [
     ...textFields.map(({ id, field }) => ({ id, input: field.input })),
-    ...choices.map(({ value, button }) => ({ id: value, input: button.element })),
+    ...choices.map(({ value, button }) => ({
+      id: value,
+      input: button.element,
+    })),
     ...checks,
   ]) {
-    input.addEventListener('focus', () => {
-      if (!current) return;
-      const { scroll } = current;
-      const bounds = current.bounds(id);
-      offset = scrollToReveal(scroll.offset, offset + bounds.y - scroll.viewport.y, bounds.height, scroll.viewport.height);
-      refresh();
-    }, { signal });
+    input.addEventListener(
+      "focus",
+      () => {
+        if (!current) return;
+        const { scroll } = current;
+        const bounds = current.bounds(id);
+        offset = scrollToReveal(
+          scroll.offset,
+          offset + bounds.y - scroll.viewport.y,
+          bounds.height,
+          scroll.viewport.height,
+        );
+        refresh();
+      },
+      { signal },
+    );
   }
   function handleWheel(event: WheelEvent): boolean {
     if (!current || !editorPanelHit(current, at(event))) return false;
     event.preventDefault();
     if (!disabled && accordion.expanded && !event.ctrlKey && !event.metaKey) {
       const { scroll } = current;
-      offset = clampScrollOffset(offset + event.deltaY * (event.deltaMode === 1 ? 36 : event.deltaMode === 2 ? scroll.viewport.height : 1),
-        scroll.contentHeight, scroll.viewport.height);
+      offset = clampScrollOffset(
+        offset +
+          event.deltaY *
+            (event.deltaMode === 1
+              ? 36
+              : event.deltaMode === 2
+                ? scroll.viewport.height
+                : 1),
+        scroll.contentHeight,
+        scroll.viewport.height,
+      );
       refresh();
     }
     return true;
   }
-  trigger.addEventListener('wheel', handleWheel, { signal, passive: false });
-  content.addEventListener('wheel', handleWheel, { signal, passive: false });
-  window.addEventListener('blur', release, { signal });
+  trigger.addEventListener("wheel", handleWheel, { signal, passive: false });
+  content.addEventListener("wheel", handleWheel, { signal, passive: false });
+  window.addEventListener("blur", release, { signal });
   return {
-    trigger, content,
-    get bottom() { return current && current.panel.y + current.panel.height + EDITOR_PANEL_GAP; },
+    trigger,
+    content,
+    get bottom() {
+      return (
+        current && current.panel.y + current.panel.height + EDITOR_PANEL_GAP
+      );
+    },
     update(next: { id: string; props: Props } | undefined, blocked: boolean) {
       if (!node && !next) return;
-      if (node?.id !== next?.id) { offset = 0; error.value = ''; release(); }
+      if (node?.id !== next?.id) {
+        offset = 0;
+        error.value = "";
+        release();
+      }
       node = next;
       disabled = blocked;
       refresh();
     },
-    hit(point: Point) { return !!current && editorPanelHit(current, point); },
+    hit(point: Point) {
+      return !!current && editorPanelHit(current, point);
+    },
     handleWheel,
     clearHover() {},
     handlePointer(event: PointerEvent): boolean {
@@ -213,20 +424,29 @@ function createComponentFieldsInspector<Props extends { label: string; disabled?
       const point = at(event);
       if (drag) {
         if (drag.id !== event.pointerId) return true;
-        if (event.type === 'pointermove' || event.type === 'pointerup') {
+        if (event.type === "pointermove" || event.type === "pointerup") {
           offset = scrollOffsetFromThumb(current.scroll, point.y - drag.grab);
           refresh();
         }
-        if (event.type !== 'pointermove' || !event.buttons) release();
+        if (event.type !== "pointermove" || !event.buttons) release();
         return true;
       }
       if (!editorPanelHit(current, point)) return false;
-      surface.style.cursor = 'default';
-      if (event.type === 'pointerdown' && event.isPrimary && event.button === 0) {
+      surface.style.cursor = "default";
+      if (
+        event.type === "pointerdown" &&
+        event.isPrimary &&
+        event.button === 0
+      ) {
         event.preventDefault();
         surface.focus({ preventScroll: true });
         const grab = scrollbarGrab(current.scroll, point);
-        if (!disabled && accordion.expanded && grab !== undefined && containsFieldPoint(current.body, point)) {
+        if (
+          !disabled &&
+          accordion.expanded &&
+          grab !== undefined &&
+          containsFieldPoint(current.body, point)
+        ) {
           drag = { id: event.pointerId, grab };
           surface.setPointerCapture(event.pointerId);
           offset = scrollOffsetFromThumb(current.scroll, point.y - grab);
@@ -240,20 +460,57 @@ function createComponentFieldsInspector<Props extends { label: string; disabled?
       const panel = accordion.layer;
       const { bounds, clip, scroll, body } = current;
       if (!clip || !accordion.expanded) return panel;
-      const layers = clipUiLayers([
-        ...textFields.flatMap(({ id, label, field }) => {
-          const caption = bounds(`${id}-caption`);
-          const text = layoutLabel({ text: label, font: inspectorLabelStyle.font, color: themeColor('text-muted'),
-            x: caption.x + 3, y: caption.y + caption.height / 2 }, undefined, caption.width - 6);
-          return [{ rectangles: [], icons: [], labels: [text] }, ...field.layers];
-        }),
-        ...choices.map(({ button }) => button.render()),
-        ...checks.map(({ id, label, hit, input }) => renderCheckbox({ id: input.id, bounds: bounds(id), label }, {
-          checked: input.checked, disabled, focused: input.matches(':focus-visible'), hovered: hit.matches(':hover'), pressed: hit.matches(':active'),
-        })),
-      ], clip);
-      return { ...panel, layers: [...layers, { rectangles: renderScrollbar(`ui-${options.id}-inspector-scrollbar`, scroll),
-        icons: [], labels: [], clip: body }] };
+      const layers = clipUiLayers(
+        [
+          ...textFields.flatMap(({ id, label, field }) => {
+            const caption = bounds(`${id}-caption`);
+            const text = layoutLabel(
+              {
+                text: label,
+                font: inspectorLabelStyle.font,
+                color: themeColor("text-muted"),
+                x: caption.x + 3,
+                y: caption.y + caption.height / 2,
+              },
+              undefined,
+              caption.width - 6,
+            );
+            return [
+              { rectangles: [], icons: [], labels: [text] },
+              ...field.layers,
+            ];
+          }),
+          ...choices.map(({ button }) => button.render()),
+          ...checks.map(({ id, label, hit, input }) =>
+            renderCheckbox(
+              { id: input.id, bounds: bounds(id), label },
+              {
+                checked: input.checked,
+                disabled,
+                focused: input.matches(":focus-visible"),
+                hovered: hit.matches(":hover"),
+                pressed: hit.matches(":active"),
+              },
+            ),
+          ),
+        ],
+        clip,
+      );
+      return {
+        ...panel,
+        layers: [
+          ...layers,
+          {
+            rectangles: renderScrollbar(
+              `ui-${options.id}-inspector-scrollbar`,
+              scroll,
+            ),
+            icons: [],
+            labels: [],
+            clip: body,
+          },
+        ],
+      };
     },
     destroy() {
       events.abort();

@@ -1,4 +1,4 @@
-import { line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 export const alignRightGraphic = strokeIcon(
   [move(21, 3), line(21, 21)],

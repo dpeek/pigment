@@ -1,12 +1,21 @@
-import { IDENTITY, type Affine2D, type Rect } from './core/geometry';
-import type { Color } from './core/color';
-import type { Paint, RectFill, SolidPaint } from './core/paint';
-import type { Stroke } from './core/stroke';
-import type { IconId } from './icons/index.ts';
-import type { FontFamilyId } from './font.ts';
-import type { SELECT_COMPONENT_VERSION, SelectComponentProps } from './select-component.ts';
-import type { CHECKBOX_COMPONENT_VERSION, CheckboxComponentProps } from './checkbox-component.ts';
-import type { TEXT_INPUT_COMPONENT_VERSION, TextInputComponentProps } from './text-input-component.ts';
+import { IDENTITY, type Affine2D, type Rect } from "./core/geometry";
+import type { Color } from "./core/color";
+import type { Paint, RectFill, SolidPaint } from "./core/paint";
+import type { Stroke } from "./core/stroke";
+import type { IconId } from "./icons/index.ts";
+import type { FontFamilyId } from "./font.ts";
+import type {
+  SELECT_COMPONENT_VERSION,
+  SelectComponentProps,
+} from "./select-component.ts";
+import type {
+  CHECKBOX_COMPONENT_VERSION,
+  CheckboxComponentProps,
+} from "./checkbox-component.ts";
+import type {
+  TEXT_INPUT_COMPONENT_VERSION,
+  TextInputComponentProps,
+} from "./text-input-component.ts";
 
 /** Offsets and blur are measured in the casting shape's local pixels. */
 export type DropShadow = {
@@ -18,7 +27,10 @@ export type DropShadow = {
 };
 
 export const DEFAULT_DROP_SHADOW = {
-  offsetX: 0, offsetY: 4, blur: 12, color: { r: 0, g: 0, b: 0, a: 0.32 },
+  offsetX: 0,
+  offsetY: 4,
+  blur: 12,
+  color: { r: 0, g: 0, b: 0, a: 0.32 },
 } as const satisfies DropShadow;
 
 /** Geometry is in local CSS pixels; the optional transform maps it into its parent. */
@@ -30,16 +42,31 @@ type NodeBounds = Rect & {
   transform?: Affine2D;
 };
 
-export type LinearTransform = Pick<Affine2D, 'a' | 'b' | 'c' | 'd'>;
-export type NodePlacement = { x: number; y: number; transform?: LinearTransform };
-type Localized<T> = T extends NodePlacement ? Omit<T, keyof NodePlacement> & { x: 0; y: 0; transform?: Affine2D } : never;
+export type LinearTransform = Pick<Affine2D, "a" | "b" | "c" | "d">;
+export type NodePlacement = {
+  x: number;
+  y: number;
+  transform?: LinearTransform;
+};
+type Localized<T> = T extends NodePlacement
+  ? Omit<T, keyof NodePlacement> & { x: 0; y: 0; transform?: Affine2D }
+  : never;
 
 /** Turn parent-relative placement into a transform around zero-based local geometry. */
-export function localizeGeometry<T extends NodePlacement>({ x, y, transform, ...fields }: T): Localized<T> {
+export function localizeGeometry<T extends NodePlacement>({
+  x,
+  y,
+  transform,
+  ...fields
+}: T): Localized<T> {
   const { a, b, c, d } = transform ?? IDENTITY;
   return {
-    ...fields, x: 0 as const, y: 0 as const,
-    ...(x !== 0 || y !== 0 || a !== 1 || b !== 0 || c !== 0 || d !== 1 ? { transform: { a, b, c, d, tx: x, ty: y } } : {}),
+    ...fields,
+    x: 0 as const,
+    y: 0 as const,
+    ...(x !== 0 || y !== 0 || a !== 1 || b !== 0 || c !== 0 || d !== 1
+      ? { transform: { a, b, c, d, tx: x, ty: y } }
+      : {}),
   } as Localized<T>;
 }
 
@@ -67,14 +94,18 @@ type BoxAppearance = {
   dropShadow?: DropShadow;
 };
 
-export type RectNode = BoxBounds & BoxAppearance & { type: 'rect' };
+export type RectNode = BoxBounds & BoxAppearance & { type: "rect" };
 
-export const TEXT_SIZING_MODES = ['auto-width', 'auto-height', 'fixed'] as const;
-export type TextSizing = typeof TEXT_SIZING_MODES[number];
+export const TEXT_SIZING_MODES = [
+  "auto-width",
+  "auto-height",
+  "fixed",
+] as const;
+export type TextSizing = (typeof TEXT_SIZING_MODES)[number];
 
 /** Width controls wrapping in auto-height and fixed boxes. Height never clips glyphs. */
 export type TextNode = NodeBounds & {
-  type: 'text';
+  type: "text";
   text: string;
   /** Omitted family and weight resolve to Katagami Sans Regular. */
   fontFamily?: FontFamilyId;
@@ -90,61 +121,63 @@ export type TextNode = NodeBounds & {
 
 /** A square view of shared catalogue artwork, tinted independently per instance. */
 export type IconNode = NodeBounds & {
-  type: 'icon';
+  type: "icon";
   iconId: IconId;
   fill: SolidPaint;
   fillEnabled?: boolean;
 };
 
-export const STACK_DIRECTIONS = ['row', 'column'] as const;
-export const FRAME_LAYOUT_MODES = ['free', ...STACK_DIRECTIONS] as const;
-export type FrameLayoutMode = typeof FRAME_LAYOUT_MODES[number];
-export const STACK_ALIGNMENTS = ['start', 'center', 'end', 'stretch'] as const;
+export const STACK_DIRECTIONS = ["row", "column"] as const;
+export const FRAME_LAYOUT_MODES = ["free", ...STACK_DIRECTIONS] as const;
+export type FrameLayoutMode = (typeof FRAME_LAYOUT_MODES)[number];
+export const STACK_ALIGNMENTS = ["start", "center", "end", "stretch"] as const;
 export type FrameLayout = {
-  direction: typeof STACK_DIRECTIONS[number];
-  align?: typeof STACK_ALIGNMENTS[number];
+  direction: (typeof STACK_DIRECTIONS)[number];
+  align?: (typeof STACK_ALIGNMENTS)[number];
   gap?: number;
   paddingX?: number;
   paddingY?: number;
 };
 
 /** The frame's bounds and its children share the top-left origin. */
-export type FrameNode = BoxBounds & BoxAppearance & {
-  type: 'frame';
-  x: 0;
-  y: 0;
-  /** Arranges children in scene order. Omit for free positioning. */
-  layout?: FrameLayout;
-  /** Clip descendants to the frame outline. Defaults to false. */
-  clipContent?: boolean;
-  /** Painter's order within this frame. */
-  children: SceneNode[];
-};
+export type FrameNode = BoxBounds &
+  BoxAppearance & {
+    type: "frame";
+    x: 0;
+    y: 0;
+    /** Arranges children in scene order. Omit for free positioning. */
+    layout?: FrameLayout;
+    /** Clip descendants to the frame outline. Defaults to false. */
+    clipContent?: boolean;
+    /** Painter's order within this frame. */
+    children: SceneNode[];
+  };
 
 export type BoxNode = RectNode | FrameNode;
 export type SelectComponentNode = NodeBounds & {
-  type: 'component';
-  component: 'select';
+  type: "component";
+  component: "select";
   version: typeof SELECT_COMPONENT_VERSION;
   props: SelectComponentProps;
 };
 export type CheckboxComponentNode = NodeBounds & {
-  type: 'component';
-  component: 'checkbox';
+  type: "component";
+  component: "checkbox";
   version: typeof CHECKBOX_COMPONENT_VERSION;
   props: CheckboxComponentProps;
 };
 export type TextInputComponentNode = NodeBounds & {
-  type: 'component';
-  component: 'text-input';
+  type: "component";
+  component: "text-input";
   version: typeof TEXT_INPUT_COMPONENT_VERSION;
   props: TextInputComponentProps;
 };
-export type ComponentNode = SelectComponentNode | CheckboxComponentNode | TextInputComponentNode;
+export type ComponentNode =
+  SelectComponentNode | CheckboxComponentNode | TextInputComponentNode;
 export type SceneNode = BoxNode | TextNode | IconNode | ComponentNode;
 
 export function isBoxNode(node: SceneNode | undefined): node is BoxNode {
-  return node?.type === 'rect' || node?.type === 'frame';
+  return node?.type === "rect" || node?.type === "frame";
 }
 
 export type Scene = {

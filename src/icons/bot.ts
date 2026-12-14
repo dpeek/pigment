@@ -1,4 +1,4 @@
-import { line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide bot (ISC): https://lucide.dev/icons/bot. See LICENSE. */
 export const botGraphic = strokeIcon(

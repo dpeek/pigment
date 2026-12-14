@@ -20,13 +20,18 @@ export type GpuResult = {
 };
 
 /** Execute one actual GPU compute suite and compare the readback with its reference. */
-export async function runGpuSuite(device: GPUDevice, suite: GpuSuite): Promise<GpuResult> {
+export async function runGpuSuite(
+  device: GPUDevice,
+  suite: GpuSuite,
+): Promise<GpuResult> {
   const resources: GPUBuffer[] = [];
   let scopeOpen = true;
   let uncapturedError: GPUError | undefined;
-  const onError = (event: GPUUncapturedErrorEvent) => { uncapturedError = event.error; };
-  device.addEventListener('uncapturederror', onError);
-  device.pushErrorScope('validation');
+  const onError = (event: GPUUncapturedErrorEvent) => {
+    uncapturedError = event.error;
+  };
+  device.addEventListener("uncapturederror", onError);
+  device.pushErrorScope("validation");
 
   try {
     const input = device.createBuffer({
@@ -34,19 +39,24 @@ export async function runGpuSuite(device: GPUDevice, suite: GpuSuite): Promise<G
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     resources.push(input);
-    const byteLength = suite.names.length * suite.components.length * Float32Array.BYTES_PER_ELEMENT;
+    const byteLength =
+      suite.names.length *
+      suite.components.length *
+      Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
-      size: byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+      size: byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     resources.push(output);
     const readback = device.createBuffer({
-      size: byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      size: byteLength,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     resources.push(readback);
     device.queue.writeBuffer(input, 0, suite.inputs);
 
     const pipeline = await device.createComputePipelineAsync({
-      layout: 'auto',
+      layout: "auto",
       compute: {
         module: device.createShaderModule({ code: suite.shader }),
         entryPoint: suite.entryPoint,
@@ -75,25 +85,39 @@ export async function runGpuSuite(device: GPUDevice, suite: GpuSuite): Promise<G
     if (validationError) throw new Error(validationError.message);
     if (uncapturedError) throw new Error(uncapturedError.message);
 
-    const result: GpuResult = { name: suite.name, cases: suite.names.length, maxError: 0, failures: [] };
+    const result: GpuResult = {
+      name: suite.name,
+      cases: suite.names.length,
+      maxError: 0,
+      failures: [],
+    };
     suite.names.forEach((name, index) => {
       const expected = suite.reference(index);
-      if (expected.length !== suite.components.length) throw new Error('Invalid reference result size');
+      if (expected.length !== suite.components.length)
+        throw new Error("Invalid reference result size");
       suite.components.forEach((component, offset) => {
         const reference = expected[offset];
         const observed = actual[index * suite.components.length + offset];
         const error = Math.abs(observed - reference);
-        const tolerance = ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * Math.abs(reference);
-        if (Number.isFinite(error)) result.maxError = Math.max(result.maxError, error);
-        if (!Number.isFinite(observed) || !Number.isFinite(reference) || error > tolerance) {
-          result.failures.push(`${name}, case ${index}, ${component}: CPU ${reference}, GPU ${observed}, error ${error}, limit ${tolerance}`);
+        const tolerance =
+          ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * Math.abs(reference);
+        if (Number.isFinite(error))
+          result.maxError = Math.max(result.maxError, error);
+        if (
+          !Number.isFinite(observed) ||
+          !Number.isFinite(reference) ||
+          error > tolerance
+        ) {
+          result.failures.push(
+            `${name}, case ${index}, ${component}: CPU ${reference}, GPU ${observed}, error ${error}, limit ${tolerance}`,
+          );
         }
       });
     });
     return result;
   } finally {
     if (scopeOpen) await device.popErrorScope().catch(() => undefined);
-    device.removeEventListener('uncapturederror', onError);
+    device.removeEventListener("uncapturederror", onError);
     for (const buffer of resources) buffer.destroy();
   }
 }

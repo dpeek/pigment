@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide arrows-from-axis-vertical (ISC): https://lucide.dev/icons/arrows-from-axis-vertical. See LICENSE. */
 export const arrowsFromAxisVerticalGraphic = strokeIcon(

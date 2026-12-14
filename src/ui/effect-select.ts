@@ -1,18 +1,31 @@
-import { Effect, Exit, Schema, Scope } from 'effect';
-import { Component, Renderer, UiSchema, type View } from 'effect/ui';
-import { invalidateAppearance } from '../app-invalidation.ts';
-import { initialSelectInteraction, updateSelectInteraction, type SelectInteraction, type SelectInteractionState } from './select-interaction.ts';
+import { Effect, Exit, Schema, Scope } from "effect";
+import { Component, Renderer, UiSchema, type View } from "effect/ui";
+import { invalidateAppearance } from "../app-invalidation.ts";
+import {
+  initialSelectInteraction,
+  updateSelectInteraction,
+  type SelectInteraction,
+  type SelectInteractionState,
+} from "./select-interaction.ts";
 
 const Interaction = Schema.Struct({
-  opened: Schema.Boolean, active: Schema.Number, pointerHighlight: Schema.Boolean,
-  search: Schema.String, searchTime: Schema.Number, matched: Schema.Boolean,
+  opened: Schema.Boolean,
+  active: Schema.Number,
+  pointerHighlight: Schema.Boolean,
+  search: Schema.String,
+  searchTime: Schema.Number,
+  matched: Schema.Boolean,
 });
 const SelectMessage = UiSchema.TaggedEnum({
   Open: { index: Schema.Number },
   Close: {},
   Highlight: { index: Schema.Number, pointer: Schema.Boolean },
   ClearSearch: {},
-  Typeahead: { key: Schema.String, time: Schema.Number, labels: Schema.Array(Schema.String) },
+  Typeahead: {
+    key: Schema.String,
+    time: Schema.Number,
+    labels: Schema.Array(Schema.String),
+  },
   Pick: { value: Schema.String },
 });
 const SelectEvents = {
@@ -25,14 +38,23 @@ const OwnerMessage = UiSchema.TaggedEnum({
   SetIcons: { showIcons: Schema.Boolean },
   SetDisabled: { disabled: Schema.Boolean },
 });
-const OwnerModel = Schema.Struct({ value: Schema.String, showIcons: Schema.Boolean, disabled: Schema.Boolean });
+const OwnerModel = Schema.Struct({
+  value: Schema.String,
+  showIcons: Schema.Boolean,
+  disabled: Schema.Boolean,
+});
 
-const vocabulary: View.Vocabulary<{ Host: Renderer.Renderer; Msg: unknown; Tags: {} }> = {
-  name: 'pigment-select', tags: {},
+const vocabulary: View.Vocabulary<{
+  Host: Renderer.Renderer;
+  Msg: unknown;
+  Tags: {};
+}> = {
+  name: "pigment-select",
+  tags: {},
 };
 
 const Select = Component.define({
-  name: 'Select',
+  name: "Select",
   elements: vocabulary,
   props: Schema.Struct({ value: Schema.String, disabled: Schema.Boolean }),
   model: Interaction,
@@ -41,19 +63,24 @@ const Select = Component.define({
 }).make({
   init: () => initialSelectInteraction,
   update: ($, message) => {
-    if (message._tag === 'Pick') {
+    if (message._tag === "Pick") {
       return $.props.disabled || message.value === $.props.value
-        ? $.model : $.emit(SelectEvent.Picked({ value: message.value }));
+        ? $.model
+        : $.emit(SelectEvent.Picked({ value: message.value }));
     }
     const state = updateSelectInteraction($.model, message);
-    return state === $.model ? state : $.set(state).emit(SelectEvent.InteractionChanged({ state }));
+    return state === $.model
+      ? state
+      : $.set(state).emit(SelectEvent.InteractionChanged({ state }));
   },
-  view: (h) => h.el('select')
-    .on('interaction', (message) => message as typeof SelectMessage.Type),
+  view: (h) =>
+    h
+      .el("select")
+      .on("interaction", (message) => message as typeof SelectMessage.Type),
 });
 
 const SelectOwner = Component.define({
-  name: 'SelectOwner',
+  name: "SelectOwner",
   props: OwnerModel,
   elements: vocabulary,
   model: OwnerModel,
@@ -84,7 +111,8 @@ type Node = {
 
 /** Routes input to the mounted Select and wakes Pigment's frame clock when Effect commits. */
 export function createEffectSelect<Value extends string>(
-  initial: { value: Value; showIcons: boolean; disabled: boolean }, onPick: (value: Value) => void,
+  initial: { value: Value; showIcons: boolean; disabled: boolean },
+  onPick: (value: Value) => void,
 ) {
   const makeNode = (): Node => ({ children: [] });
   const container = makeNode();
@@ -104,7 +132,7 @@ export function createEffectSelect<Value extends string>(
     runsMounts: false,
     createElement(tag) {
       const node = makeNode();
-      if (tag === 'select') control = node;
+      if (tag === "select") control = node;
       return node;
     },
     createText: makeNode,
@@ -114,44 +142,77 @@ export function createEffectSelect<Value extends string>(
     insertBefore(parent, node, ref) {
       if (node === ref) return;
       remove(node);
-      parent.children.splice(ref ? parent.children.indexOf(ref) : parent.children.length, 0, node);
+      parent.children.splice(
+        ref ? parent.children.indexOf(ref) : parent.children.length,
+        0,
+        node,
+      );
       node.parent = parent;
     },
     remove,
     parentOf: (node) => node.parent,
-    nextOf: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1],
+    nextOf: (node) =>
+      node.parent?.children[node.parent.children.indexOf(node) + 1],
     setEvents(node, handlers, dispatch) {
       const handler = handlers.interaction;
-      node.send = handler === undefined ? undefined : (message) => { dispatch('interaction', handler, message); };
+      node.send =
+        handler === undefined
+          ? undefined
+          : (message) => {
+              dispatch("interaction", handler, message);
+            };
     },
     commit: invalidateAppearance,
   };
 
-  const root = Effect.runSync(Renderer.mount(SelectOwner, initial, container, {
-    head: false,
-    onEmit(event) {
-      // Native focus and capture can dispatch again before the renderer flushes.
-      // Publish each child transition synchronously for those handlers and the painter.
-      if (event._tag === 'InteractionChanged') interactionState = event.state;
-      else onPick(event.value as Value);
-    },
-  }).pipe(Effect.provide(Renderer.layer(host)), Effect.provideService(Scope.Scope, scope)));
+  const root = Effect.runSync(
+    Renderer.mount(SelectOwner, initial, container, {
+      head: false,
+      onEmit(event) {
+        // Native focus and capture can dispatch again before the renderer flushes.
+        // Publish each child transition synchronously for those handlers and the painter.
+        if (event._tag === "InteractionChanged") interactionState = event.state;
+        else onPick(event.value as Value);
+      },
+    }).pipe(
+      Effect.provide(Renderer.layer(host)),
+      Effect.provideService(Scope.Scope, scope),
+    ),
+  );
 
   if (!control) {
     Effect.runSync(Scope.close(scope, Exit.void));
-    throw new Error('Select did not mount');
+    throw new Error("Select did not mount");
   }
   const node = control;
   const interaction: SelectInteraction<Value> = {
-    get state() { return interactionState; },
-    send(message) { node.send?.(message); },
-    pick(value) { node.send?.(SelectMessage.Pick({ value })); },
+    get state() {
+      return interactionState;
+    },
+    send(message) {
+      node.send?.(message);
+    },
+    pick(value) {
+      node.send?.(SelectMessage.Pick({ value }));
+    },
   };
   return {
-    get model() { return root.model()! as { readonly value: Value; readonly showIcons: boolean; readonly disabled: boolean }; },
+    get model() {
+      return root.model()! as {
+        readonly value: Value;
+        readonly showIcons: boolean;
+        readonly disabled: boolean;
+      };
+    },
     interaction,
-    setIcons(showIcons: boolean) { root.send(OwnerMessage.SetIcons({ showIcons })); },
-    setDisabled(disabled: boolean) { root.send(OwnerMessage.SetDisabled({ disabled })); },
-    destroy() { Effect.runSync(Scope.close(scope, Exit.void)); },
+    setIcons(showIcons: boolean) {
+      root.send(OwnerMessage.SetIcons({ showIcons }));
+    },
+    setDisabled(disabled: boolean) {
+      root.send(OwnerMessage.SetDisabled({ disabled }));
+    },
+    destroy() {
+      Effect.runSync(Scope.close(scope, Exit.void));
+    },
   };
 }

@@ -1,6 +1,11 @@
-export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: string): Response {
+export function agentGuide(
+  path: string,
+  access: "edit" | "view",
+  schemaUrl: string,
+): Response {
   // The board route matches the path as two UUIDs before it reaches this template.
-  return new Response(`<!doctype html>
+  return new Response(
+    `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -16,13 +21,15 @@ export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: str
   <main>
     <a href="${path}">Back to artboard</a>
     <h1>Artboard agent instructions</h1>
-    <p>${access === 'edit' ? 'This link grants edit access to the artboard.' : 'This link grants read-only access to the artboard.'}</p>
+    <p>${access === "edit" ? "This link grants edit access to the artboard." : "This link grants read-only access to the artboard."}</p>
     <h2>Read the artboard</h2>
     <ol>
       <li>Open the <a href="${path}?format=json">layer outline and API links</a> to get the current revision, layer IDs, and available endpoints. An HTTP client can also GET the original artboard URL with <code>Accept: application/json</code>.</li>
       <li>Open the <a href="${path}?view=scene&amp;format=json">full scene</a> to inspect layer geometry, text, and appearance.</li>
       <li>For an image fill, GET <code>assetsUrl/{assetId}</code> using the asset ID from the scene and the assets URL from your outline.</li>
-    </ol>${access === 'edit' ? `
+    </ol>${
+      access === "edit"
+        ? `
     <h2>Edit the artboard</h2>
     <ol>
       <li>Read the <a href="${schemaUrl}">edit batch schema</a> for supported layer types, fields, and example JSON. The operations are <code>create</code>, <code>set</code>, <code>move</code>, and <code>delete</code>.</li>
@@ -38,12 +45,18 @@ export function agentGuide(path: string, access: 'edit' | 'view', schemaUrl: str
       <li>POST the image file as the raw request body to <code>assetsUrl</code>. Set <code>Content-Type</code> to <code>image/png</code>, <code>image/jpeg</code>, or <code>image/webp</code>. Each file can be up to 8 MiB. The board can hold 64 MiB of distinct uploads.</li>
       <li>Read <code>assetId</code> from the JSON response, then create or update a rectangle or frame with <code>"fill": {"type": "image", "assetId": "…"}</code>. Uploading the file alone leaves the scene as it was.</li>
       <li>Set <code>fit</code> to <code>cover</code> or <code>contain</code>. The optional <code>position</code> uses an <code>x</code> and <code>y</code> between 0 and 1. The default is centered cover.</li>
-    </ol>` : ''}
+    </ol>`
+        : ""
+    }
   </main>
 </body>
-</html>`, { headers: {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer',
-  } });
+</html>`,
+    {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      },
+    },
+  );
 }

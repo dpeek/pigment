@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide chevrons-up-down (ISC): https://lucide.dev/icons/chevrons-up-down. See LICENSE. */
 export const chevronsUpDownGraphic = strokeIcon(

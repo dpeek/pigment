@@ -1,4 +1,4 @@
-import { interpolateColors, sameColor, type Color } from './color.ts';
+import { interpolateColors, sameColor, type Color } from "./color.ts";
 
 type Transition<T> = {
   readonly value: T;
@@ -27,7 +27,7 @@ type Interpolation<T> = {
 
 const scalar: Interpolation<number> = {
   snapshot(value) {
-    if (!Number.isFinite(value)) throw new RangeError('Invalid motion value.');
+    if (!Number.isFinite(value)) throw new RangeError("Invalid motion value.");
     return value;
   },
   equal: (a, b) => a === b,
@@ -36,8 +36,12 @@ const scalar: Interpolation<number> = {
 
 const color: Interpolation<Color> = {
   snapshot(value) {
-    if (![value.r, value.g, value.b, value.a].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) {
-      throw new RangeError('Invalid motion color.');
+    if (
+      ![value.r, value.g, value.b, value.a].every(
+        (v) => Number.isFinite(v) && v >= 0 && v <= 1,
+      )
+    ) {
+      throw new RangeError("Invalid motion color.");
     }
     // Theme edits mutate their stable token objects in place.
     return { ...value };
@@ -56,14 +60,21 @@ const color: Interpolation<Color> = {
 };
 
 /** The caller samples once before painting. Only moving values live in the active set. */
-export function createMotion(invalidate: () => void, now = () => performance.now()): Motion {
+export function createMotion(
+  invalidate: () => void,
+  now = () => performance.now(),
+): Motion {
   const active = new Set<Track>();
   let reduced = false;
   let destroyed = false;
 
   function transition<T>(initial: T, values: Interpolation<T>): Transition<T> {
-    let value = values.snapshot(initial), from = value, target = value;
-    let start = 0, duration = 0, disposed = false;
+    let value = values.snapshot(initial),
+      from = value,
+      target = value;
+    let start = 0,
+      duration = 0,
+      disposed = false;
 
     const track: Track = {
       finish() {
@@ -73,21 +84,29 @@ export function createMotion(invalidate: () => void, now = () => performance.now
       sample(timestamp) {
         const progress = (timestamp - start) / duration;
         if (progress >= 1) track.finish();
-        else if (progress > 0) value = values.mix(from, target, 1 - (1 - progress) ** 3);
+        else if (progress > 0)
+          value = values.mix(from, target, 1 - (1 - progress) ** 3);
       },
     };
 
     return {
-      get value() { return value; },
+      get value() {
+        return value;
+      },
       to(next, durationMs) {
         if (disposed || destroyed) return;
-        if (!Number.isFinite(durationMs)) throw new RangeError('Invalid motion duration.');
+        if (!Number.isFinite(durationMs))
+          throw new RangeError("Invalid motion duration.");
         if (values.equal(next, target)) {
-          if (durationMs <= 0 && active.has(track)) { track.finish(); invalidate(); }
+          if (durationMs <= 0 && active.has(track)) {
+            track.finish();
+            invalidate();
+          }
           return;
         }
         target = values.snapshot(next);
-        if (reduced || durationMs <= 0 || values.equal(value, target)) track.finish();
+        if (reduced || durationMs <= 0 || values.equal(value, target))
+          track.finish();
         else {
           // Retarget from the last displayed sample, including between display frames.
           from = value;
@@ -105,7 +124,9 @@ export function createMotion(invalidate: () => void, now = () => performance.now
   }
 
   return {
-    get reducedMotion() { return reduced; },
+    get reducedMotion() {
+      return reduced;
+    },
     scalar: (initial) => transition(initial, scalar),
     color: (initial) => transition(initial, color),
     sample(timestamp) {

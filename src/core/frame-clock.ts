@@ -15,7 +15,10 @@ const browser: FramePlatform = {
 };
 
 /** Coalesce painting on the display clock. A future deadline can wake an idle app. */
-export function createFrameClock(paint: (timestamp: number) => void, platform: FramePlatform = browser) {
+export function createFrameClock(
+  paint: (timestamp: number) => void,
+  platform: FramePlatform = browser,
+) {
   let frame: number | undefined;
   let timer: number | undefined;
   let deadline: number | undefined;
@@ -29,17 +32,26 @@ export function createFrameClock(paint: (timestamp: number) => void, platform: F
   }
 
   function invalidate(): void {
-    if (!destroyed && frame === undefined) frame = platform.requestFrame(onFrame);
+    if (!destroyed && frame === undefined)
+      frame = platform.requestFrame(onFrame);
   }
 
   function scheduleWake(): void {
-    if (destroyed || painting || frame !== undefined || timer !== undefined || deadline === undefined) return;
+    if (
+      destroyed ||
+      painting ||
+      frame !== undefined ||
+      timer !== undefined ||
+      deadline === undefined
+    )
+      return;
     const delay = deadline - platform.now();
     if (delay <= 0) invalidate();
-    else timer = platform.setTimer(() => {
-      timer = undefined;
-      invalidate();
-    }, Math.ceil(delay));
+    else
+      timer = platform.setTimer(() => {
+        timer = undefined;
+        invalidate();
+      }, Math.ceil(delay));
   }
 
   function onFrame(timestamp: number): void {
@@ -76,12 +88,15 @@ export function createFrameClock(paint: (timestamp: number) => void, platform: F
         pending.add(update);
         invalidate();
       }
-      return () => { pending.delete(update); };
+      return () => {
+        pending.delete(update);
+      };
     },
     /** Set the next absolute wake-up time in the rAF time domain, or clear it. */
     wakeAt(timestamp: number | undefined): void {
       if (destroyed || timestamp === deadline) return;
-      if (timestamp !== undefined && !Number.isFinite(timestamp)) throw new RangeError('Invalid frame deadline.');
+      if (timestamp !== undefined && !Number.isFinite(timestamp))
+        throw new RangeError("Invalid frame deadline.");
       deadline = timestamp;
       clearTimer();
       scheduleWake();

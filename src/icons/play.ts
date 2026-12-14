@@ -1,4 +1,4 @@
-import { close, cubic, fillIcon, line, move } from './path-helpers.ts';
+import { close, cubic, fillIcon, line, move } from "./path-helpers.ts";
 
 export const playGraphic = fillIcon([
   move(5, 4.5),

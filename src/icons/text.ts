@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 export const textGraphic = strokeIcon(
   [move(4, 7), line(4, 4), line(20, 4), line(20, 7)],

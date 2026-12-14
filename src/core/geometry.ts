@@ -32,7 +32,12 @@ export type Affine2D = {
 };
 
 export const IDENTITY: Readonly<Affine2D> = Object.freeze({
-  a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0,
+  a: 1,
+  b: 0,
+  c: 0,
+  d: 1,
+  tx: 0,
+  ty: 0,
 });
 
 export function translation(x: number, y: number): Affine2D {
@@ -68,7 +73,12 @@ export function invert(transform: Affine2D): Affine2D | null {
   if (![a, b, c, d, tx, ty].every(Number.isFinite)) return null;
   // Normalize before the determinant so uniformly tiny or large scales remain
   // invertible without an arbitrary absolute determinant threshold.
-  const magnitude = Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
+  const magnitude = Math.max(
+    Math.abs(a),
+    Math.abs(b),
+    Math.abs(c),
+    Math.abs(d),
+  );
   if (magnitude === 0) return null;
   const na = a / magnitude;
   const nb = b / magnitude;
@@ -76,7 +86,7 @@ export function invert(transform: Affine2D): Affine2D | null {
   const nd = d / magnitude;
   const determinant = na * nd - nb * nc;
   if (determinant === 0) return null;
-  const factor = (1 / magnitude) / determinant;
+  const factor = 1 / magnitude / determinant;
   const inverse = {
     a: nd * factor,
     b: -nb * factor,
@@ -103,7 +113,10 @@ export function transformBounds(transform: Affine2D, rect: Rect): Rect {
     transformPoint(transform, { x: rect.x, y: rect.y }),
     transformPoint(transform, { x: rect.x + rect.width, y: rect.y }),
     transformPoint(transform, { x: rect.x, y: rect.y + rect.height }),
-    transformPoint(transform, { x: rect.x + rect.width, y: rect.y + rect.height }),
+    transformPoint(transform, {
+      x: rect.x + rect.width,
+      y: rect.y + rect.height,
+    }),
   ];
   const left = Math.min(...corners.map((point) => point.x));
   const top = Math.min(...corners.map((point) => point.y));
@@ -114,8 +127,14 @@ export function transformBounds(transform: Affine2D, rect: Rect): Rect {
 
 /** Whether the entire positive-area rectangle is visible inside the clip. */
 export function rectFitsClip(rect: Rect, clip: Rect): boolean {
-  return rect.width > 0 && rect.height > 0 && rect.x >= clip.x && rect.y >= clip.y
-    && rect.x + rect.width <= clip.x + clip.width && rect.y + rect.height <= clip.y + clip.height;
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.x >= clip.x &&
+    rect.y >= clip.y &&
+    rect.x + rect.width <= clip.x + clip.width &&
+    rect.y + rect.height <= clip.y + clip.height
+  );
 }
 
 /** Return the positive-area intersection. Empty or merely touching regions yield null. */

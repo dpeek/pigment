@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide sliders-horizontal (ISC): https://lucide.dev/icons/sliders-horizontal. See LICENSE. */
 export const slidersHorizontalGraphic = strokeIcon(

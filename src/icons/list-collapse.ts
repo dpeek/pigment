@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide list-collapse (ISC): https://lucide.dev/icons/list-collapse. See LICENSE. */
 export const listCollapseGraphic = strokeIcon(

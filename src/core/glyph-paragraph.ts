@@ -1,6 +1,6 @@
-import { lineCaretStops, type CaretStop } from './text-selection.ts';
-import { graphemes } from './text-segments.ts';
-import type { createGlyphFace, PositionedGlyph } from './glyph-run.ts';
+import { lineCaretStops, type CaretStop } from "./text-selection.ts";
+import { graphemes } from "./text-segments.ts";
+import type { createGlyphFace, PositionedGlyph } from "./glyph-run.ts";
 
 type GlyphFace = ReturnType<typeof createGlyphFace>;
 export type ParagraphLine = {
@@ -26,24 +26,32 @@ export type GlyphParagraph = {
 function hardLine(text: string, start: number) {
   const offsets = [start];
   const words: { from: number; to: number }[] = [];
-  let previous = '';
+  let previous = "";
   let followsHyphenatedPrefix = false;
   for (const { segment } of graphemes.segment(text)) {
     const index = offsets.length - 1;
     offsets.push(offsets[index] + segment.length);
-    if (segment !== ' ') {
-      const startsWord = !previous || previous === ' ' || (followsHyphenatedPrefix && /^\p{L}/u.test(segment));
+    if (segment !== " ") {
+      const startsWord =
+        !previous ||
+        previous === " " ||
+        (followsHyphenatedPrefix && /^\p{L}/u.test(segment));
       if (startsWord) words.push({ from: index, to: index + 1 });
       else words[words.length - 1].to = index + 1;
     }
-    followsHyphenatedPrefix = (segment === '-' || segment === '\u2010') && /^\p{L}/u.test(previous);
+    followsHyphenatedPrefix =
+      (segment === "-" || segment === "\u2010") && /^\p{L}/u.test(previous);
     previous = segment;
   }
   return { offsets, words };
 }
 
 /** Source offsets are UTF-16. A hard break belongs to the gap between adjacent line ranges. */
-export function prepareGlyphParagraph(face: GlyphFace, text: string, size: number) {
+export function prepareGlyphParagraph(
+  face: GlyphFace,
+  text: string,
+  size: number,
+) {
   const paragraphs: ReturnType<typeof hardLine>[] = [];
   let start = 0;
   for (const part of text.split(/(\r\n|[\r\n])/)) {
@@ -68,7 +76,8 @@ export function prepareGlyphParagraph(face: GlyphFace, text: string, size: numbe
     let capHeight = 0;
     let missingCount = 0;
     function append(offsets: number[], from: number, to: number) {
-      const start = offsets[from], end = offsets[to];
+      const start = offsets[from],
+        end = offsets[to];
       const run = face.layout(text.slice(start, end), size);
       const carets = lineCaretStops(offsets, from, to, run);
       capHeight = run.capHeight;
@@ -81,7 +90,15 @@ export function prepareGlyphParagraph(face: GlyphFace, text: string, size: numbe
         if (glyph.drawing) glyph.drawing.y += y;
         glyphs.push(glyph);
       }
-      lines.push({ start, end, carets, baseline: y + capHeight, advance: run.advance, glyphStart, glyphEnd: glyphs.length });
+      lines.push({
+        start,
+        end,
+        carets,
+        baseline: y + capHeight,
+        advance: run.advance,
+        glyphStart,
+        glyphEnd: glyphs.length,
+      });
       maxAdvance = Math.max(maxAdvance, run.advance);
     }
 
@@ -100,7 +117,8 @@ export function prepareGlyphParagraph(face: GlyphFace, text: string, size: numbe
         }
         while (lineStart < word.to) {
           // Probe outward from this break so a long unbroken word costs only the prefixes of each line.
-          const fits = (end: number) => widthOf(offsets[lineStart], offsets[end]) <= width;
+          const fits = (end: number) =>
+            widthOf(offsets[lineStart], offsets[end]) <= width;
           let fit = lineStart + 1;
           let probe = Math.min(word.to, fit + 1);
           while (fit < probe && fits(probe)) {
@@ -119,7 +137,16 @@ export function prepareGlyphParagraph(face: GlyphFace, text: string, size: numbe
       }
       append(offsets, lineStart, offsets.length - 1);
     }
-    return { width, lineHeight, height: capHeight + (lines.length - 1) * lineHeight, maxAdvance, capHeight, missingCount, lines, glyphs };
+    return {
+      width,
+      lineHeight,
+      height: capHeight + (lines.length - 1) * lineHeight,
+      maxAdvance,
+      capHeight,
+      missingCount,
+      lines,
+      glyphs,
+    };
   }
   return { layout };
 }

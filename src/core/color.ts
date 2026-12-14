@@ -31,9 +31,13 @@ export function rgbToHsv(color: Color): Hsv {
   const delta = maximum - minimum;
   let hue = 0;
   if (delta !== 0) {
-    const sector = maximum === r ? (g - b) / delta
-      : maximum === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
-    hue = ((sector * 60) % 360 + 360) % 360;
+    const sector =
+      maximum === r
+        ? (g - b) / delta
+        : maximum === g
+          ? (b - r) / delta + 2
+          : (r - g) / delta + 4;
+    hue = (((sector * 60) % 360) + 360) % 360;
   }
   return { h: hue, s: maximum === 0 ? 0 : delta / maximum, v: maximum };
 }
@@ -44,20 +48,33 @@ export function hsvToRgb(color: Hsv, alpha = 1): Color {
   const saturation = unit(color.s);
   const value = unit(color.v);
   const chroma = value * saturation;
-  const secondary = chroma * (1 - Math.abs((hue / 60) % 2 - 1));
+  const secondary = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
   const offset = value - chroma;
-  const [r, g, b] = hue < 60 ? [chroma, secondary, 0]
-    : hue < 120 ? [secondary, chroma, 0]
-    : hue < 180 ? [0, chroma, secondary]
-    : hue < 240 ? [0, secondary, chroma]
-    : hue < 300 ? [secondary, 0, chroma] : [chroma, 0, secondary];
+  const [r, g, b] =
+    hue < 60
+      ? [chroma, secondary, 0]
+      : hue < 120
+        ? [secondary, chroma, 0]
+        : hue < 180
+          ? [0, chroma, secondary]
+          : hue < 240
+            ? [0, secondary, chroma]
+            : hue < 300
+              ? [secondary, 0, chroma]
+              : [chroma, 0, secondary];
   return { r: r + offset, g: g + offset, b: b + offset, a: unit(alpha) };
 }
 
 /** RGB hex label; alpha is edited separately. */
 export function colorToHex(color: Color): string {
-  return `#${[color.r, color.g, color.b].map((value) => Math.round(unit(value) * 255)
-    .toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+  return `#${[color.r, color.g, color.b]
+    .map((value) =>
+      Math.round(unit(value) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")
+    .toUpperCase()}`;
 }
 
 /**
@@ -86,7 +103,11 @@ export function premultiply(color: Color): PremultipliedColor {
  * Interpolation uses the current render-target numeric RGB space; no gamma or
  * color-space conversion is performed. The result remains premultiplied.
  */
-export function interpolateColors(start: Color, end: Color, t: number): PremultipliedColor {
+export function interpolateColors(
+  start: Color,
+  end: Color,
+  t: number,
+): PremultipliedColor {
   const amount = Math.max(0, Math.min(1, t));
   const a = premultiply(start);
   const b = premultiply(end);

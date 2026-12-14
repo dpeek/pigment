@@ -6,14 +6,27 @@
     <title>Renderer CPU / GPU verification</title>
     <link rel="stylesheet" href="/fonts/pigment-fonts.css" />
     <style>
-      :root { color-scheme: dark; font-family: system-ui, sans-serif; }
-      body { max-width: 64rem; margin: 2rem auto; padding: 0 1.5rem; }
-      pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        max-width: 64rem;
+        margin: 2rem auto;
+        padding: 0 1.5rem;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        line-height: 1.5;
+      }
     </style>
   </head>
   <body data-status="running">
     <h1>Renderer CPU / GPU verification</h1>
-    <p id="summary" role="status" aria-live="polite">Running actual WebGPU calculations…</p>
+    <p id="summary" role="status" aria-live="polite">
+      Running actual WebGPU calculations…
+    </p>
     <pre id="details"></pre>
     <script type="module" src="/test/gpu.ts"></script>
   </body>

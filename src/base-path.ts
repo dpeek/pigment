@@ -1,1 +1,1 @@
-export const basePath = '/pigment';
+export const basePath = "/pigment";

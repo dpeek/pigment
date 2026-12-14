@@ -1,4 +1,4 @@
-import { line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide square-letter-i (ISC): https://lucide.dev/icons/square-letter-i. See LICENSE. */
 export const squareLetterIGraphic = strokeIcon(

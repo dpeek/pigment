@@ -1,4 +1,4 @@
-import { circle, line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { circle, line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 // Original handle diagrams: square anchors, circular controls, and separate
 // tethers that stop at their outlines so the centers remain legible at 20px.

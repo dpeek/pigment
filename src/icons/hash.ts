@@ -1,4 +1,4 @@
-import { line, move, strokeIcon } from './path-helpers.ts';
+import { line, move, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide hash (ISC): https://lucide.dev/icons/hash. See LICENSE. */
 export const hashGraphic = strokeIcon(

@@ -1,4 +1,4 @@
-import { line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 export const distributeYGraphic = strokeIcon(
   roundedRect(7, 2, 10, 4, 1),

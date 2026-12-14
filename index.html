@@ -3,8 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Create and edit shared artboards in Pigment." />
-    <link rel="preload" href="%BASE_URL%fonts/pigment-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <meta
+      name="description"
+      content="Create and edit shared artboards in Pigment."
+    />
+    <link
+      rel="preload"
+      href="%BASE_URL%fonts/pigment-sans-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="/fonts/pigment-fonts.css" />
     <title>Pigment</title>
   </head>
@@ -13,60 +22,220 @@
     <div id="board-header" hidden>
       <div id="board-controls" hidden>
         <div id="board-share" role="toolbar" aria-label="Share artboard">
-          <button type="button" id="copy-view-link" hidden disabled>Copy share link</button>
-          <button type="button" id="copy-edit-link" hidden disabled>Copy edit link</button>
-          <button type="button" id="copy-agent-instructions" hidden disabled>Copy agent instructions</button>
+          <button type="button" id="copy-view-link" hidden disabled>
+            Copy share link
+          </button>
+          <button type="button" id="copy-edit-link" hidden disabled>
+            Copy edit link
+          </button>
+          <button type="button" id="copy-agent-instructions" hidden disabled>
+            Copy agent instructions
+          </button>
         </div>
         <div id="share-fallback" role="group" aria-label="Copy manually" hidden>
           <span id="share-message"></span>
-          <textarea id="share-copy-text" aria-label="Text to copy" readonly hidden></textarea>
+          <textarea
+            id="share-copy-text"
+            aria-label="Text to copy"
+            readonly
+            hidden
+          ></textarea>
         </div>
-        <output id="share-feedback" class="visually-hidden" aria-live="polite"></output>
-        <output id="board-status" aria-label="Save status" aria-live="polite" hidden></output>
+        <output
+          id="share-feedback"
+          class="visually-hidden"
+          aria-live="polite"
+        ></output>
+        <output
+          id="board-status"
+          aria-label="Save status"
+          aria-live="polite"
+          hidden
+        ></output>
       </div>
-      <output id="viewer-status" aria-label="Viewer connection" aria-live="polite" hidden>Connecting…</output>
+      <output
+        id="viewer-status"
+        aria-label="Viewer connection"
+        aria-live="polite"
+        hidden
+        >Connecting…</output
+      >
     </div>
     <nav id="screen-navigation" aria-label="Workspace"></nav>
     <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
-    <div id="editor-surface" aria-label="Scene editor" role="group" tabindex="0"></div>
-    <div id="editor-selection-toolbar" role="toolbar" aria-label="Selection actions and history">
-      <button id="editor-frame-selection" type="button" hidden disabled>Frame selection</button>
-      <button id="editor-unframe-selection" type="button" hidden disabled>Unframe selection</button>
-      <button id="editor-duplicate" type="button" hidden disabled>Duplicate selection</button>
-      <button id="editor-delete" type="button" hidden disabled>Delete</button>
-      <button id="editor-send-to-back" type="button" hidden disabled>Send to back</button>
-      <button id="editor-send-backward" type="button" hidden disabled>Send backward</button>
-      <button id="editor-bring-forward" type="button" hidden disabled>Bring forward</button>
-      <button id="editor-bring-to-front" type="button" hidden disabled>Bring to front</button>
-      <button id="editor-undo" type="button" hidden disabled>Undo</button>
-      <button id="editor-redo" type="button" hidden disabled>Redo</button>
-      <button id="editor-reset" type="button" hidden disabled>Reset</button>
-    </div>
-    <aside id="editor-inspector" aria-label="Scene layers">
-      <div id="editor-layers" class="visually-hidden" aria-label="Layers"></div>
-    </aside>
-    <aside id="editor-properties" aria-label="Editor properties" hidden></aside>
+      <div
+        id="editor-surface"
+        aria-label="Scene editor"
+        role="group"
+        tabindex="0"
+      ></div>
+      <div
+        id="editor-selection-toolbar"
+        role="toolbar"
+        aria-label="Selection actions and history"
+      >
+        <button id="editor-frame-selection" type="button" hidden disabled>
+          Frame selection
+        </button>
+        <button id="editor-unframe-selection" type="button" hidden disabled>
+          Unframe selection
+        </button>
+        <button id="editor-duplicate" type="button" hidden disabled>
+          Duplicate selection
+        </button>
+        <button id="editor-delete" type="button" hidden disabled>Delete</button>
+        <button id="editor-send-to-back" type="button" hidden disabled>
+          Send to back
+        </button>
+        <button id="editor-send-backward" type="button" hidden disabled>
+          Send backward
+        </button>
+        <button id="editor-bring-forward" type="button" hidden disabled>
+          Bring forward
+        </button>
+        <button id="editor-bring-to-front" type="button" hidden disabled>
+          Bring to front
+        </button>
+        <button id="editor-undo" type="button" hidden disabled>Undo</button>
+        <button id="editor-redo" type="button" hidden disabled>Redo</button>
+        <button id="editor-reset" type="button" hidden disabled>Reset</button>
+      </div>
+      <aside id="editor-inspector" aria-label="Scene layers">
+        <div
+          id="editor-layers"
+          class="visually-hidden"
+          aria-label="Layers"
+        ></div>
+      </aside>
+      <aside
+        id="editor-properties"
+        aria-label="Editor properties"
+        hidden
+      ></aside>
     </section>
     <div id="editor-toolbar" role="toolbar" aria-label="Editor modes" hidden>
-      <button id="editor-select-tool" type="button" aria-pressed="true" hidden disabled>Select</button>
-      <button id="editor-rectangle-tool" type="button" aria-pressed="false" hidden disabled>Rectangle</button>
-      <button id="editor-text-tool" type="button" aria-pressed="false" aria-keyshortcuts="T" hidden disabled>Text</button>
-      <button id="editor-icon-tool" type="button" aria-pressed="false" aria-keyshortcuts="I" hidden disabled>Icon</button>
-      <button id="editor-insert-select" type="button" hidden disabled>Insert Select</button>
-      <button id="editor-insert-checkbox" type="button" hidden disabled>Insert Checkbox</button>
-      <button id="editor-insert-text-input" type="button" hidden disabled>Insert Text Input</button>
-      <button id="editor-snap" type="button" aria-pressed="true" hidden disabled>Snap to shapes</button>
-      <button id="editor-preview" type="button" aria-pressed="false" hidden disabled>Preview</button>
+      <button
+        id="editor-select-tool"
+        type="button"
+        aria-pressed="true"
+        hidden
+        disabled
+      >
+        Select
+      </button>
+      <button
+        id="editor-rectangle-tool"
+        type="button"
+        aria-pressed="false"
+        hidden
+        disabled
+      >
+        Rectangle
+      </button>
+      <button
+        id="editor-text-tool"
+        type="button"
+        aria-pressed="false"
+        aria-keyshortcuts="T"
+        hidden
+        disabled
+      >
+        Text
+      </button>
+      <button
+        id="editor-icon-tool"
+        type="button"
+        aria-pressed="false"
+        aria-keyshortcuts="I"
+        hidden
+        disabled
+      >
+        Icon
+      </button>
+      <button id="editor-insert-select" type="button" hidden disabled>
+        Insert Select
+      </button>
+      <button id="editor-insert-checkbox" type="button" hidden disabled>
+        Insert Checkbox
+      </button>
+      <button id="editor-insert-text-input" type="button" hidden disabled>
+        Insert Text Input
+      </button>
+      <button
+        id="editor-snap"
+        type="button"
+        aria-pressed="true"
+        hidden
+        disabled
+      >
+        Snap to shapes
+      </button>
+      <button
+        id="editor-preview"
+        type="button"
+        aria-pressed="false"
+        hidden
+        disabled
+      >
+        Preview
+      </button>
     </div>
-    <section id="icon-catalog-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
-    <section id="icon-editor-screen" role="tabpanel" aria-labelledby="screen-icons" tabindex="0" hidden inert></section>
-    <section id="components-screen" role="tabpanel" aria-labelledby="screen-components" tabindex="0" hidden inert></section>
-    <section id="text-screen" role="tabpanel" aria-labelledby="screen-text" tabindex="0" hidden inert>
-      <textarea id="specimen-input" aria-label="Edit text specimen" rows="1" spellcheck="false"></textarea>
-      <button type="button" id="specimen-handle" role="slider" aria-label="Resize paragraph width" aria-valuemin="1" aria-valuemax="2048" aria-valuenow="360"></button>
+    <section
+      id="icon-catalog-screen"
+      role="tabpanel"
+      aria-labelledby="screen-icons"
+      tabindex="0"
+      hidden
+      inert
+    ></section>
+    <section
+      id="icon-editor-screen"
+      role="tabpanel"
+      aria-labelledby="screen-icons"
+      tabindex="0"
+      hidden
+      inert
+    ></section>
+    <section
+      id="components-screen"
+      role="tabpanel"
+      aria-labelledby="screen-components"
+      tabindex="0"
+      hidden
+      inert
+    ></section>
+    <section
+      id="text-screen"
+      role="tabpanel"
+      aria-labelledby="screen-text"
+      tabindex="0"
+      hidden
+      inert
+    >
+      <textarea
+        id="specimen-input"
+        aria-label="Edit text specimen"
+        rows="1"
+        spellcheck="false"
+      ></textarea>
+      <button
+        type="button"
+        id="specimen-handle"
+        role="slider"
+        aria-label="Resize paragraph width"
+        aria-valuemin="1"
+        aria-valuemax="2048"
+        aria-valuenow="360"
+      ></button>
       <output id="specimen-status" class="visually-hidden"></output>
     </section>
-    <aside id="theme-panel" aria-label="Theme" tabindex="0" hidden inert></aside>
+    <aside
+      id="theme-panel"
+      aria-label="Theme"
+      tabindex="0"
+      hidden
+      inert
+    ></aside>
     <p id="error" role="alert" hidden></p>
     <script type="module" src="/src/main.ts"></script>
   </body>

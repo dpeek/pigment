@@ -1,17 +1,29 @@
-import { createMergeableStore, type MergeableContent, type MergeableStore } from 'tinybase/mergeable-store';
-import { createCustomPersister, type Persists } from 'tinybase/persisters';
-import { WsServerDurableObject } from 'tinybase/synchronizers/synchronizer-ws-server-durable-object';
-import { basePath } from '../src/base-path.ts';
-import { BOARD_SCHEMA_VERSION, applyBoardOperations, boardOperationSchema, emptyBoardScene } from '../src/board/document.ts';
-import { boardImageIds } from '../src/board/image-assets.ts';
-import { encodeBoardScene } from '../src/board/scene.ts';
-import { readBoardStore, writeBoardStore } from '../src/board/store.ts';
-import type { SceneNode } from '../src/scene.ts';
-import { agentGuide } from './agent-guide.ts';
-import { BoardImageStorage, ImageStorageError } from './image-storage.ts';
+import {
+  createMergeableStore,
+  type MergeableContent,
+  type MergeableStore,
+} from "tinybase/mergeable-store";
+import { createCustomPersister, type Persists } from "tinybase/persisters";
+import { WsServerDurableObject } from "tinybase/synchronizers/synchronizer-ws-server-durable-object";
+import { basePath } from "../src/base-path.ts";
+import {
+  BOARD_SCHEMA_VERSION,
+  applyBoardOperations,
+  boardOperationSchema,
+  emptyBoardScene,
+} from "../src/board/document.ts";
+import { boardImageIds } from "../src/board/image-assets.ts";
+import { encodeBoardScene } from "../src/board/scene.ts";
+import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
+import type { SceneNode } from "../src/scene.ts";
+import { agentGuide } from "./agent-guide.ts";
+import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
-const boardRoute = new RegExp(`^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|assets(?:/([0-9a-f]{64}))?))?$`);
+const UUID =
+  "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const boardRoute = new RegExp(
+  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|assets(?:/([0-9a-f]{64}))?))?$`,
+);
 const boardsUrl = `${basePath}/api/boards`;
 const schemaUrl = `${boardsUrl}/schema`;
 const maxOperations = 512;
@@ -21,99 +33,277 @@ type Env = { ASSETS: Fetcher; BOARD_IMAGES: R2Bucket };
 
 function json(body: unknown, status = 200, headers?: HeadersInit): Response {
   const response = Response.json(body, { status, headers });
-  response.headers.set('Cache-Control', 'no-store');
-  response.headers.set('Referrer-Policy', 'no-referrer');
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
   return response;
 }
 
 function outline(nodes: SceneNode[]): object[] {
-  return nodes.map(node => ({ id: node.id, type: node.type, name: node.name,
-    ...(node.type === 'component' && { component: node.component, version: node.version }),
-    ...(node.type === 'frame' && { children: outline(node.children) }),
+  return nodes.map((node) => ({
+    id: node.id,
+    type: node.type,
+    name: node.name,
+    ...(node.type === "component" && {
+      component: node.component,
+      version: node.version,
+    }),
+    ...(node.type === "frame" && { children: outline(node.children) }),
   }));
 }
 
 async function readBatch(request: Request): Promise<unknown> {
-  if (!request.body) throw new Error('Expected a JSON operation batch.');
+  if (!request.body) throw new Error("Expected a JSON operation batch.");
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
-  let text = '', size = 0;
+  let text = "",
+    size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return JSON.parse(text + decoder.decode());
     size += value.byteLength;
     if (size > maxBodyBytes) {
       void reader.cancel();
-      throw new RangeError('Operation batch exceeds the 512 KiB limit.');
+      throw new RangeError("Operation batch exceeds the 512 KiB limit.");
     }
     text += decoder.decode(value, { stream: true });
   }
 }
 
-const loginSurface = { type: 'solid', color: { r: 0.14, g: 0.16, b: 0.20, a: 1 } } as const;
-const loginText = { type: 'solid', color: { r: 0.94, g: 0.95, b: 0.97, a: 1 } } as const;
-const loginAccent = { type: 'solid', color: { r: 0.12, g: 0.42, b: 0.84, a: 1 } } as const;
-const loginLabel = (id: string, text: string, parentId = 'login', fontSize = 14) => ({
-  op: 'create', parentId, node: { id, type: 'text', x: 0, y: 0, width: 100, height: 24, text, fontSize, fill: loginText },
+const loginSurface = {
+  type: "solid",
+  color: { r: 0.14, g: 0.16, b: 0.2, a: 1 },
+} as const;
+const loginText = {
+  type: "solid",
+  color: { r: 0.94, g: 0.95, b: 0.97, a: 1 },
+} as const;
+const loginAccent = {
+  type: "solid",
+  color: { r: 0.12, g: 0.42, b: 0.84, a: 1 },
+} as const;
+const loginLabel = (
+  id: string,
+  text: string,
+  parentId = "login",
+  fontSize = 14,
+) => ({
+  op: "create",
+  parentId,
+  node: {
+    id,
+    type: "text",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 24,
+    text,
+    fontSize,
+    fill: loginText,
+  },
 });
-const loginField = (id: 'email' | 'password', label: string, placeholder: string) => ({
-  op: 'create', parentId: 'login', node: { id, type: 'component', component: 'text-input', version: 1, x: 0, y: 0,
-    width: 180, height: 36, props: { label, placeholder, mode: id } },
+const loginField = (
+  id: "email" | "password",
+  label: string,
+  placeholder: string,
+) => ({
+  op: "create",
+  parentId: "login",
+  node: {
+    id,
+    type: "component",
+    component: "text-input",
+    version: 1,
+    x: 0,
+    y: 0,
+    width: 180,
+    height: 36,
+    props: { label, placeholder, mode: id },
+  },
 });
 
 const batchSchema = {
-  $schema: 'https://json-schema.org/draft/2020-12/schema',
-  title: 'Pigment artboard edit batch',
-  description: 'POST a JSON batch to operationsUrl. Operations run in order and commit together. Retry the same batch with the same requestId. Specify baseRevision to reject edits to a newer board.',
-  type: 'object', required: ['requestId', 'operations'], additionalProperties: false,
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  title: "Pigment artboard edit batch",
+  description:
+    "POST a JSON batch to operationsUrl. Operations run in order and commit together. Retry the same batch with the same requestId. Specify baseRevision to reject edits to a newer board.",
+  type: "object",
+  required: ["requestId", "operations"],
+  additionalProperties: false,
   properties: {
-    requestId: { type: 'string', minLength: 1, maxLength: 120 },
-    baseRevision: { type: 'integer', minimum: 0 },
-    operations: { type: 'array', minItems: 1, maxItems: maxOperations, items: boardOperationSchema },
+    requestId: { type: "string", minLength: 1, maxLength: 120 },
+    baseRevision: { type: "integer", minimum: 0 },
+    operations: {
+      type: "array",
+      minItems: 1,
+      maxItems: maxOperations,
+      items: boardOperationSchema,
+    },
   },
-  examples: [{ requestId: 'insert-card-1', operations: [
-    { op: 'create', parentId: null, node: { id: 'card', type: 'frame', x: 320, y: 160, width: 180, height: 100 } },
-    { op: 'create', parentId: 'card', node: { id: 'card-accent', type: 'rect', x: 16, y: 16, width: 40, height: 8 } },
-  ] }, { requestId: 'insert-form-1', operations: [
-    { op: 'create', parentId: null, node: { id: 'size', type: 'component', component: 'select', version: 1,
-      x: 120, y: 96, width: 160, height: 32, props: { label: 'Size', initialValue: 's',
-        options: [{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }] } } },
-    { op: 'create', parentId: null, node: { id: 'notifications', type: 'component', component: 'checkbox', version: 1,
-      x: 120, y: 144, width: 160, height: 32, props: { label: 'Send notifications', initialChecked: false } } },
-  ] }, { requestId: 'insert-login-dialog-1', operations: [
-    { op: 'create', parentId: null, node: { id: 'login', type: 'frame', name: 'Login dialog',
-      x: 460, y: 140, width: 320, height: 264, fill: loginSurface, cornerRadius: 16,
-      layout: { direction: 'column', align: 'stretch', paddingX: 20, paddingY: 20, gap: 8 } } },
-    loginLabel('heading', 'Sign in', 'login', 23),
-    loginLabel('email-label', 'Email'),
-    loginField('email', 'Email', 'name@example.com'),
-    loginLabel('password-label', 'Password'),
-    loginField('password', 'Password', 'Enter your password'),
-    { op: 'create', parentId: 'login', node: { id: 'remember', type: 'component', component: 'checkbox', version: 1,
-      x: 0, y: 0, width: 160, height: 28, props: { label: 'Remember me' } } },
-    { op: 'create', parentId: 'login', node: { id: 'sign-in', type: 'frame', name: 'Sign in button',
-      x: 0, y: 0, width: 180, height: 36, fill: loginAccent, cornerRadius: 8,
-      layout: { direction: 'column', align: 'center', paddingY: 11 } } },
-    loginLabel('sign-in-label', 'Sign in', 'sign-in'),
-  ] }],
+  examples: [
+    {
+      requestId: "insert-card-1",
+      operations: [
+        {
+          op: "create",
+          parentId: null,
+          node: {
+            id: "card",
+            type: "frame",
+            x: 320,
+            y: 160,
+            width: 180,
+            height: 100,
+          },
+        },
+        {
+          op: "create",
+          parentId: "card",
+          node: {
+            id: "card-accent",
+            type: "rect",
+            x: 16,
+            y: 16,
+            width: 40,
+            height: 8,
+          },
+        },
+      ],
+    },
+    {
+      requestId: "insert-form-1",
+      operations: [
+        {
+          op: "create",
+          parentId: null,
+          node: {
+            id: "size",
+            type: "component",
+            component: "select",
+            version: 1,
+            x: 120,
+            y: 96,
+            width: 160,
+            height: 32,
+            props: {
+              label: "Size",
+              initialValue: "s",
+              options: [
+                { value: "s", label: "Small" },
+                { value: "m", label: "Medium" },
+              ],
+            },
+          },
+        },
+        {
+          op: "create",
+          parentId: null,
+          node: {
+            id: "notifications",
+            type: "component",
+            component: "checkbox",
+            version: 1,
+            x: 120,
+            y: 144,
+            width: 160,
+            height: 32,
+            props: { label: "Send notifications", initialChecked: false },
+          },
+        },
+      ],
+    },
+    {
+      requestId: "insert-login-dialog-1",
+      operations: [
+        {
+          op: "create",
+          parentId: null,
+          node: {
+            id: "login",
+            type: "frame",
+            name: "Login dialog",
+            x: 460,
+            y: 140,
+            width: 320,
+            height: 264,
+            fill: loginSurface,
+            cornerRadius: 16,
+            layout: {
+              direction: "column",
+              align: "stretch",
+              paddingX: 20,
+              paddingY: 20,
+              gap: 8,
+            },
+          },
+        },
+        loginLabel("heading", "Sign in", "login", 23),
+        loginLabel("email-label", "Email"),
+        loginField("email", "Email", "name@example.com"),
+        loginLabel("password-label", "Password"),
+        loginField("password", "Password", "Enter your password"),
+        {
+          op: "create",
+          parentId: "login",
+          node: {
+            id: "remember",
+            type: "component",
+            component: "checkbox",
+            version: 1,
+            x: 0,
+            y: 0,
+            width: 160,
+            height: 28,
+            props: { label: "Remember me" },
+          },
+        },
+        {
+          op: "create",
+          parentId: "login",
+          node: {
+            id: "sign-in",
+            type: "frame",
+            name: "Sign in button",
+            x: 0,
+            y: 0,
+            width: 180,
+            height: 36,
+            fill: loginAccent,
+            cornerRadius: 8,
+            layout: { direction: "column", align: "center", paddingY: 11 },
+          },
+        },
+        loginLabel("sign-in-label", "Sign in", "sign-in"),
+      ],
+    },
+  ],
 };
 
 /** A single board serializes all accepted writes. WebSocket peers subscribe to its committed state. */
 export class Artboard extends WsServerDurableObject<Env> {
   // The superclass calls createPersister during construction, before subclass field initializers.
   declare private live: MergeableStore;
-  private readonly images = new BoardImageStorage(this.ctx.storage, this.env.BOARD_IMAGES, this.ctx.id.toString());
+  private readonly images = new BoardImageStorage(
+    this.ctx.storage,
+    this.env.BOARD_IMAGES,
+    this.ctx.id.toString(),
+  );
 
   override createPersister() {
     this.live = createMergeableStore();
-    const content = this.ctx.storage.kv.get<MergeableContent>('content');
+    const content = this.ctx.storage.kv.get<MergeableContent>("content");
     if (content) this.live.setMergeableContent(content);
     const mergeableOnly: Persists.MergeableStoreOnly = 2;
     // HTTP commits persist the complete stamp history and the retry receipt together. Never
     // save the live projection separately: waking clients need exactly the last committed state.
-    return createCustomPersister(this.live,
-      async () => undefined, async () => {},
-      () => undefined, () => {}, undefined, mergeableOnly);
+    return createCustomPersister(
+      this.live,
+      async () => undefined,
+      async () => {},
+      () => undefined,
+      () => {},
+      undefined,
+      mergeableOnly,
+    );
   }
 
   override authorize() {
@@ -122,27 +312,28 @@ export class Artboard extends WsServerDurableObject<Env> {
   }
 
   private boardAccess(token: string) {
-    if (token === this.ctx.storage.kv.get('editToken')) return 'edit';
-    if (token === this.ctx.storage.kv.get('viewToken')) return 'view';
+    if (token === this.ctx.storage.kv.get("editToken")) return "edit";
+    if (token === this.ctx.storage.kv.get("viewToken")) return "view";
   }
 
   private viewLink(boardId: string): Response {
-    let token = this.ctx.storage.kv.get<string>('viewToken');
+    let token = this.ctx.storage.kv.get<string>("viewToken");
     if (!token) {
       token = crypto.randomUUID();
-      this.ctx.storage.kv.put('viewToken', token);
+      this.ctx.storage.kv.put("viewToken", token);
     }
     return json({ url: `${basePath}/b/${boardId}/${token}` });
   }
 
   initialize(editToken: string): void {
-    if (this.ctx.storage.kv.get('editToken')) throw new Error('Artboard already exists.');
+    if (this.ctx.storage.kv.get("editToken"))
+      throw new Error("Artboard already exists.");
     const initial = createMergeableStore();
     writeBoardStore(initial, emptyBoardScene(), 0);
     const content = initial.getMergeableContent();
     this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.kv.put('editToken', editToken);
-      this.ctx.storage.kv.put('content', content);
+      this.ctx.storage.kv.put("editToken", editToken);
+      this.ctx.storage.kv.put("content", content);
     });
     this.live.applyMergeableChanges(content);
   }
@@ -151,111 +342,244 @@ export class Artboard extends WsServerDurableObject<Env> {
     const url = new URL(request.url);
     const match = boardRoute.exec(url.pathname);
     const access = match && this.boardAccess(match[2]);
-    if (!access) return json({ error: 'Artboard not found.' }, 404);
+    if (!access) return json({ error: "Artboard not found." }, 404);
     const route = match[3];
-    if (route === 'sync') {
+    if (route === "sync") {
       // Both capabilities join the same room. Its WebSocket tags contain only the board ID.
-      return super.fetch!(new Request(new URL('/' + match[1], url), request));
+      return super.fetch!(new Request(new URL("/" + match[1], url), request));
     }
     const assetId = match[4];
-    if (route === 'assets' || assetId) {
-      if (!assetId && access !== 'edit') return json({ error: 'This action requires an edit link.' }, 403);
-      const method = assetId ? 'GET' : 'POST';
-      if (request.method !== method) return json({ error: 'Method not allowed.' }, 405, { Allow: method });
+    if (route === "assets" || assetId) {
+      if (!assetId && access !== "edit")
+        return json({ error: "This action requires an edit link." }, 403);
+      const method = assetId ? "GET" : "POST";
+      if (request.method !== method)
+        return json({ error: "Method not allowed." }, 405, { Allow: method });
       try {
-        return assetId ? await this.images.get(assetId) : json({ assetId: await this.images.upload(request) }, 201);
+        return assetId
+          ? await this.images.get(assetId)
+          : json({ assetId: await this.images.upload(request) }, 201);
       } catch (error) {
-        if (error instanceof ImageStorageError) return json({ error: error.message }, error.status);
+        if (error instanceof ImageStorageError)
+          return json({ error: error.message }, error.status);
         throw error;
       }
     }
     if (route) {
-      if (access !== 'edit') return json({ error: 'This action requires an edit link.' }, 403);
-      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405, { Allow: 'POST' });
-      return route === 'view-link' ? this.viewLink(match[1]) : this.applyBatch(request);
+      if (access !== "edit")
+        return json({ error: "This action requires an edit link." }, 403);
+      if (request.method !== "POST")
+        return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
+      return route === "view-link"
+        ? this.viewLink(match[1])
+        : this.applyBatch(request);
     }
-    if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405, { Allow: 'GET' });
-    const view = url.searchParams.get('view');
-    if (view === 'agent') return agentGuide(url.pathname, access, schemaUrl);
+    if (request.method !== "GET")
+      return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
+    const view = url.searchParams.get("view");
+    if (view === "agent") return agentGuide(url.pathname, access, schemaUrl);
     const sceneUrl = `${url.pathname}?view=scene`;
     const agentGuideUrl = `${url.pathname}?view=agent`;
-    const boardLink = access === 'edit' ? `<${schemaUrl}>; rel="describedby"` : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
+    const boardLink =
+      access === "edit"
+        ? `<${schemaUrl}>; rel="describedby"`
+        : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
     const linkHeader = `${boardLink}, <${agentGuideUrl}>; rel="help"; type="text/html"`;
-    const accept = request.headers.get('accept');
-    if (url.searchParams.get('format') !== 'json' && accept?.includes('text/html') && !accept.includes('application/json')) {
-      const html = await this.env.ASSETS.fetch(new Request(new URL(`${basePath}/`, url), { headers: { Accept: 'text/html' } }));
+    const accept = request.headers.get("accept");
+    if (
+      url.searchParams.get("format") !== "json" &&
+      accept?.includes("text/html") &&
+      !accept.includes("application/json")
+    ) {
+      const html = await this.env.ASSETS.fetch(
+        new Request(new URL(`${basePath}/`, url), {
+          headers: { Accept: "text/html" },
+        }),
+      );
       const response = new Response(html.body, html);
-      response.headers.set('Vary', 'Accept');
-      response.headers.set('Link', linkHeader);
-      response.headers.set('Cache-Control', 'no-store');
-      response.headers.set('Referrer-Policy', 'no-referrer');
+      response.headers.set("Vary", "Accept");
+      response.headers.set("Link", linkHeader);
+      response.headers.set("Cache-Control", "no-store");
+      response.headers.set("Referrer-Policy", "no-referrer");
       return new HTMLRewriter()
-        .on('head', { element: element => { element.append(`<link rel="help" href="${agentGuideUrl}">`, { html: true }); } })
-        .on('#board-header', { element: element => { element.removeAttribute('hidden'); } })
+        .on("head", {
+          element: (element) => {
+            element.append(`<link rel="help" href="${agentGuideUrl}">`, {
+              html: true,
+            });
+          },
+        })
+        .on("#board-header", {
+          element: (element) => {
+            element.removeAttribute("hidden");
+          },
+        })
         .transform(response);
     }
     const snapshot = readBoardStore(this.live)!;
-    return json({ schemaVersion: BOARD_SCHEMA_VERSION, access, revision: snapshot.revision, sceneUrl, agentGuideUrl, syncUrl: `${url.pathname}/sync`, assetsUrl: `${url.pathname}/assets`,
-      ...(access === 'edit' && { operationsUrl: `${url.pathname}/operations`, viewLinkUrl: `${url.pathname}/view-link`, schemaUrl }),
-      ...(view === 'scene' ? { scene: encodeBoardScene(snapshot.scene) } : { layers: outline(snapshot.scene.children) }),
-    }, 200, { ETag: `"${snapshot.revision}"`, Vary: 'Accept', Link: linkHeader });
+    return json(
+      {
+        schemaVersion: BOARD_SCHEMA_VERSION,
+        access,
+        revision: snapshot.revision,
+        sceneUrl,
+        agentGuideUrl,
+        syncUrl: `${url.pathname}/sync`,
+        assetsUrl: `${url.pathname}/assets`,
+        ...(access === "edit" && {
+          operationsUrl: `${url.pathname}/operations`,
+          viewLinkUrl: `${url.pathname}/view-link`,
+          schemaUrl,
+        }),
+        ...(view === "scene"
+          ? { scene: encodeBoardScene(snapshot.scene) }
+          : { layers: outline(snapshot.scene.children) }),
+      },
+      200,
+      { ETag: `"${snapshot.revision}"`, Vary: "Accept", Link: linkHeader },
+    );
   }
 
   private async applyBatch(request: Request): Promise<Response> {
     let batch: unknown;
-    try { batch = await readBatch(request); } catch (error) {
-      return json({ error: error instanceof RangeError ? error.message : 'Expected a JSON operation batch.' }, error instanceof RangeError ? 413 : 400);
+    try {
+      batch = await readBatch(request);
+    } catch (error) {
+      return json(
+        {
+          error:
+            error instanceof RangeError
+              ? error.message
+              : "Expected a JSON operation batch.",
+        },
+        error instanceof RangeError ? 413 : 400,
+      );
     }
-    if (!batch || typeof batch !== 'object' || Array.isArray(batch)) return json({ error: 'Expected a JSON object.' }, 422);
-    const { operations, requestId, baseRevision } = batch as Record<string, unknown>;
-    if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 120 ||
-      !Array.isArray(operations) || !operations.length || operations.length > maxOperations ||
-      Object.keys(batch).some(key => !['operations', 'requestId', 'baseRevision'].includes(key)) ||
-      (baseRevision !== undefined && (typeof baseRevision !== 'number' || !Number.isSafeInteger(baseRevision) || baseRevision < 0))) {
-      return json({ error: 'Invalid operation batch. See the batch schema.', schemaUrl }, 422);
+    if (!batch || typeof batch !== "object" || Array.isArray(batch))
+      return json({ error: "Expected a JSON object." }, 422);
+    const { operations, requestId, baseRevision } = batch as Record<
+      string,
+      unknown
+    >;
+    if (
+      typeof requestId !== "string" ||
+      !requestId.trim() ||
+      requestId.length > 120 ||
+      !Array.isArray(operations) ||
+      !operations.length ||
+      operations.length > maxOperations ||
+      Object.keys(batch).some(
+        (key) => !["operations", "requestId", "baseRevision"].includes(key),
+      ) ||
+      (baseRevision !== undefined &&
+        (typeof baseRevision !== "number" ||
+          !Number.isSafeInteger(baseRevision) ||
+          baseRevision < 0))
+    ) {
+      return json(
+        { error: "Invalid operation batch. See the batch schema.", schemaUrl },
+        422,
+      );
     }
-    const bytes = new TextEncoder().encode(JSON.stringify([operations, baseRevision]));
-    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const bytes = new TextEncoder().encode(
+      JSON.stringify([operations, baseRevision]),
+    );
+    const digest = Array.from(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
     // Everything after the digest through publication is synchronous, so another request
     // cannot interleave with the revision check or receive a partially updated document.
     const snapshot = readBoardStore(this.live)!;
     const key = `receipt:${requestId}`;
-    const minimal = request.headers.get('Prefer')?.split(',').some(preference => preference.trim() === 'return=minimal');
+    const minimal = request.headers
+      .get("Prefer")
+      ?.split(",")
+      .some((preference) => preference.trim() === "return=minimal");
     const existing = this.ctx.storage.kv.get<Receipt>(key);
-    if (existing) return existing.digest === digest
-      ? json({ revision: snapshot.revision, ...(!minimal && { scene: encodeBoardScene(snapshot.scene) }), appliedRevision: existing.revision })
-      : json({ error: 'requestId already used with different operations.', revision: snapshot.revision }, 409);
-    if (baseRevision !== undefined && baseRevision !== snapshot.revision) return json({ error: 'Revision changed.', revision: snapshot.revision }, 409);
+    if (existing)
+      return existing.digest === digest
+        ? json({
+            revision: snapshot.revision,
+            ...(!minimal && { scene: encodeBoardScene(snapshot.scene) }),
+            appliedRevision: existing.revision,
+          })
+        : json(
+            {
+              error: "requestId already used with different operations.",
+              revision: snapshot.revision,
+            },
+            409,
+          );
+    if (baseRevision !== undefined && baseRevision !== snapshot.revision)
+      return json(
+        { error: "Revision changed.", revision: snapshot.revision },
+        409,
+      );
     let scene;
-    try { scene = applyBoardOperations(snapshot.scene, operations); } catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'Invalid operation.' }, 422);
+    try {
+      scene = applyBoardOperations(snapshot.scene, operations);
+    } catch (error) {
+      return json(
+        {
+          error: error instanceof Error ? error.message : "Invalid operation.",
+        },
+        422,
+      );
     }
     for (const id of boardImageIds(scene)) {
-      if (!this.images.has(id)) return json({ error: `Image ${id} has not been uploaded to this artboard.`, revision: snapshot.revision }, 422);
+      if (!this.images.has(id))
+        return json(
+          {
+            error: `Image ${id} has not been uploaded to this artboard.`,
+            revision: snapshot.revision,
+          },
+          422,
+        );
     }
     const revision = snapshot.revision + 1;
-    const staged = createMergeableStore().setMergeableContent(this.live.getMergeableContent());
+    const staged = createMergeableStore().setMergeableContent(
+      this.live.getMergeableContent(),
+    );
     writeBoardStore(staged, scene, revision);
     const content = staged.getMergeableContent();
     try {
       this.ctx.storage.transactionSync(() => {
-        this.ctx.storage.kv.put('content', content);
+        this.ctx.storage.kv.put("content", content);
         this.ctx.storage.kv.put(key, { digest, revision } satisfies Receipt);
       });
     } catch (error) {
       // SQLite enforces its byte limit on the structured-cloned value, including stamps.
-      if (error instanceof Error && /SQLITE_TOOBIG|SQLITE_FULL/.test(error.message)) {
-        return json({ error: 'Artboard storage limit reached. Reduce the edit size or create another artboard.', revision: snapshot.revision }, 413);
+      if (
+        error instanceof Error &&
+        /SQLITE_TOOBIG|SQLITE_FULL/.test(error.message)
+      ) {
+        return json(
+          {
+            error:
+              "Artboard storage limit reached. Reduce the edit size or create another artboard.",
+            revision: snapshot.revision,
+          },
+          413,
+        );
       }
       throw error;
     }
     this.live.applyMergeableChanges(content);
-    return json({ revision, ...(!minimal && { scene: encodeBoardScene(scene) }), appliedRevision: revision });
+    return json({
+      revision,
+      ...(!minimal && { scene: encodeBoardScene(scene) }),
+      appliedRevision: revision,
+    });
   }
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
     if (pathname === basePath) {
@@ -264,19 +588,29 @@ export default {
     }
     if (!pathname.startsWith(`${basePath}/`)) {
       // On the production Route, fetch reaches the site's Custom Domain Worker.
-      return url.hostname === 'dpeek.com' ? fetch(request) : new Response('Not found.', { status: 404 });
+      return url.hostname === "dpeek.com"
+        ? fetch(request)
+        : new Response("Not found.", { status: 404 });
     }
-    const boards = (ctx.exports as { Artboard: DurableObjectNamespace<Artboard> }).Artboard;
-    if (pathname === boardsUrl && request.method === 'POST') {
-      const id = crypto.randomUUID(), token = crypto.randomUUID();
+    const boards = (
+      ctx.exports as { Artboard: DurableObjectNamespace<Artboard> }
+    ).Artboard;
+    if (pathname === boardsUrl && request.method === "POST") {
+      const id = crypto.randomUUID(),
+        token = crypto.randomUUID();
       await boards.getByName(id).initialize(token);
       const boardUrl = `${basePath}/b/${id}/${token}`;
       return json({ url: boardUrl }, 201, { Location: boardUrl });
     }
-    if (pathname === schemaUrl && request.method === 'GET') return json(batchSchema);
+    if (pathname === schemaUrl && request.method === "GET")
+      return json(batchSchema);
     const match = boardRoute.exec(pathname);
     if (match) return boards.getByName(match[1]).fetch(request);
-    if (pathname.startsWith(`${basePath}/api/`) || pathname.startsWith(`${basePath}/b/`)) return json({ error: 'Not found.' }, 404);
+    if (
+      pathname.startsWith(`${basePath}/api/`) ||
+      pathname.startsWith(`${basePath}/b/`)
+    )
+      return json({ error: "Not found." }, 404);
     return env.ASSETS.fetch(request);
   },
 };

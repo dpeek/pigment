@@ -1,38 +1,65 @@
-import assert from 'node:assert/strict';
-import { afterEach, test } from 'node:test';
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
 import {
-  defaultTypographySettings, fontForRole, inspectorLabelStyle, resetTypography, resolveTextStyle, restoreTypography, snapshotTypography,
-  typographyBaseRange, typographyRevision, typographySettings, updateTypography,
-} from '../src/ui/typography.ts';
+  defaultTypographySettings,
+  fontForRole,
+  inspectorLabelStyle,
+  resetTypography,
+  resolveTextStyle,
+  restoreTypography,
+  snapshotTypography,
+  typographyBaseRange,
+  typographyRevision,
+  typographySettings,
+  updateTypography,
+} from "../src/ui/typography.ts";
 
 afterEach(resetTypography);
 
-test('semantic roles resolve to a font and a matching line box', () => {
+test("semantic roles resolve to a font and a matching line box", () => {
   const expected = [
-    ['caption', 12, 16, 400], ['label', 12, 16, 500],
-    ['body', 14, 20, 400], ['title', 16, 20, 600],
+    ["caption", 12, 16, 400],
+    ["label", 12, 16, 500],
+    ["body", 14, 20, 400],
+    ["title", 16, 20, 600],
   ];
   for (const [role, fontSize, lineHeight, weight] of expected) {
     assert.deepEqual(resolveTextStyle(role), {
-      font: `${weight} ${fontSize}px "Pigment Sans", system-ui, sans-serif`, fontSize, lineHeight, weight,
+      font: `${weight} ${fontSize}px "Pigment Sans", system-ui, sans-serif`,
+      fontSize,
+      lineHeight,
+      weight,
     });
   }
-  assert.deepEqual(resolveTextStyle('code'), {
-    font: '400 14px "Pigment Mono", ui-monospace, monospace', fontSize: 14, lineHeight: 20, weight: 400,
+  assert.deepEqual(resolveTextStyle("code"), {
+    font: '400 14px "Pigment Mono", ui-monospace, monospace',
+    fontSize: 14,
+    lineHeight: 20,
+    weight: 400,
   });
-  updateTypography({ interval: 'subtle' });
-  assert.deepEqual(expected.map(([role]) => resolveTextStyle(role).fontSize), [13, 13, 14, 15]);
+  updateTypography({ interval: "subtle" });
+  assert.deepEqual(
+    expected.map(([role]) => resolveTextStyle(role).fontSize),
+    [13, 13, 14, 15],
+  );
   updateTypography({ baseSize: typographyBaseRange.maximum });
-  assert.deepEqual(expected.map(([role]) => resolveTextStyle(role).fontSize), [26, 26, 28, 30]);
+  assert.deepEqual(
+    expected.map(([role]) => resolveTextStyle(role).fontSize),
+    [26, 26, 28, 30],
+  );
 });
 
-test('live settings, independent snapshots and revisions support theme undo', () => {
+test("live settings, independent snapshots and revisions support theme undo", () => {
   const live = typographySettings;
   const saved = snapshotTypography();
   const revision = typographyRevision();
-  updateTypography({ baseSize: 19.6, interval: 'subtle' });
+  updateTypography({ baseSize: 19.6, interval: "subtle" });
   assert.equal(typographySettings, live);
-  assert.deepEqual(live, { ...defaultTypographySettings, baseSize: 20, interval: 'subtle' });
+  assert.deepEqual(live, {
+    ...defaultTypographySettings,
+    baseSize: 20,
+    interval: "subtle",
+  });
   assert.equal(typographyRevision(), revision + 1);
   updateTypography({ baseSize: 20.1 });
   assert.equal(typographyRevision(), revision + 1);
@@ -42,33 +69,59 @@ test('live settings, independent snapshots and revisions support theme undo', ()
   assert.equal(live.baseSize, 14);
 });
 
-test('Katagami stays assigned to theme roles across scale changes and restored snapshots', () => {
+test("Katagami stays assigned to theme roles across scale changes and restored snapshots", () => {
   const revision = typographyRevision();
   updateTypography({ baseSize: 28 });
   assert.equal(typographyRevision(), revision + 1);
-  for (const role of ['title', 'body', 'caption', 'label']) assert.match(resolveTextStyle(role).font, /"Pigment Sans"/);
-  assert.equal(inspectorLabelStyle.font, '500 12px "Pigment Sans", system-ui, sans-serif');
-  assert.equal(fontForRole('body', 13), '13px "Pigment Sans", system-ui, sans-serif');
+  for (const role of ["title", "body", "caption", "label"])
+    assert.match(resolveTextStyle(role).font, /"Pigment Sans"/);
+  assert.equal(
+    inspectorLabelStyle.font,
+    '500 12px "Pigment Sans", system-ui, sans-serif',
+  );
+  assert.equal(
+    fontForRole("body", 13),
+    '13px "Pigment Sans", system-ui, sans-serif',
+  );
   const inherited = snapshotTypography();
-  updateTypography({ interval: 'subtle' });
-  assert.equal(resolveTextStyle('body').font, '400 28px "Pigment Sans", system-ui, sans-serif');
-  assert.equal(resolveTextStyle('title').font, '600 30px "Pigment Sans", system-ui, sans-serif');
-  assert.equal(resolveTextStyle('code').font, '400 28px "Pigment Mono", ui-monospace, monospace');
+  updateTypography({ interval: "subtle" });
+  assert.equal(
+    resolveTextStyle("body").font,
+    '400 28px "Pigment Sans", system-ui, sans-serif',
+  );
+  assert.equal(
+    resolveTextStyle("title").font,
+    '600 30px "Pigment Sans", system-ui, sans-serif',
+  );
+  assert.equal(
+    resolveTextStyle("code").font,
+    '400 28px "Pigment Mono", ui-monospace, monospace',
+  );
   restoreTypography(inherited);
   assert.deepEqual(snapshotTypography(), inherited);
-  restoreTypography({ baseSize: 19, interval: 'subtle' });
-  assert.deepEqual(snapshotTypography(), { ...defaultTypographySettings, baseSize: 19, interval: 'subtle' });
+  restoreTypography({ baseSize: 19, interval: "subtle" });
+  assert.deepEqual(snapshotTypography(), {
+    ...defaultTypographySettings,
+    baseSize: 19,
+    interval: "subtle",
+  });
 });
 
-test('invalid settings and partial restores leave every setting and revision untouched', () => {
+test("invalid settings and partial restores leave every setting and revision untouched", () => {
   const before = snapshotTypography();
   const revision = typographyRevision();
   for (const baseSize of [13, 29, Infinity, NaN]) {
-    assert.throws(() => updateTypography({ baseSize, interval: 'subtle' }), RangeError);
+    assert.throws(
+      () => updateTypography({ baseSize, interval: "subtle" }),
+      RangeError,
+    );
   }
-  assert.throws(() => updateTypography({ baseSize: 20, interval: 'toString' }), RangeError);
+  assert.throws(
+    () => updateTypography({ baseSize: 20, interval: "toString" }),
+    RangeError,
+  );
   assert.throws(() => restoreTypography({ baseSize: 20 }), RangeError);
-  assert.throws(() => restoreTypography({ interval: 'standard' }), RangeError);
+  assert.throws(() => restoreTypography({ interval: "standard" }), RangeError);
   assert.deepEqual(typographySettings, before);
   assert.equal(typographyRevision(), revision);
 });

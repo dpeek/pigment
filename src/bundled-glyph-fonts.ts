@@ -1,9 +1,14 @@
-import type { loadGlyphFace } from './core/glyph-run.ts';
-import type { KatagamiFamilyId } from './font.ts';
+import type { loadGlyphFace } from "./core/glyph-run.ts";
+import type { KatagamiFamilyId } from "./font.ts";
 
-export type BundledGlyphFaces = Partial<Record<KatagamiFamilyId, Awaited<ReturnType<typeof loadGlyphFace>>>>;
+export type BundledGlyphFaces = Partial<
+  Record<KatagamiFamilyId, Awaited<ReturnType<typeof loadGlyphFace>>>
+>;
 
-export function createBundledGlyphFonts(signal: AbortSignal, onChange: (loaded: boolean) => void) {
+export function createBundledGlyphFonts(
+  signal: AbortSignal,
+  onChange: (loaded: boolean) => void,
+) {
   const faces: BundledGlyphFaces = {};
   const pending = new Set<KatagamiFamilyId>();
   const failed = new Set<KatagamiFamilyId>();
@@ -13,11 +18,15 @@ export function createBundledGlyphFonts(signal: AbortSignal, onChange: (loaded: 
     pending.add(family);
     failed.delete(family);
     try {
-      const file = family.slice('katagami-'.length);
+      const file = family.slice("katagami-".length);
       const [module, response] = await Promise.all([
-        import('./core/glyph-run'), fetch(`${import.meta.env.BASE_URL}fonts/pigment-${file}-latin.woff2`, { signal }),
+        import("./core/glyph-run"),
+        fetch(`${import.meta.env.BASE_URL}fonts/pigment-${file}-latin.woff2`, {
+          signal,
+        }),
       ]);
-      if (!response.ok) throw new Error(`Font request failed (${response.status})`);
+      if (!response.ok)
+        throw new Error(`Font request failed (${response.status})`);
       const face = await module.loadGlyphFace(await response.arrayBuffer());
       if (!signal.aborted) faces[family] = face;
     } catch (error) {

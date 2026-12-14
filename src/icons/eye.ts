@@ -1,9 +1,10 @@
-import { circle, cubic, move, strokeIcon } from './path-helpers.ts';
+import { circle, cubic, move, strokeIcon } from "./path-helpers.ts";
 
 /** Lucide eye (ISC): https://lucide.dev/icons/eye. See LICENSE. */
 export const eyeGraphic = strokeIcon(
   [
-    move(2.062, 12.348), cubic(1.97865938, 12.12348455, 1.97865938, 11.87651545, 2.062, 11.652),
+    move(2.062, 12.348),
+    cubic(1.97865938, 12.12348455, 1.97865938, 11.87651545, 2.062, 11.652),
     cubic(3.72202302, 7.62690779, 7.64603127, 5.00061635, 12, 5.00061635),
     cubic(16.35396873, 5.00061635, 20.27797698, 7.62690779, 21.938, 11.652),
     cubic(22.02134062, 11.87651545, 22.02134062, 12.12348455, 21.938, 12.348),

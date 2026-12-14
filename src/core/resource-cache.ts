@@ -8,7 +8,8 @@ type Entry<T> = {
 };
 
 function checkBytes(value: number, label: string): void {
-  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(`${label} must be a nonnegative safe integer.`);
+  if (!Number.isSafeInteger(value) || value < 0)
+    throw new RangeError(`${label} must be a nonnegative safe integer.`);
 }
 
 /**
@@ -34,18 +35,26 @@ export class ResourceCache<T> {
   #evictions = 0;
 
   constructor(budgetBytes: number, release: (value: T, key: string) => void) {
-    checkBytes(budgetBytes, 'Resource cache budget');
+    checkBytes(budgetBytes, "Resource cache budget");
     this.budgetBytes = budgetBytes;
     this.#release = release;
   }
 
-  get size(): number { return this.#entries.size; }
+  get size(): number {
+    return this.#entries.size;
+  }
   /** Owned resource bytes, excluding metadata/key accounting. */
-  get payloadBytes(): number { return this.#payloadBytes; }
+  get payloadBytes(): number {
+    return this.#payloadBytes;
+  }
   /** Total retention charge; always <= budgetBytes. */
-  get accountedBytes(): number { return this.#accountedBytes; }
+  get accountedBytes(): number {
+    return this.#accountedBytes;
+  }
   /** Pressure-driven evictions only; explicit delete and clear do not count. */
-  get evictions(): number { return this.#evictions; }
+  get evictions(): number {
+    return this.#evictions;
+  }
 
   /** Read and mark an entry most recently used. */
   get(key: string): T | undefined {
@@ -57,7 +66,9 @@ export class ResourceCache<T> {
   }
 
   /** Read without affecting eviction order. */
-  peek(key: string): T | undefined { return this.#entries.get(key)?.value; }
+  peek(key: string): T | undefined {
+    return this.#entries.get(key)?.value;
+  }
 
   /** Live entries in least- to most-recently-used order, without touching them. */
   *entries(): IterableIterator<[string, T]> {
@@ -68,7 +79,8 @@ export class ResourceCache<T> {
   setProtected(keys: Iterable<string>): void {
     const protectedKeys = new Set<string>();
     for (const key of keys) {
-      if (typeof key !== 'string') throw new TypeError('Resource cache keys must be strings.');
+      if (typeof key !== "string")
+        throw new TypeError("Resource cache keys must be strings.");
       protectedKeys.add(key);
     }
     this.#protected = protectedKeys;
@@ -81,12 +93,16 @@ export class ResourceCache<T> {
    * A different value at an existing key returns false; delete explicitly to replace.
    */
   retain(key: string, value: T, payloadBytes: number): boolean {
-    if (typeof key !== 'string') throw new TypeError('Resource cache keys must be strings.');
-    checkBytes(payloadBytes, 'Resource payload size');
+    if (typeof key !== "string")
+      throw new TypeError("Resource cache keys must be strings.");
+    checkBytes(payloadBytes, "Resource payload size");
     const existing = this.#entries.get(key);
     if (existing) {
       if (existing.value !== value) return false;
-      if (existing.payloadBytes !== payloadBytes) throw new RangeError('An owned resource cannot change its declared payload size.');
+      if (existing.payloadBytes !== payloadBytes)
+        throw new RangeError(
+          "An owned resource cannot change its declared payload size.",
+        );
       this.get(key);
       return true;
     }
@@ -151,10 +167,17 @@ export class ResourceCache<T> {
     // A throwing callback propagates AFTER the operation has committed.
     const errors: unknown[] = [];
     for (const [key, entry] of entries) {
-      try { this.#release(entry.value, key); }
-      catch (error) { errors.push(error); }
+      try {
+        this.#release(entry.value, key);
+      } catch (error) {
+        errors.push(error);
+      }
     }
     if (errors.length === 1) throw errors[0];
-    if (errors.length > 1) throw new AggregateError(errors, 'Resource cache release callbacks failed.');
+    if (errors.length > 1)
+      throw new AggregateError(
+        errors,
+        "Resource cache release callbacks failed.",
+      );
   }
 }

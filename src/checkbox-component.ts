@@ -7,8 +7,16 @@ export type CheckboxComponentProps = {
   disabled?: boolean;
 };
 
-export function validateCheckboxComponentProps(props: CheckboxComponentProps): void {
-  if (!props.label.trim() || props.label.length > CHECKBOX_LABEL_LIMIT || /[\r\n]/.test(props.label)) {
-    throw new Error(`The Checkbox label must be between 1 and ${CHECKBOX_LABEL_LIMIT} characters on one line.`);
+export function validateCheckboxComponentProps(
+  props: CheckboxComponentProps,
+): void {
+  if (
+    !props.label.trim() ||
+    props.label.length > CHECKBOX_LABEL_LIMIT ||
+    /[\r\n]/.test(props.label)
+  ) {
+    throw new Error(
+      `The Checkbox label must be between 1 and ${CHECKBOX_LABEL_LIMIT} characters on one line.`,
+    );
   }
 }

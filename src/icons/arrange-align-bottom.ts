@@ -1,4 +1,4 @@
-import { line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 export const alignBottomGraphic = strokeIcon(
   [move(3, 21), line(21, 21)],

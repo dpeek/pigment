@@ -1,4 +1,4 @@
-import { line, move, roundedRect, strokeIcon } from './path-helpers.ts';
+import { line, move, roundedRect, strokeIcon } from "./path-helpers.ts";
 
 export const strokeWidthGraphic = strokeIcon(
   [move(3.25, 3), line(20.75, 3)],

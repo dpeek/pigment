@@ -1,12 +1,17 @@
-import { sameColor, type Color } from '../core/color.ts';
-import type { ColorTransition, Motion } from '../core/motion.ts';
+import { sameColor, type Color } from "../core/color.ts";
+import type { ColorTransition, Motion } from "../core/motion.ts";
 
 const hoverAndReleaseMs = 110;
 const pressMs = 60;
 
-type InteractionTone = 'surface' | 'hover' | 'pressed' | 'accent' | 'disabled';
-type InteractionFill = { tone: InteractionTone; target: Color; transition?: ColorTransition };
-const interactive = (tone: InteractionTone) => tone !== 'accent' && tone !== 'disabled';
+type InteractionTone = "surface" | "hover" | "pressed" | "accent" | "disabled";
+type InteractionFill = {
+  tone: InteractionTone;
+  target: Color;
+  transition?: ColorTransition;
+};
+const interactive = (tone: InteractionTone) =>
+  tone !== "accent" && tone !== "disabled";
 
 /** Each live group owns its fills. Static comparison cells use the painter directly. */
 export function createInteractionFills(motion?: Motion) {
@@ -21,9 +26,17 @@ export function createInteractionFills(motion?: Motion) {
       }
       if (previous.tone !== tone || !sameColor(previous.target, target)) {
         // Semantic and theme edits take effect in the frame that observes them.
-        if (previous.tone !== tone && interactive(previous.tone) && interactive(tone) && !motion.reducedMotion) {
+        if (
+          previous.tone !== tone &&
+          interactive(previous.tone) &&
+          interactive(tone) &&
+          !motion.reducedMotion
+        ) {
           previous.transition ??= motion.color(previous.target);
-          previous.transition.to(target, tone === 'pressed' ? pressMs : hoverAndReleaseMs);
+          previous.transition.to(
+            target,
+            tone === "pressed" ? pressMs : hoverAndReleaseMs,
+          );
         } else {
           previous.transition?.destroy();
           previous.transition = undefined;
