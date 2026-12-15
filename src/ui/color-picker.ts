@@ -3,8 +3,13 @@ import { createInteractionFills } from "./interaction-fill.ts";
 import type { Motion } from "../core/motion.ts";
 import { colorToHex, hsvToRgb, rgbToHsv } from "../core/color";
 import type { Color, Hsv } from "../core/color";
-import type { Point, Rect } from "../core/geometry";
+import type { Affine2D, Point, Rect } from "../core/geometry";
 import {
+  isGradient,
+  GRADIENT_NAMES,
+  gradientPosition,
+  gradientStops,
+  sampledStop,
   GLASS_CONTROLS,
   GLASS_SETTINGS,
   glassSettings,
@@ -12,6 +17,10 @@ import {
   IMAGE_CENTER,
 } from "../core/paint";
 import type {
+  GradientChange,
+  GradientInterpolation,
+  GradientStop,
+  GradientPaint,
   GlassPaintChange,
   GlassSetting,
   ImageFit,
@@ -21,11 +30,14 @@ import type {
   Paint,
   RectFill,
 } from "../core/paint";
-import type { TextLabel, UiOverlay, UiRect } from "../ui";
+import type { TextLabel, UiIcon, UiOverlay, UiRect } from "../ui";
+import { iconCatalog } from "../icons/index.ts";
+import type { TooltipTarget } from "./tooltip.ts";
 import {
   colorPickerPosition,
   imagePositions,
   layoutColorPicker,
+  paintModes,
   pickColorPickerPart,
 } from "./color-picker-layout";
 import type {
@@ -40,26 +52,69 @@ import { fitLabel, measureText } from "./text";
 import { invalidateAppearance } from "../app-invalidation";
 import { colorTokenIds, isColorTokenId, themeColor } from "../theme";
 import type { ColorTokenId } from "../theme";
+import {
+  dragAxis,
+  drawGradient,
+  drawPins,
+  gradientHandles,
+  nearestPin,
+  pickGradient,
+  rampPins,
+  ringPosition,
+  stopSpan,
+} from "./gradient-handles.ts";
+import type { GradientHandles, GradientHandle } from "./gradient-handles.ts";
+
+import { snapStop } from "./gradient-snapping.ts";
 
 type Slider = "h" | "s" | "v" | "a";
-type Press = { pointerId: number; part: ColorPickerPart };
+type Press = {
+  pointerId: number;
+  part: ColorPickerPart;
+  drag?: {
+    from: Point;
+    paint: GradientPaint;
+    handle: Exclude<GradientHandle, "ring">;
+    handles?: GradientHandles;
+    offset: number;
+    point?: Point;
+    guides: UiRect[];
+    snapped?: boolean;
+    angle?: number;
+  };
+};
 const MODES = {
   solid: "solid",
   linear: "linear-gradient",
+  radial: "radial-gradient",
+  angular: "angular-gradient",
+  diamond: "diamond-gradient",
   glass: "liquid-glass",
   image: "image",
 } as const;
-type Mode = keyof typeof MODES;
-type Choice = Mode | "replace" | "start" | "end" | ImagePlacementPart;
+type Mode = (typeof paintModes)[number];
+type Choice =
+  | GradientInterpolation
+  | "add"
+  | "remove"
+  | Mode
+  | "replace"
+  | "start"
+  | "end"
+  | ImagePlacementPart;
 const MODE_LABELS: Record<Mode, string> = {
   solid: "Solid",
-  linear: "Linear",
-  glass: "Glass",
+  linear: GRADIENT_NAMES[MODES.linear] + " gradient",
+  radial: GRADIENT_NAMES[MODES.radial] + " gradient",
+  angular: GRADIENT_NAMES[MODES.angular] + " gradient",
+  diamond: GRADIENT_NAMES[MODES.diamond] + " gradient",
+  glass: "Liquid glass",
   image: "Image",
 };
 export type PaintPickerChange =
   | { kind: "paintMode"; mode: Paint["type"] }
-  | { kind: "color"; stop: 0 | 1; color: Color }
+  | GradientChange
+  | { kind: "color"; stop: number; color: Color }
   | GlassPaintChange;
 export type ImagePlacementChange =
   | { kind: "imageFit"; fit: ImageFit }
@@ -162,7 +217,10 @@ export function createPaintPicker(
   let title = "Paint";
   let shapeBounds: ShapeBounds | undefined;
   let paint: RectFill = { type: "solid", color: WHITE };
-  let activeStop: 0 | 1 = 0;
+  let activeStop = 0;
+  let snapEnabled = true;
+  let gradientTransform: Affine2D | undefined;
+  let covered: ((point: Point) => boolean) | undefined;
   let hsv: Hsv = { h: 0, s: 1, v: 1 };
   let alpha = 1;
   let pressed: Press | undefined;
@@ -219,14 +277,52 @@ export function createPaintPicker(
 
   function loadColor(): void {
     if (paint.type === "image") return;
-    const color =
-      paint.type === "linear-gradient" ? paint.colors[activeStop] : paint.color;
+    const color = isGradient(paint)
+      ? gradientStops(paint)[activeStop].color
+      : paint.color;
     hsv = rgbToHsv(color);
     alpha = color.a;
     updateSliders();
   }
 
+  const positionInput = document.createElement("input");
+  positionInput.type = "range";
+  positionInput.id = choicePrefix + "-position";
+  positionInput.min = "0";
+  positionInput.max = "100";
+  positionInput.step = "0.1";
+  positionInput.setAttribute("aria-label", "Stop position in percent");
+  positionInput.addEventListener(
+    "input",
+    () => moveStop(Number(positionInput.value) / 100),
+    { signal: events.signal },
+  );
+  positionInput.addEventListener(
+    "focus",
+    () => {
+      focused = "position";
+    },
+    { signal: events.signal },
+  );
+  positionInput.addEventListener(
+    "blur",
+    () => {
+      if (focused === "position") focused = undefined;
+    },
+    { signal: events.signal },
+  );
+
   function updateChoices(): void {
+    const stops = isGradient(paint) ? gradientStops(paint) : undefined;
+    positionInput.hidden = !stops;
+    positionInput.disabled = !opened || !stops;
+    if (stops) {
+      positionInput.value = String(stops[activeStop].offset * 100);
+      positionInput.setAttribute(
+        "aria-valuetext",
+        `Stop ${activeStop + 1} of ${stops.length}, ${Number((stops[activeStop].offset * 100).toFixed(1))} percent`,
+      );
+    }
     const image = allowImage && paint.type === "image" ? paint : undefined;
     const glass =
       allowGlassControls && paint.type === "liquid-glass" ? paint : undefined;
@@ -238,6 +334,15 @@ export function createPaintPicker(
         isSelectedPlacement(image, { kind: "imagePosition", position }),
       )?.part;
     for (const [key, button] of choices) {
+      if (key === "srgb" || key === "oklab") {
+        button.hidden = solidOnly || !stops;
+        button.disabled = !opened || button.hidden;
+        button.setAttribute(
+          "aria-pressed",
+          String(isGradient(paint) && key === (paint.interpolation ?? "srgb")),
+        );
+        continue;
+      }
       if (isPlacement(key)) {
         button.hidden = !image;
         button.disabled = !opened || button.hidden;
@@ -252,20 +357,25 @@ export function createPaintPicker(
       }
       const visible =
         !solidOnly &&
-        (key === "start" || key === "end"
-          ? paint.type === "linear-gradient"
+        (key === "start" || key === "end" || key === "add" || key === "remove"
+          ? !!stops
           : key === "replace"
             ? allowImage && paint.type === "image"
             : key !== "image" || allowImage);
       button.hidden = !visible;
       if (!visible) fills.clear(key);
       button.disabled = !opened || !visible;
-      if (key === "replace") continue;
-      const active =
-        key === "start" || key === "end"
-          ? paint.type === "linear-gradient" &&
-            activeStop === (key === "start" ? 0 : 1)
-          : MODES[key] === paint.type;
+      if (key === "remove" && stops && stops.length <= 2)
+        button.disabled = true;
+      if (
+        key === "replace" ||
+        key === "add" ||
+        key === "remove" ||
+        key === "start" ||
+        key === "end"
+      )
+        continue;
+      const active = MODES[key] === paint.type;
       button.setAttribute("aria-pressed", String(active));
     }
     for (const element of [...sliders.values(), ...swatches.values()]) {
@@ -299,7 +409,7 @@ export function createPaintPicker(
     updateSliders();
     const next = options.change({
       kind: "color",
-      stop: paint.type !== "linear-gradient" ? 0 : activeStop,
+      stop: !isGradient(paint) ? 0 : activeStop,
       color: currentColor(),
     });
     if (!opened) return;
@@ -319,6 +429,19 @@ export function createPaintPicker(
   function activateChoice(choice: Choice): void {
     if (!opened || solidOnly) return;
     imageError.textContent = "";
+    if (choice === "srgb" || choice === "oklab") {
+      if (!isGradient(paint) || (paint.interpolation ?? "srgb") === choice)
+        return;
+      const next = options.change({
+        kind: "gradientInterpolation",
+        interpolation: choice,
+      });
+      if (opened) {
+        paint = next;
+        updateChoices();
+      }
+      return;
+    }
     if (isPlacement(choice)) {
       if (paint.type !== "image" || !options.changeImagePlacement) return;
       const change = placementChoices.get(choice)!;
@@ -338,16 +461,49 @@ export function createPaintPicker(
       options.chooseImage();
       return;
     }
-    if (choice === "start" || choice === "end") {
-      if (paint.type !== "linear-gradient") return;
-      activeStop = choice === "start" ? 0 : 1;
+    if (
+      choice === "add" ||
+      choice === "remove" ||
+      choice === "start" ||
+      choice === "end"
+    ) {
+      if (!isGradient(paint)) return;
+      const stops = gradientStops(paint);
+      if (choice === "add") {
+        const offsets = [0, ...stops.map((s) => s.offset), 1];
+        let gap = 0,
+          offset = 0;
+        for (let i = 1; i < offsets.length; i++) {
+          const width = offsets[i] - offsets[i - 1];
+          if (width > gap) {
+            gap = width;
+            offset = offsets[i - 1] + width / 2;
+          }
+        }
+        insertStop(offset);
+        return;
+      }
+      if (choice === "remove") {
+        if (stops.length > 2)
+          changeStops(
+            stops.filter((_, i) => i !== activeStop),
+            Math.max(0, activeStop - 1),
+          );
+        return;
+      }
+      activeStop =
+        (activeStop + stops.length + (choice === "start" ? -1 : 1)) %
+        stops.length;
     } else {
       const mode = MODES[choice];
       if (paint.type === mode) return;
       const next = options.change({ kind: "paintMode", mode });
       if (!opened) return;
+      activeStop =
+        isGradient(paint) && isGradient(next)
+          ? Math.min(activeStop, gradientStops(next).length - 1)
+          : 0;
       paint = next;
-      activeStop = 0;
     }
     loadColor();
     updateChoices();
@@ -357,7 +513,7 @@ export function createPaintPicker(
     if (!opened || paint.type === "image") return;
     const next = options.change({
       kind: "color",
-      stop: paint.type !== "linear-gradient" ? 0 : activeStop,
+      stop: !isGradient(paint) ? 0 : activeStop,
       color: { ...themeColor(token) },
     });
     if (!opened) return;
@@ -389,6 +545,7 @@ export function createPaintPicker(
     for (const button of choices.values()) button.disabled = true;
     for (const button of swatches.values()) button.disabled = true;
     doneButton.disabled = true;
+    positionInput.disabled = true;
   }
 
   function requestClose(commit: boolean): void {
@@ -427,16 +584,21 @@ export function createPaintPicker(
     return button;
   }
   if (!options.solidOnly) {
-    for (const [key, label] of [
-      ["solid", "Solid paint"],
-      ["linear", "Linear gradient paint"],
-      ["glass", "Liquid glass paint"],
-      ["image", "Image paint"],
-      ["start", "Start stop (0%)"],
-      ["end", "End stop (100%)"],
-    ] as const) {
-      if (key !== "image" || options.chooseImage) addChoice(key, label);
+    for (const key of paintModes) {
+      if (key !== "image" || options.chooseImage)
+        addChoice(key, MODE_LABELS[key] + " paint");
     }
+    for (const [key, label] of [
+      ["srgb", "sRGB interpolation"],
+      ["oklab", "Perceptual interpolation (OKLab)"],
+      ["start", "Previous gradient stop"],
+      ["end", "Next gradient stop"],
+      ["remove", "Remove stop"],
+      ["add", "Add stop"],
+    ] as const) {
+      addChoice(key, label);
+    }
+    semantic.append(positionInput);
     for (const property of GLASS_SETTINGS) {
       const input = document.createElement("input");
       input.type = "range";
@@ -608,6 +770,15 @@ export function createPaintPicker(
     "keydown",
     (event) => {
       if (!opened || event.isComposing) return;
+      if (
+        isGradient(paint) &&
+        (event.key === "Delete" || event.key === "Backspace")
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        activateChoice("remove");
+        return;
+      }
       const undo =
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
@@ -645,7 +816,149 @@ export function createPaintPicker(
     };
   }
 
-  function apply(part: ColorPickerPart, point: Point): void {
+  function canvasHandles() {
+    if (opened && isGradient(paint) && gradientTransform)
+      return gradientHandles(paint, gradientTransform);
+  }
+
+  function canvasHit(point: Point) {
+    const handles = canvasHandles();
+    if (!handles) return;
+    const handle = pickGradient(handles, point, activeStop);
+    if (handle !== undefined && !covered?.(point)) return { handle, handles };
+  }
+
+  function changeStops(stops: readonly GradientStop[], index: number) {
+    const next = options.change({ kind: "gradientStops", stops });
+    if (!opened || !isGradient(next)) return;
+    paint = next;
+    activeStop = Math.min(index, gradientStops(next).length - 1);
+    loadColor();
+    updateChoices();
+  }
+
+  function insertStop(offset: number) {
+    if (!isGradient(paint)) return;
+    const stops = gradientStops(paint);
+    const stop = sampledStop(stops, offset, paint.interpolation);
+    const next = [...stops, stop].sort((a, b) => a.offset - b.offset);
+    changeStops(next, next.indexOf(stop));
+  }
+
+  function moveStop(
+    offset: number,
+    original?: readonly GradientStop[],
+    index = activeStop,
+  ) {
+    if (!opened || !isGradient(paint)) return;
+    const stops = gradientStops(paint);
+    const clamped = Math.max(0, Math.min(1, offset));
+    if (stops[activeStop].offset === clamped) return;
+    // Stable ties must follow the order at pointerdown, even if Alt took
+    // the moving pin past its neighbor before it snapped back.
+    const next = [...(original ?? stops)];
+    const moved = { ...next[index], offset: clamped };
+    next[index] = moved;
+    next.sort((a, b) => a.offset - b.offset);
+    changeStops(next, next.indexOf(moved));
+  }
+
+  function beginGradient(
+    press: Press,
+    point: Point,
+    hit: ReturnType<typeof canvasHit>,
+  ) {
+    if (!isGradient(paint)) return;
+    const bounds = layout().gradient!;
+    if (!hit && press.part === "gradient") {
+      const index = nearestPin(
+        rampPins(bounds, gradientStops(paint)),
+        point,
+        activeStop,
+      );
+      if (index === undefined) insertStop(colorPickerPosition(bounds, point).x);
+      else activeStop = index;
+    }
+    if (hit?.handle === "ring") insertStop(ringPosition(hit.handles, point));
+    const handle = hit && hit.handle !== "ring" ? hit.handle : activeStop;
+    if (typeof handle === "number") {
+      activeStop = handle;
+      loadColor();
+      updateChoices();
+    }
+    press.drag = {
+      from: point,
+      handle,
+      handles: hit?.handles,
+      paint,
+      offset: gradientStops(paint)[activeStop].offset,
+      guides: [],
+      angle: hit?.handles.ringInverse
+        ? ringPosition(hit.handles, point)
+        : undefined,
+    };
+  }
+
+  function apply(
+    part: ColorPickerPart,
+    point: Point,
+    event: Pick<MouseEvent, "altKey" | "shiftKey">,
+  ): void {
+    const drag = pressed?.drag;
+    if (drag) {
+      const { from, handle, handles, offset } = drag;
+      const dx = point.x - from.x,
+        dy = point.y - from.y;
+      if (!drag.point && Math.hypot(dx, dy) < 2) return;
+      drag.point = point;
+      drag.guides = [];
+      const enabled = snapEnabled && !event.altKey;
+      if (typeof handle !== "number") {
+        if (!handles) return;
+        const change = dragAxis(drag.paint, handles, handle, from, point, {
+          enabled,
+          shift: event.shiftKey,
+          guides: drag.guides,
+          bounds: shapeBounds ?? {
+            width: surface.clientWidth,
+            height: surface.clientHeight,
+          },
+        });
+        const next = options.change(change);
+        if (opened) paint = next;
+        return;
+      }
+      let raw: number, span: number;
+      if (handles && drag.angle !== undefined) {
+        // Keep the unwrapped angle independent of the displayed snap position.
+        const angle = ringPosition(handles, point);
+        const delta = angle - drag.angle;
+        drag.offset = Math.max(
+          0,
+          Math.min(1, drag.offset + delta - Math.round(delta)),
+        );
+        drag.angle = angle;
+        raw = drag.offset;
+        span = stopSpan(handles, raw);
+      } else if (handles) {
+        const x = handles.end.x - handles.start.x,
+          y = handles.end.y - handles.start.y;
+        if (!x && !y) return;
+        raw = offset + (dx * x + dy * y) / (x * x + y * y);
+        span = Math.hypot(x, y);
+      } else {
+        span = Math.max(1, layout().gradient!.width);
+        raw = offset + dx / span;
+      }
+      const original = gradientStops(drag.paint);
+      const target =
+        enabled && part !== "position"
+          ? snapStop(raw, span, original, handle)
+          : undefined;
+      drag.snapped = target !== undefined;
+      moveStop(target ?? raw, original, handle);
+      return;
+    }
     if (paint.type === "liquid-glass") {
       const slider = layout().glassControls?.find(
         (slider) => slider.part === part,
@@ -671,7 +984,41 @@ export function createPaintPicker(
     preview();
   }
 
+  // Re-evaluate from the original press even when the pointer stays still.
+  function updateModifiers(event: KeyboardEvent) {
+    if (!pressed?.drag?.point || (event.key !== "Shift" && event.key !== "Alt"))
+      return;
+    apply(pressed.part, pressed.drag.point, event);
+    invalidateAppearance();
+  }
+  window.addEventListener("keydown", updateModifiers, {
+    signal: events.signal,
+  });
+  window.addEventListener("keyup", updateModifiers, { signal: events.signal });
+
   return {
+    setGradientTransform(
+      transform: Affine2D,
+      occluded: (point: Point) => boolean,
+      snapping: boolean,
+    ) {
+      gradientTransform = transform;
+      snapEnabled = snapping;
+      covered = occluded;
+    },
+    get gradientOverlay(): UiRect[] {
+      const handles = canvasHandles();
+      return handles && isGradient(paint)
+        ? drawGradient(
+            handles,
+            gradientStops(paint),
+            activeStop,
+            pressed?.drag?.guides,
+            pressed?.drag?.snapped,
+          )
+        : [];
+    },
+    hitGradient: (point: Point) => !!canvasHit(point),
     get isOpen() {
       return opened;
     },
@@ -705,8 +1052,8 @@ export function createPaintPicker(
           ? {
               type: "solid",
               color: {
-                ...(nextPaint.type === "linear-gradient"
-                  ? nextPaint.colors[0]
+                ...(isGradient(nextPaint)
+                  ? gradientStops(nextPaint)[0].color
                   : nextPaint.color),
               },
             }
@@ -721,14 +1068,7 @@ export function createPaintPicker(
       doneButton.disabled = false;
       loadColor();
       updateChoices();
-      const modeChoice =
-        paint.type === "image"
-          ? "image"
-          : paint.type === "solid"
-            ? "solid"
-            : paint.type === "liquid-glass"
-              ? "glass"
-              : "linear";
+      const modeChoice = paintModes.find((key) => MODES[key] === paint.type)!;
       (solidOnly ? sliders.get("h") : choices.get(modeChoice))!.focus({
         preventScroll: true,
       });
@@ -765,41 +1105,67 @@ export function createPaintPicker(
       }
       const point = pointFromEvent(event);
       hovered = pickColorPickerPart(layout(), point);
+      const hit =
+        hovered === undefined && !pressed ? canvasHit(point) : undefined;
+      if (hit) hovered = "gradient";
       const inside = hovered !== undefined;
       const part = pressed?.part ?? hovered;
       const opticalSlider = opticalSliders.get(part as GlassSetting);
       if (inside || pressed)
         surface.style.cursor =
-          part === "sv"
-            ? "crosshair"
-            : part === "hue" || part === "alpha" || opticalSlider
+          part === "gradient"
+            ? pressed
+              ? "grabbing"
+              : hit
+                ? "grab"
+                : "crosshair"
+            : part === "position"
               ? "ew-resize"
-              : swatchToken(hovered) ||
-                  choices.has(hovered as Choice) ||
-                  hovered === "done"
-                ? "pointer"
-                : "default";
+              : part === "sv"
+                ? "crosshair"
+                : part === "hue" || part === "alpha" || opticalSlider
+                  ? "ew-resize"
+                  : swatchToken(hovered) ||
+                      choices.has(hovered as Choice) ||
+                      hovered === "done"
+                    ? "pointer"
+                    : "default";
       if (event.type === "pointerdown") {
         if (!inside) return false;
         if (event.isPrimary && event.button === 0) {
           event.preventDefault();
-          (opticalSlider ?? surface).focus({ preventScroll: true });
+          (part === "position"
+            ? positionInput
+            : (opticalSlider ?? surface)
+          ).focus({ preventScroll: true });
           pressed = { pointerId: event.pointerId, part: hovered! };
           surface.setPointerCapture(event.pointerId);
-          apply(pressed.part, point);
+          if (part === "gradient" || part === "position")
+            beginGradient(pressed, point, hit);
+          else apply(pressed.part, point, event);
         }
         return true;
       }
       if (pressed && event.type === "pointermove") {
         if ((event.buttons & 1) === 0) release();
-        else apply(pressed.part, point);
+        else apply(pressed.part, point, event);
         return true;
       }
       if (pressed && event.type === "pointerup") {
         const part = pressed.part;
         // Releasing capture can synchronously deliver lostpointercapture with other coordinates.
         const shouldActivate = part === hovered;
-        apply(part, point);
+        const drag = pressed.drag;
+        apply(part, point, event);
+        if (
+          drag?.handle === "axis" &&
+          drag.handles &&
+          drag.paint.type !== "angular-gradient" &&
+          !drag.point
+        )
+          insertStop(
+            gradientPosition(drag.from, drag.handles.start, drag.handles.end),
+          );
         release();
         if (shouldActivate && part === "done") requestClose(true);
         else if (shouldActivate && choices.has(part as Choice))
@@ -818,7 +1184,13 @@ export function createPaintPicker(
       const font = fontForRole("body", fontSize);
       const labels: TextLabel[] = [
         {
-          text: title,
+          text: fitLabel(
+            title,
+            (current.srgb?.x ?? current.header.x + current.header.width) -
+              current.header.x -
+              4,
+            fontForRole("title", fontSize, 500),
+          ),
           font: fontForRole("title", fontSize, 500),
           x: current.header.x,
           y: current.header.y + current.header.height / 2,
@@ -829,7 +1201,9 @@ export function createPaintPicker(
       const pureHue = hsvToRgb({ h: hsv.h, s: 1, v: 1 });
       const color = currentColor();
 
-      for (const part of ["solid", "linear", "glass", "image"] as const) {
+      const icons: UiIcon[] = [];
+      const tooltipTargets: TooltipTarget[] = [];
+      for (const part of paintModes) {
         const bounds = current[part];
         if (!bounds) continue;
         const selected = paint.type === MODES[part];
@@ -840,15 +1214,23 @@ export function createPaintPicker(
           cornerRadius: 4,
           fill: { type: "solid", color: controlFill(part, selected) },
         });
-        if (bounds.width >= 36)
-          labels.push({
-            text: MODE_LABELS[part],
-            font,
-            x: bounds.x + bounds.width / 2,
-            y: bounds.y + bounds.height / 2,
-            align: "center",
-            color: themeColor("text"),
-          });
+        const size = Math.min(16, bounds.width * 0.8, bounds.height * 0.8);
+        if (size <= 0) continue;
+        icons.push({
+          source: iconCatalog[MODES[part]],
+          x: bounds.x + (bounds.width - size) / 2,
+          y: bounds.y + (bounds.height - size) / 2,
+          width: size,
+          height: size,
+          color: themeColor("text"),
+        });
+        tooltipTargets.push({
+          id: choices.get(part)!.id,
+          label: MODE_LABELS[part],
+          anchor: bounds,
+          hovered: hovered === part,
+          focused: focused === part,
+        });
       }
       if (paint.type === "liquid-glass" && current.glassControls) {
         const settings = currentGlassSettings(paint);
@@ -923,53 +1305,94 @@ export function createPaintPicker(
         }
       }
       if (
-        paint.type === "linear-gradient" &&
+        isGradient(paint) &&
         current.gradient &&
         current.start &&
         current.end
       ) {
-        rectangles.push(
-          paintSwatch("ui-paint-picker-gradient", current.gradient, paint, 3),
-        );
-        for (const [part, stop] of [
-          ["start", 0],
-          ["end", 1],
-        ] as const) {
+        for (const part of ["srgb", "oklab"] as const) {
           const bounds = current[part]!;
-          const selected = activeStop === stop;
+          const selected = part === (paint.interpolation ?? "srgb");
           rectangles.push({
             type: "rect",
-            id: `ui-paint-picker-${part}`,
+            id: "ui-paint-picker-" + part,
             ...bounds,
             cornerRadius: 4,
             fill: { type: "solid", color: controlFill(part, selected) },
           });
-          const inset = Math.min(5, bounds.height / 4);
-          const size = Math.max(
-            0,
-            Math.min(18, bounds.height - inset * 2, bounds.width - inset * 2),
-          );
-          const showLabel = bounds.width >= 68;
-          const swatch = {
-            x: bounds.x + (showLabel ? inset : (bounds.width - size) / 2),
-            y: bounds.y + (bounds.height - size) / 2,
-            width: size,
-            height: size,
-          };
-          rectangles.push(
-            paintSwatch(`ui-paint-picker-${part}-color`, swatch, {
-              type: "solid",
-              color: paint.colors[stop],
-            }),
-          );
-          if (showLabel)
-            labels.push({
-              text: stop === 0 ? "Start" : "End",
-              font,
-              x: swatch.x + swatch.width + 8,
-              y: bounds.y + bounds.height / 2,
-              color: themeColor("text"),
-            });
+          const labelFont = fontForRole("body", Math.min(fontSize, 11));
+          labels.push({
+            text: fitLabel(
+              part === "srgb" ? "sRGB" : "OKLab",
+              bounds.width,
+              labelFont,
+            ),
+            font: labelFont,
+            align: "center",
+            x: bounds.x + bounds.width / 2,
+            y: bounds.y + bounds.height / 2,
+            color: themeColor("text"),
+          });
+        }
+        const stops = gradientStops(paint);
+        rectangles.push(
+          paintSwatch(
+            "ui-paint-picker-gradient",
+            current.gradient,
+            {
+              type: "linear-gradient",
+              start: { x: 0, y: 0 },
+              end: { x: current.gradient.width, y: 0 },
+              interpolation: paint.interpolation,
+              stops,
+            },
+            3,
+          ),
+        );
+        rectangles.push(
+          ...drawPins(
+            "picker-stop",
+            rampPins(current.gradient, stops),
+            stops,
+            activeStop,
+            pressed?.drag?.snapped,
+          ),
+        );
+        for (const part of [
+          "start",
+          "position",
+          "end",
+          "remove",
+          "add",
+        ] as const) {
+          const bounds = current[part]!;
+          rectangles.push({
+            type: "rect",
+            id: "ui-paint-picker-" + part,
+            ...bounds,
+            cornerRadius: 4,
+            fill: { type: "solid", color: controlFill(part) },
+          });
+          const text = {
+            start: "‹",
+            position: Number((stops[activeStop].offset * 100).toFixed(1)) + "%",
+            end: "›",
+            remove: "–",
+            add: "+",
+          }[part];
+          labels.push({
+            text: fitLabel(text, bounds.width, font),
+            font:
+              part === "position"
+                ? font
+                : fontForRole("body", Math.min(18, bounds.height)),
+            align: "center",
+            x: bounds.x + bounds.width / 2,
+            y: bounds.y + bounds.height / 2,
+            color: themeColor(
+              part === "remove" && stops.length === 2 ? "text-muted" : "text",
+            ),
+          });
         }
       }
       if (current.preview && paint.type === "image") {
@@ -1254,9 +1677,17 @@ export function createPaintPicker(
               ? current.sv
               : focused === "solid" ||
                   focused === "linear" ||
+                  focused === "angular" ||
+                  focused === "radial" ||
+                  focused === "diamond" ||
                   focused === "glass" ||
                   focused === "image" ||
                   focused === "replace" ||
+                  focused === "srgb" ||
+                  focused === "oklab" ||
+                  focused === "position" ||
+                  focused === "remove" ||
+                  focused === "add" ||
                   focused === "start" ||
                   focused === "end"
                 ? current[focused]
@@ -1316,7 +1747,9 @@ export function createPaintPicker(
         rectangles: [panel],
         labels: [],
         icons: [],
-        layers: [{ rectangles, icons: [], clip: current.panel, labels }],
+        layers: [
+          { rectangles, icons, clip: current.panel, labels, tooltipTargets },
+        ],
       };
     },
     destroy(): void {

@@ -1,6 +1,6 @@
 import type { Color } from "../core/color";
 import type { Rect } from "../core/geometry";
-import type { RectFill } from "../core/paint";
+import { isGradient, type RectFill } from "../core/paint";
 import type { UiRect } from "../ui";
 
 export function paintSwatch(
@@ -32,9 +32,18 @@ export function paintSwatch(
             },
           ],
         }
-      : paint.type === "linear-gradient"
-        ? { ...paint, start: { x: 0, y: 0 }, end: { x: bounds.width, y: 0 } }
-        : paint;
+      : !isGradient(paint)
+        ? paint
+        : paint.type === "linear-gradient"
+          ? { ...paint, start: { x: 0, y: 0 }, end: { x: bounds.width, y: 0 } }
+          : {
+              type: paint.type,
+              interpolation: paint.interpolation,
+              stops: paint.stops,
+              start: { x: bounds.width / 2, y: bounds.height / 2 },
+              end: { x: bounds.width, y: bounds.height / 2 },
+              secondary: { x: bounds.width / 2, y: bounds.height },
+            };
   return {
     type: "rect",
     id,

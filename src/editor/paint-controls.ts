@@ -3,7 +3,12 @@ import { createInteractionFills } from "../ui/interaction-fill.ts";
 import type { Motion } from "../core/motion.ts";
 import { colorToHex } from "../core/color";
 import type { Point, Rect } from "../core/geometry";
-import type { Paint, RectFill } from "../core/paint";
+import {
+  isGradient,
+  GRADIENT_NAMES,
+  type Paint,
+  type RectFill,
+} from "../core/paint";
 import type { IconId } from "../icons/index.ts";
 import type { Scene, SceneNode } from "../scene";
 import { DEFAULT_DROP_SHADOW, isBoxNode } from "../scene";
@@ -319,12 +324,11 @@ export function createPaintControls(
     paint: RectFill,
     enabled: boolean,
   ): void {
-    const paintName =
-      paint.type === "linear-gradient"
-        ? "linear gradient"
-        : paint.type === "liquid-glass"
-          ? "liquid glass"
-          : paint.type;
+    const paintName = isGradient(paint)
+      ? GRADIENT_NAMES[paint.type].toLowerCase() + " gradient"
+      : paint.type === "liquid-glass"
+        ? "liquid glass"
+        : paint.type;
     buttons.push({
       id: `editor-${target}-paint`,
       target,
@@ -481,6 +485,9 @@ export function createPaintControls(
       surface.releasePointerCapture(previous.pointerId);
   }
 
+  function hitGradient(point: Point) {
+    return !containsFieldPoint(panel, point) && picker.hitGradient(point);
+  }
   window.addEventListener(
     "pointerdown",
     (event) => {
@@ -494,6 +501,7 @@ export function createPaintControls(
       const opener = buttons.find((button) => button.id === popup?.buttonId);
       if (
         !picker.hit(point) &&
+        !hitGradient(point) &&
         !(opener && containsFieldPoint(opener.bounds, point))
       )
         closePicker(true);
@@ -530,7 +538,11 @@ export function createPaintControls(
     get popupLayers() {
       return picker.isOpen ? uiLayers(picker.overlay) : [];
     },
-    hitPopup: (point: Point) => picker.hit(point),
+    setGradientTransform: picker.setGradientTransform,
+    get gradientOverlay() {
+      return picker.gradientOverlay;
+    },
+    hitPopup: (point: Point) => picker.hit(point) || hitGradient(point),
     closePicker,
     finish(): void {
       release();
@@ -676,7 +688,7 @@ export function createPaintControls(
         return true;
       }
       const point = pointFromEvent(event);
-      if (!pressed && picker.hit(point)) {
+      if (!pressed && (picker.hit(point) || hitGradient(point))) {
         hovered = undefined;
         for (const field of fields) field.clearHover();
         return picker.handlePointer(event);
@@ -811,8 +823,8 @@ export function createPaintControls(
           const text =
             paint.type === "image"
               ? "Image"
-              : paint.type === "linear-gradient"
-                ? "Linear"
+              : isGradient(paint)
+                ? GRADIENT_NAMES[paint.type]
                 : paint.type === "liquid-glass"
                   ? "Glass"
                   : button.target === "shadow" || button.target === "background"

@@ -23,14 +23,14 @@ import {
 import { boardImageIds } from "../src/board/image-assets.ts";
 import { encodeBoardScene } from "../src/board/scene.ts";
 import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
-import type { SceneNode } from "../src/scene.ts";
+import type { Scene, SceneNode } from "../src/scene.ts";
 import { agentGuide } from "./agent-guide.ts";
 import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
 const UUID =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const boardRoute = new RegExp(
-  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|assets(?:/([0-9a-f]{64}))?))?$`,
+  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
 );
 const boardsUrl = `${basePath}/api/boards`;
 const schemaUrl = `${boardsUrl}/schema`;
@@ -330,16 +330,28 @@ export class Artboard extends WsServerDurableObject<Env> {
     return json({ url: `${basePath}/b/${boardId}/${token}` });
   }
 
-  initialize(editToken: string): void {
+  async initialize(editToken: string, source?: CopySource): Promise<void> {
     if (this.ctx.storage.kv.get("editToken"))
       throw new Error("Artboard already exists.");
     const initial = createMergeableStore();
-    writeBoardStore(initial, emptyBoardScene(), 0);
+    const scene = source?.scene ?? emptyBoardScene();
+    writeBoardStore(initial, scene, 0);
     const content = initial.getMergeableContent();
-    this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.kv.put("editToken", editToken);
-      this.ctx.storage.kv.put("content", content);
-    });
+    const ids = boardImageIds(scene);
+    try {
+      const registerImages =
+        source && ids.size
+          ? await this.images.prepareCopy(source.boardKey, ids)
+          : undefined;
+      this.ctx.storage.transactionSync(() => {
+        registerImages?.();
+        this.ctx.storage.kv.put("editToken", editToken);
+        this.ctx.storage.kv.put("content", content);
+      });
+    } catch (error) {
+      if (ids.size) await this.images.discardCopy(ids);
+      throw error;
+    }
     this.live.applyMergeableChanges(content);
   }
 
@@ -368,6 +380,23 @@ export class Artboard extends WsServerDurableObject<Env> {
         if (error instanceof ImageStorageError)
           return json({ error: error.message }, error.status);
         throw error;
+      }
+    }
+    if (route === "duplicate") {
+      if (request.method !== "POST")
+        return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
+      // Freeze one committed revision before any asynchronous image transfers.
+      const { scene } = readBoardStore(this.live)!;
+      try {
+        return await createBoard(boardNamespace(this.ctx), {
+          scene,
+          boardKey: this.ctx.id.toString(),
+        });
+      } catch {
+        return json(
+          { error: "Could not duplicate the artboard. Try again." },
+          503,
+        );
       }
     }
     if (route) {
@@ -430,6 +459,7 @@ export class Artboard extends WsServerDurableObject<Env> {
         sceneUrl,
         agentGuideUrl,
         syncUrl: `${url.pathname}/sync`,
+        duplicateUrl: `${url.pathname}/duplicate`,
         assetsUrl: `${url.pathname}/assets`,
         ...(access === "edit" && {
           operationsUrl: `${url.pathname}/operations`,
@@ -579,6 +609,24 @@ export class Artboard extends WsServerDurableObject<Env> {
   }
 }
 
+type CopySource = { scene: Scene; boardKey: string };
+
+function boardNamespace(ctx: Pick<ExecutionContext, "exports">) {
+  return (ctx.exports as { Artboard: DurableObjectNamespace<Artboard> })
+    .Artboard;
+}
+
+async function createBoard(
+  boards: DurableObjectNamespace<Artboard>,
+  source?: CopySource,
+) {
+  const id = crypto.randomUUID(),
+    token = crypto.randomUUID();
+  await boards.getByName(id).initialize(token, source);
+  const url = `${basePath}/b/${id}/${token}`;
+  return json({ url }, 201, { Location: url });
+}
+
 export default {
   async fetch(
     request: Request,
@@ -597,16 +645,9 @@ export default {
         ? fetch(request)
         : new Response("Not found.", { status: 404 });
     }
-    const boards = (
-      ctx.exports as { Artboard: DurableObjectNamespace<Artboard> }
-    ).Artboard;
-    if (pathname === boardsUrl && request.method === "POST") {
-      const id = crypto.randomUUID(),
-        token = crypto.randomUUID();
-      await boards.getByName(id).initialize(token);
-      const boardUrl = `${basePath}/b/${id}/${token}`;
-      return json({ url: boardUrl }, 201, { Location: boardUrl });
-    }
+    const boards = boardNamespace(ctx);
+    if (pathname === boardsUrl && request.method === "POST")
+      return createBoard(boards);
     if (pathname === schemaUrl && request.method === "GET")
       return json(batchSchema);
     const match = boardRoute.exec(pathname);

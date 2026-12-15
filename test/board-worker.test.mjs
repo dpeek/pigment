@@ -526,6 +526,165 @@ function paddedPng(size, seed) {
   return Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]);
 }
 
+test("either link can duplicate the committed scene and only its referenced images into an independent board", async () => {
+  const config = await workerConfig();
+  const directory = await mkdtemp(join(tmpdir(), "pigment-copy-"));
+  const start = () =>
+    new Miniflare({
+      resourcePersistencePath: directory,
+      workers: [{ config, dev: {} }],
+    });
+  let runtime = start();
+  let origin = (await runtime.ready).origin;
+  const post = (path, body, type = "application/json") =>
+    fetch(origin + path, {
+      method: "POST",
+      headers: { "Content-Type": type },
+      body,
+    });
+  const get = (path) => fetch(origin + path);
+  const read = async (path) => (await get(path + "?view=scene")).json();
+  try {
+    const { url } = await (await post("/pigment/api/boards")).json();
+    const viewer = (await (await post(url + "/view-link")).json()).url;
+    const upload = async (bytes, type) =>
+      (await (await post(url + "/assets", bytes, type)).json()).assetId;
+    const photo = await upload(png, "image/png");
+    const alternate = await upload(webp, "image/webp");
+    const unused = await upload(paddedPng(256, 1), "image/png");
+    const requestId = crypto.randomUUID();
+    const fill = { type: "image", assetId: photo, fit: "contain" };
+    const operations = [
+      {
+        op: "create",
+        parentId: null,
+        node: {
+          type: "frame",
+          id: "frame",
+          x: 0,
+          y: 0,
+          width: 120,
+          height: 90,
+          fill,
+        },
+      },
+      {
+        op: "create",
+        parentId: "frame",
+        node: {
+          type: "rect",
+          id: "photo",
+          x: 20,
+          fill,
+          fillAlternate: { type: "image", assetId: alternate },
+        },
+      },
+    ];
+    const created = await post(
+      url + "/operations",
+      JSON.stringify({ requestId, operations }),
+    );
+    expect(created.status, await created.text()).toBe(200);
+    const original = await read(viewer);
+    expect(original.duplicateUrl).toBe(viewer + "/duplicate");
+    const invalid =
+      url.slice(0, url.lastIndexOf("/") + 1) + crypto.randomUUID();
+    expect((await post(invalid + "/duplicate")).status).toBe(404);
+    expect((await get(original.duplicateUrl)).status).toBe(405);
+
+    const result = await post(original.duplicateUrl);
+    expect(result.status).toBe(201);
+    const { url: copy } = await result.json();
+    expect(result.headers.get("Location")).toBe(copy);
+    expect(copy.split("/")[3]).not.toBe(url.split("/")[3]);
+    expect(copy.split("/")[4]).not.toBe(url.split("/")[4]);
+    const { url: shared } = await (await post(copy + "/view-link")).json();
+    expect(shared.split("/")[4]).not.toBe(viewer.split("/")[4]);
+    const bucket = await runtime.getR2Bucket("BOARD_IMAGES");
+    const objects = (await bucket.list()).objects;
+    expect(objects).toHaveLength(5);
+    const sourceKey = objects
+      .find(({ key }) => key.endsWith(unused))
+      .key.split("/")[0];
+    await bucket.delete(sourceKey + "/" + alternate);
+    // Missing second image must fail the whole copy and clean up its first image.
+    expect((await post(url + "/duplicate")).status).toBe(503);
+    expect((await bucket.list()).objects).toHaveLength(4);
+    await runtime.dispose();
+    runtime = start();
+    origin = (await runtime.ready).origin;
+    expect(await read(copy)).toMatchObject({
+      access: "edit",
+      revision: 0,
+      scene: original.scene,
+    });
+    expect(await read(shared)).toMatchObject({
+      access: "view",
+      revision: 0,
+      scene: original.scene,
+    });
+    for (const [id, bytes, type] of [
+      [photo, png, "image/png"],
+      [alternate, webp, "image/webp"],
+    ]) {
+      const response = await get(shared + "/assets/" + id);
+      expect(response.headers.get("Content-Type")).toBe(type);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+    }
+    expect((await get(copy + "/assets/" + unused)).status).toBe(404);
+    // Old retry receipts are local to the original. A new edit can reuse the ID.
+    const edit = JSON.stringify({
+      requestId,
+      baseRevision: 0,
+      operations: [
+        {
+          op: "set",
+          id: "photo",
+          values: { fill: { type: "image", assetId: alternate } },
+        },
+      ],
+    });
+    expect((await post(copy + "/operations", edit)).status).toBe(200);
+    expect((await read(shared)).revision).toBe(1);
+    expect(await read(viewer)).toEqual(original);
+    expect((await post(copy + "/duplicate")).status).toBe(201);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a duplicate registers image access and quota only when its scene commits", async () => {
+  const records = new Map();
+  const storage = {
+    kv: {
+      get: (key) => records.get(key),
+      put: (key, value) => records.set(key, value),
+    },
+  };
+  const bucket = {
+    async get(key) {
+      expect(key).toBe("source/photo");
+      return {
+        body: png,
+        size: png.length,
+        httpMetadata: { contentType: "image/png" },
+      };
+    },
+    async put(key, bytes) {
+      expect(key).toBe("destination/photo");
+      expect(bytes).toEqual(png);
+    },
+  };
+  const images = new BoardImageStorage(storage, bucket, "destination");
+  const commit = await images.prepareCopy("source", new Set(["photo"]));
+  expect(images.has("photo")).toBe(false);
+  expect(records.size).toBe(0);
+  commit();
+  expect(images.has("photo")).toBe(true);
+  expect(records.get("imageBytes")).toBe(png.length);
+});
+
 test("board-scoped image uploads persist in R2 and enforce access, references, and quotas", async () => {
   const config = await workerConfig();
   const directory = await mkdtemp(join(tmpdir(), "pigment-images-"));

@@ -21,7 +21,20 @@
     <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
     <div id="board-header" hidden>
       <div id="board-controls" hidden>
-        <div id="board-share" role="toolbar" aria-label="Share artboard">
+        <div id="board-share" role="toolbar" aria-label="Artboard">
+          <button
+            type="button"
+            id="artboard-home"
+            aria-haspopup="dialog"
+            aria-controls="artboards"
+            hidden
+            disabled
+          >
+            Home
+          </button>
+          <button type="button" id="new-artboard" hidden disabled>
+            New artboard
+          </button>
           <button type="button" id="copy-view-link" hidden disabled>
             Copy share link
           </button>
@@ -61,6 +74,26 @@
         >Connecting…</output
       >
     </div>
+    <dialog id="artboards" aria-labelledby="artboards-heading">
+      <header>
+        <h1 id="artboards-heading">Artboards</h1>
+        <a class="new-artboard" href="%BASE_URL%"
+          ><span aria-hidden="true">+</span>New artboard</a
+        >
+        <button
+          type="button"
+          class="close-artboards"
+          aria-label="Close artboards"
+        >
+          ×
+        </button>
+      </header>
+      <div class="board-list"></div>
+      <footer>
+        <span class="board-note" role="status"></span>
+        <button type="button" class="clear-boards">Clear history</button>
+      </footer>
+    </dialog>
     <nav id="screen-navigation" aria-label="Workspace"></nav>
     <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
       <div

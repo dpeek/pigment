@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setMaxListeners } from "node:events";
 import { createMotion } from "../src/core/motion.ts";
+import { iconCatalog } from "../src/icons/index.ts";
 import { editGlassPaint } from "../src/core/paint.ts";
 
 const { createPaintPicker } = await import("../src/ui/color-picker.ts");
@@ -426,8 +427,13 @@ test("Glass is selectable by pointer and keyboard and edits its tint as a single
   assert.equal(paint().type, "liquid-glass");
   assert.deepEqual(changes[0], { kind: "paintMode", mode: "liquid-glass" });
   assert.equal(glass.attributes.get("aria-pressed"), "true");
+  const row = picker.overlay.layers[0];
+  assert.equal(row.icons.length, 6);
+  assert.equal(row.icons[1].source, iconCatalog["liquid-glass"]);
   assert.ok(
-    picker.overlay.layers[0].labels.some((label) => label.text === "Glass"),
+    row.tooltipTargets.some(
+      (target) => target.label === "Liquid glass" && target.hovered,
+    ),
   );
   assert.ok(
     !picker.overlay.layers[0].rectangles.some(
@@ -507,7 +513,35 @@ test("an image fill previews the registered artwork, offers native replacement a
   );
   assert.equal(document.activeElement, button("image"));
   assert.equal(button("image").attributes.get("aria-pressed"), "true");
-  const rects = picker.overlay.layers[0].rectangles;
+  const {
+    icons,
+    labels,
+    tooltipTargets,
+    rectangles: rects,
+  } = picker.overlay.layers[0];
+  const sources = [
+    "solid",
+    "liquid-glass",
+    "image",
+    "linear-gradient",
+    "radial-gradient",
+    "angular-gradient",
+    "diamond-gradient",
+  ];
+  assert.deepEqual(
+    icons.map((icon) => icon.source),
+    sources.map((id) => iconCatalog[id]),
+  );
+  assert.equal(tooltipTargets.length, 7);
+  assert.equal(tooltipTargets.find((target) => target.focused).label, "Image");
+  for (const [i, { anchor, label }] of tooltipTargets.entries()) {
+    assert.equal(icons[i].x + icons[i].width / 2, anchor.x + anchor.width / 2);
+    assert.equal(
+      icons[i].y + icons[i].height / 2,
+      anchor.y + anchor.height / 2,
+    );
+    assert.ok(!labels.some((item) => item.text === label));
+  }
   assert.deepEqual(
     rects.find((rect) => rect.id === "ui-paint-picker-image-preview").fill,
     image,

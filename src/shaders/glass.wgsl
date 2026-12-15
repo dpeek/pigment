@@ -137,18 +137,18 @@ fn sampleLiquidGlass(input: VertexOutput, lens: GlassLens, tint: vec4f, settings
 
 @fragment
 fn glassFragment(input: VertexOutput) -> @location(0) vec4f {
-  var fill = sampleLinearGradient(input.paintPoint, input.gradient.xy, input.gradient.zw, input.color0, input.color1);
+  var fill = samplePaint(input.paintPoint, input.gradient, input.color0, input.color1);
   var stroke = sampleStroke(input);
   let fillLens = glassLens(input, input.fillGlass, input.fillOptics);
   let strokeLens = glassLens(input, input.strokeGlass, input.strokeOptics);
-  if (input.fillGlass.x > 0.0) { fill = sampleLiquidGlass(input, fillLens, input.color0, input.fillGlass, input.fillOptics); }
-  if (input.strokeGlass.x > 0.0) { stroke = sampleLiquidGlass(input, strokeLens, input.strokeColor0, input.strokeGlass, input.strokeOptics); }
+  if (input.fillGlass.x > 0.0) { fill = flatSample(sampleLiquidGlass(input, fillLens, input.color0, input.fillGlass, input.fillOptics)); }
+  if (input.strokeGlass.x > 0.0) { stroke = flatSample(sampleLiquidGlass(input, strokeLens, input.strokeColor0, input.strokeGlass, input.strokeOptics)); }
   return rectangleColor(input, fill, stroke);
 }
 
 @fragment
 fn imageGlassFragment(input: VertexOutput) -> @location(0) vec4f {
   let lens = glassLens(input, input.strokeGlass, input.strokeOptics);
-  let stroke = sampleLiquidGlass(input, lens, input.strokeColor0, input.strokeGlass, input.strokeOptics);
-  return rectangleColor(input, sampleImageFill(input), stroke);
+  let stroke = flatSample(sampleLiquidGlass(input, lens, input.strokeColor0, input.strokeGlass, input.strokeOptics));
+  return rectangleColor(input, flatSample(sampleImageFill(input)), stroke);
 }

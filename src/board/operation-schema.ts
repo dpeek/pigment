@@ -186,6 +186,14 @@ const componentNode = (
   );
 
 const unit: Schema = { type: "number", minimum: 0, maximum: 1 };
+const interpolation = values("srgb", "oklab");
+const stopsSchema: Schema = {
+  type: "array",
+  minItems: 2,
+  description:
+    "Stops in nondecreasing offset order. Repeated offsets create a hard edge.",
+  items: object({ offset: unit, color: ref("color") }),
+};
 const definitions: Record<string, Schema> = {
   color: object({ r: unit, g: unit, b: unit, a: unit }),
   transform: {
@@ -195,12 +203,57 @@ const definitions: Record<string, Schema> = {
   },
   point: object({ x: number, y: number }),
   solid: object({ type: values("solid"), color: ref("color") }),
-  gradient: object({
-    type: values("linear-gradient"),
-    start: ref("point"),
-    end: ref("point"),
-    colors: { type: "array", items: ref("color"), minItems: 2, maxItems: 2 },
-  }),
+  gradient: {
+    anyOf: [
+      object(
+        {
+          type: values(
+            "radial-gradient",
+            "diamond-gradient",
+            "angular-gradient",
+          ),
+          start: { ...ref("point"), description: "Center in local pixels." },
+          end: {
+            ...ref("point"),
+            description: "Primary radius endpoint and angular seam.",
+          },
+          secondary: {
+            ...ref("point"),
+            description:
+              "Second radius endpoint. Defaults to a clockwise quarter turn.",
+          },
+          stops: stopsSchema,
+          interpolation,
+        },
+        ["type", "start", "end", "stops"],
+      ),
+      object(
+        {
+          type: values("linear-gradient"),
+          start: ref("point"),
+          end: ref("point"),
+          stops: stopsSchema,
+          interpolation,
+        },
+        ["type", "start", "end", "stops"],
+      ),
+      object(
+        {
+          type: values("linear-gradient"),
+          start: ref("point"),
+          end: ref("point"),
+          interpolation,
+          colors: {
+            type: "array",
+            items: ref("color"),
+            minItems: 2,
+            maxItems: 2,
+          },
+        },
+        ["type", "start", "end", "colors"],
+      ),
+    ],
+  },
   glass: object(
     {
       type: values("liquid-glass"),
@@ -460,7 +513,12 @@ function matches(value: unknown, schema: Schema): boolean {
         Array.isArray(value) &&
         value.length >= (schema.minItems ?? 0) &&
         value.length <= (schema.maxItems ?? Infinity) &&
-        (!schema.items || value.every((item) => matches(item, schema.items!)))
+        (!schema.items ||
+          value.every((item) => matches(item, schema.items!))) &&
+        (schema !== stopsSchema ||
+          value.every(
+            (stop, i) => i === 0 || stop.offset >= value[i - 1].offset,
+          ))
       );
     case "object": {
       if (!isRecord(value)) return false;

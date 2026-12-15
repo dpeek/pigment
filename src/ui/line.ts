@@ -2,6 +2,8 @@ import type { Color } from "../core/color";
 import type { Point } from "../core/geometry";
 import type { UiRect } from "../ui";
 
+export const SNAP_COLOR = { r: 1, g: 100 / 255, b: 196 / 255, a: 1 };
+
 /** A one-pixel screen-space segment with butt caps. */
 export function lineRect(
   id: string,

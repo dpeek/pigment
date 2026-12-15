@@ -25,6 +25,15 @@ import { resetGraphic } from "./reset";
 import { rotationGraphic } from "./angle";
 import { cornerRadiusGraphic } from "./radius";
 import { strokeWidthGraphic } from "./stroke-width";
+import {
+  solidGraphic,
+  glassGraphic,
+  imageGraphic,
+  linearGradientGraphic,
+  radialGradientGraphic,
+  angularGradientGraphic,
+  diamondGradientGraphic,
+} from "./paint-modes";
 import { blurGraphic } from "./blur";
 import { checkGraphic } from "./check";
 import { squareCheckGraphic } from "./square-check";
@@ -105,6 +114,13 @@ const sources = {
   "corner-radius": path(cornerRadiusGraphic),
   "stroke-width": path(strokeWidthGraphic),
   blur: path(blurGraphic),
+  solid: path(solidGraphic),
+  "liquid-glass": path(glassGraphic),
+  image: path(imageGraphic),
+  "linear-gradient": path(linearGradientGraphic),
+  "radial-gradient": path(radialGradientGraphic),
+  "angular-gradient": path(angularGradientGraphic),
+  "diamond-gradient": path(diamondGradientGraphic),
   "line-height": path(lineHeightGraphic),
   "arrows-from-axis-vertical": path(arrowsFromAxisVerticalGraphic),
   "square-padding-horizontal": path(squarePaddingHorizontalGraphic),

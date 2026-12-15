@@ -51,7 +51,16 @@ async function boardRequest(
   return response;
 }
 
+export function isBoardHome() {
+  return (
+    location.pathname === `${basePath}/` &&
+    !location.hash &&
+    new URLSearchParams(location.search).has("home")
+  );
+}
+
 export async function openBoard(): Promise<Board | undefined> {
+  if (isBoardHome()) return;
   if (
     location.pathname === `${basePath}/` &&
     !location.hash &&
@@ -96,11 +105,19 @@ export async function openBoard(): Promise<Board | undefined> {
 
 function sameOriginUrl(value: unknown): string {
   if (typeof value !== "string" || !value)
-    throw new Error("The artboard returned an invalid view link.");
+    throw new Error("The artboard returned an invalid link.");
   const url = new URL(value, location.origin);
   if (url.origin !== location.origin)
-    throw new Error("The view link belongs to a different site.");
+    throw new Error("The artboard link belongs to a different site.");
   return url.href;
+}
+
+export async function duplicateBoard(path: string, signal?: AbortSignal) {
+  const response = await boardRequest(sameOriginUrl(path + "/duplicate"), {
+    method: "POST",
+    signal,
+  });
+  return new URL(sameOriginUrl((await response.json()).url)).pathname;
 }
 
 export async function requestViewLink(
@@ -323,6 +340,9 @@ export function connectBoard(
     once: true,
   });
   return {
+    get hasPendingChanges() {
+      return pending.length > 0;
+    },
     commit(operations: BoardOperation[]) {
       if (!operations.length) return;
       rejection = "";

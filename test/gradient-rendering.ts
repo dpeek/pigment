@@ -1,5 +1,6 @@
 import { createRenderer } from "../src/renderer";
 import type { Color } from "../src/core/color";
+import { samplePaint } from "../src/core/paint";
 import type { Paint } from "../src/core/paint";
 import type { RectNode } from "../src/scene";
 import type { UiRect } from "../src/ui";
@@ -105,6 +106,133 @@ export async function verifyGradientRendering(): Promise<void> {
       48,
       (x) => 255 - expected(x),
     );
+    // Real storage-buffer reads, including growth past the initial allocation,
+    // distinct fill/stroke ranges, hard edges, and a translucent middle stop.
+    const multi: Paint = {
+      type: "linear-gradient",
+      start: { x: 0, y: 0 },
+      end: { x: 320, y: 0 },
+      stops: [
+        { offset: 0.1, color: gray(40) },
+        { offset: 0.3, color: gray(120, 0.5) },
+        { offset: 0.5, color: gray(60) },
+        { offset: 0.5, color: gray(190) },
+        { offset: 0.9, color: gray(80) },
+      ],
+    };
+    const stripe: Paint = {
+      ...multi,
+      stops: Array.from({ length: 21 }, (_, i) => ({
+        offset: i / 20,
+        color: gray(i * 10),
+      })),
+    };
+    const image = read(white, {
+      ...rect,
+      fill: multi,
+      stroke: { width: 8, paint: stripe },
+    });
+    const checkRamp = (image: ImageData, paint: Paint, y: number) => {
+      const row = Math.floor((y * image.height) / rect.height);
+      for (let col = 2; col < image.width - 2; col++) {
+        const x = ((col + 0.5) * rect.width) / image.width;
+        if (x < 10 || x > 310) continue;
+        const c = samplePaint(paint, {
+          x,
+          y: ((row + 0.5) * rect.height) / image.height,
+        });
+        [c.r, c.g, c.b].forEach((channel, i) => {
+          const expected = (channel + 1 - c.a) * 255;
+          const actual = image.data[4 * (row * image.width + col) + i];
+          if (Math.abs(expected - actual) > 2)
+            throw new Error(
+              `Gradient at ${x},${y}, channel ${i}: expected ${expected}, got ${actual}`,
+            );
+        });
+      }
+    };
+    checkRamp(image, multi, 32);
+    checkRamp(image, stripe, 4);
+    checkRamp(read(stripe), stripe, 32);
+    const red = { r: 1, g: 0, b: 0, a: 1 },
+      blue = { r: 0, g: 0, b: 1, a: 1 };
+    const perceptual: Paint = {
+      ...multi,
+      interpolation: "oklab",
+      stops: [
+        { offset: 0, color: red },
+        { offset: 0.45, color: { ...blue, a: 0.35 } },
+        { offset: 0.8, color: { r: 0, g: 1, b: 0, a: 1 } },
+        { offset: 1, color: { ...red, a: 0 } },
+      ],
+    };
+    checkRamp(read(white, { ...rect, fill: perceptual }), perceptual, 32);
+    const legacy: Paint = {
+      type: "linear-gradient",
+      start: multi.start,
+      end: multi.end,
+      colors: [red, blue],
+      interpolation: "oklab",
+    };
+    checkRamp(read(legacy), legacy, 32);
+    const collapsed = { ...multi, end: multi.start };
+    checkPatch("Collapsed multi-stop gradient", read(collapsed), 100, () => 40);
+    // Compare actual fragment output against CPU samples in all quadrants.
+    // The two axes are intentionally skewed to catch transposed bases.
+    for (const type of [
+      "radial-gradient",
+      "angular-gradient",
+      "diamond-gradient",
+    ] as const) {
+      const centered: Paint = {
+        type,
+        start: { x: 160, y: 32 },
+        end: { x: 209, y: 44 },
+        secondary: { x: 155, y: 55 },
+        stops: [
+          { offset: 0, color: gray(220) },
+          { offset: 0.34, color: gray(20, 0.4) },
+          { offset: 1, color: gray(80) },
+        ],
+      };
+      const lab: Paint = {
+        ...centered,
+        interpolation: "oklab",
+        stops: perceptual.stops,
+      };
+      checkRamp(
+        read(white, { ...rect, stroke: { width: 40, paint: lab } }),
+        lab,
+        32.5,
+      );
+      for (const [name, frame] of [
+        ["fill", read(white, { ...rect, fill: centered })],
+        [
+          "stroke",
+          read(white, { ...rect, stroke: { width: 40, paint: centered } }),
+        ],
+      ] as const) {
+        for (let row = 2; row < frame.height - 2; row += 3) {
+          for (let col = 2; col < frame.width - 2; col += 5) {
+            const x = ((col + 0.5) * rect.width) / frame.width,
+              y = ((row + 0.5) * rect.height) / frame.height;
+            const c = samplePaint(centered, { x, y });
+            const expected = (c.r + 1 - c.a) * 255;
+            const actual = frame.data[4 * (row * frame.width + col)];
+            if (Math.abs(expected - actual) > 2)
+              throw new Error(
+                `${type} ${name} at ${x}, ${y}: expected ${expected}, got ${actual}`,
+              );
+          }
+        }
+      }
+      checkPatch(
+        type + " singular",
+        read({ ...centered, secondary: centered.end }),
+        140,
+        () => 220,
+      );
+    }
     const shadow = read(white, {
       ...rect,
       x: -320,
@@ -199,6 +327,34 @@ export async function verifyGradientRendering(): Promise<void> {
       throw new Error(
         `Checker tile boundary: got ${halfway}, expected half of each shade`,
       );
+    // Recents render offscreen with their own camera, leaving the editor frame intact.
+    const original = read(white);
+    const url = renderer.thumbnail(
+      {
+        background: solid(gray(0)),
+        children: [{ ...rect, x: 1000, fill: white }],
+      },
+      { x: -1000, y: 0, zoom: 1 },
+      640,
+      400,
+    );
+    const after = capture();
+    if (
+      after.width !== original.width ||
+      after.height !== original.height ||
+      after.data.some((v, i) => v !== original.data[i])
+    )
+      throw new Error("Thumbnail rendering changed the visible canvas");
+    const thumbnail = new Image();
+    thumbnail.src = url;
+    await thumbnail.decode();
+    const ctx = new OffscreenCanvas(64, 40).getContext("2d")!;
+    ctx.drawImage(thumbnail, 0, 0, 64, 40);
+    if (
+      ctx.getImageData(12, 3, 1, 1).data[0] < 245 ||
+      ctx.getImageData(52, 3, 1, 1).data[0] > 10
+    )
+      throw new Error("Thumbnail did not retain its own camera and scene");
     if (errors.length) throw new Error(errors.join("\n"));
   } finally {
     renderer.destroy();

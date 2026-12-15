@@ -502,7 +502,8 @@ export function createEditor(
         canFrameSelection: canFrameSelection(scene, selectedIds),
         canUnframeSelection: canUnframeSelection(scene, selectedIds),
         tool,
-        snapEnabled: snappingEnabled && !altHeld,
+        snapEnabled: snappingEnabled,
+        snapBypassed: altHeld,
         gesture: pinch.active
           ? "pinch"
           : pan

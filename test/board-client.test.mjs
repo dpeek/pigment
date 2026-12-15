@@ -27,8 +27,13 @@ mock.module("tinybase/synchronizers/synchronizer-ws-client", () => ({
     };
   },
 }));
-const { connectBoard, openBoard, requestViewLink, subscribeBoardView } =
-  await import("../src/board/client.ts");
+const {
+  connectBoard,
+  duplicateBoard,
+  openBoard,
+  requestViewLink,
+  subscribeBoardView,
+} = await import("../src/board/client.ts");
 
 function installGlobal(t, key, value) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -150,6 +155,24 @@ test("requesting a view link uses the edit capability and returns an absolute sa
   await assert.rejects(requestViewLink(board), /different site/);
 });
 
+test("duplicating from Home uses the selected link and only opens a same-origin copy", async (t) => {
+  const origin = "https://pigment.test";
+  installGlobal(t, "location", new URL("/pigment/?home", origin));
+  const source = "/pigment/b/board/view-token";
+  const copy = "/pigment/b/copy/edit-token";
+  let result = Response.json({ url: copy }, { status: 201 });
+  installGlobal(t, "fetch", async (endpoint, options) => {
+    assert.equal(endpoint, origin + source + "/duplicate");
+    assert.equal(options.method, "POST");
+    return result;
+  });
+  assert.equal(await duplicateBoard(source), copy);
+  result = Response.json({ url: "https://elsewhere.test" + copy });
+  await assert.rejects(duplicateBoard(source), /different site/);
+  result = Response.json({}, { status: 503 });
+  await assert.rejects(duplicateBoard(source), /503/);
+});
+
 test("opening the mounted homepage creates a board and keeps the query string", async (t) => {
   const location = new URL("https://pigment.test/pigment/?paths=slug");
   const url = "/pigment/b/board/edit-token";
@@ -180,4 +203,12 @@ test("opening the mounted homepage creates a board and keeps the query string", 
     ["/pigment/api/boards", "POST"],
     [`${url}?view=scene`, "GET"],
   ]);
+});
+
+test("the artboard browser can be bookmarked without allocating a blank board", async (t) => {
+  installGlobal(t, "location", new URL("https://pigment.test/pigment/?home"));
+  installGlobal(t, "fetch", () =>
+    assert.fail("Home should only read browser storage"),
+  );
+  assert.equal(await openBoard(), undefined);
 });

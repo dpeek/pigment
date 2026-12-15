@@ -1,5 +1,6 @@
 import type { Point, Rect } from "../core/geometry";
-import { worldToScreen } from "../core/camera";
+import { compose, IDENTITY, translation } from "../core/geometry";
+import { cameraTransform, worldToScreen } from "../core/camera";
 import type { Camera } from "../core/camera";
 import type { SnapGuide } from "../core/snapping";
 import {
@@ -17,7 +18,7 @@ import type { IconId } from "../icons";
 import type { FontFamilyId } from "../font";
 import { uiLayers } from "../ui";
 import type { UiOverlay, UiRect } from "../ui";
-import { lineRect } from "../ui/line";
+import { lineRect, SNAP_COLOR } from "../ui/line";
 import { themeColor } from "../theme";
 import {
   getNodeMetrics,
@@ -126,6 +127,7 @@ export type EditorViewState = {
   ordering?: Partial<Record<OrderingAction, boolean>>;
   tool: EditorTool;
   snapEnabled: boolean;
+  snapBypassed?: boolean;
   gesture:
     "move" | "resize" | "rotate" | "draw" | "pan" | "pinch" | "marquee" | null;
   marquee?: Rect;
@@ -157,7 +159,6 @@ export type EditorView = {
 
 const CORNERS: Corner[] = ["nw", "ne", "se", "sw"];
 const EDGES: Edge[] = ["n", "e", "s", "w"];
-const SNAP_COLOR = { r: 1, g: 100 / 255, b: 196 / 255, a: 1 };
 
 function drawSelection(
   nodes: readonly SceneNode[],
@@ -404,6 +405,9 @@ export function createEditorView(
     arrangement,
     layers,
   ];
+  // Floating controls visually cover the canvas, including its paint handles.
+  const coversGradient = (point: Point) =>
+    controls.some((control) => control !== properties && control.hit(point));
   const events = new AbortController();
   const nativeControls = [
     layers.trigger.closest("h2")!,
@@ -527,8 +531,14 @@ export function createEditorView(
       }
       updateProperties();
       updatePopupClip();
+      const gradient = properties.gradientOverlay;
       const selection = toolbarState
-        ? drawSelection(selectionNodes, toolbarState, camera, showHandles)
+        ? drawSelection(
+            selectionNodes,
+            toolbarState,
+            camera,
+            showHandles && !gradient.length,
+          )
         : [];
       const text = textInput?.decoration;
       return {
@@ -536,8 +546,14 @@ export function createEditorView(
         labels: [],
         icons: [],
         foreground: [
-          ...(selection.length
-            ? [{ rectangles: selection, labels: [], icons: [] }]
+          ...(selection.length || gradient.length
+            ? [
+                {
+                  rectangles: [...selection, ...gradient],
+                  labels: [],
+                  icons: [],
+                },
+              ]
             : []),
           ...(text ? [text] : []),
         ],
@@ -652,6 +668,18 @@ export function createEditorView(
       surface.dataset.cameraY = String(camera.y);
       surface.dataset.zoom = String(camera.zoom);
 
+      // Background endpoints use viewport pixels. Layer endpoints use the
+      // untransformed top-left, even when the selection is inside a frame.
+      properties.setGradientTransform(
+        node
+          ? compose(
+              cameraTransform(camera),
+              compose(node.transform ?? IDENTITY, translation(node.x, node.y)),
+            )
+          : IDENTITY,
+        coversGradient,
+        state.snapEnabled,
+      );
       propertyTarget = nodes.length === 0 ? scene : node;
       const parentId = node ? selectedEntries[0].parentId : null;
       const parent = parentId ? findNode(scene, parentId) : undefined;

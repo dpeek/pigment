@@ -6451,3 +6451,304 @@ test("a scrolling layer list keeps its native rename field aligned and clipped t
   assert.equal(element("editor-undo").disabled, true);
   renameKey(input, "Escape");
 });
+
+test("a rotated gradient shares canvas and picker edits under zoom in one undo step", (t) => {
+  const fill = {
+    type: "linear-gradient",
+    start: { x: 0, y: 30 },
+    end: { x: 180, y: 30 },
+    colors: [
+      { r: 1, g: 0, b: 0, a: 1 },
+      { r: 0, g: 0, b: 1, a: 0 },
+    ],
+  };
+  const shape = {
+    type: "rect",
+    id: "ramp",
+    x: 10,
+    y: 20,
+    width: 180,
+    height: 60,
+    transform: { a: 0, b: 1, c: -1, d: 0, tx: 300, ty: 50 },
+    fill,
+  };
+  const { editor, element, key, pointer } = setup(
+    t,
+    [shape],
+    false,
+    undefined,
+    { initialCamera: { x: 40, y: 20, zoom: 2 } },
+  );
+  const click = (id) => emit(element(id), "click");
+  const drag = (x, y, toX = x, toY = y) => {
+    emit(window, "pointerdown", { clientX: x, clientY: y });
+    pointer("pointerdown", x, y);
+    pointer("pointermove", toX, toY);
+    pointer("pointerup", toX, toY);
+  };
+  const current = () => editor.scene.children[0].fill;
+  emit(element("editor-layers").children[0], "click");
+  click("editor-fill-paint");
+  const handles = () =>
+    editor.overlay.foreground.flatMap((layer) => layer.rectangles);
+  assert.equal(
+    handles().some((rect) => rect.id.startsWith("resize-handle-")),
+    false,
+  );
+  const start = handles().find((rect) => rect.id === "gradient-start");
+  assert.deepEqual(
+    [start.x + start.width / 2, start.y + start.height / 2],
+    [540, 140],
+  );
+  drag(540, 320);
+  assert.deepEqual(current().stops[1], {
+    offset: 0.5,
+    color: { r: 1, g: 0, b: 0, a: 0.5 },
+  });
+  drag(520, 320, 520, 230);
+  assert.equal(current().stops[1].offset, 0.25);
+  const position = element("editor-paint-picker-position");
+  assert.equal(position.value, "25");
+  click("editor-color-picker-swatch-accent");
+  assert.deepEqual(current().stops[1].color, themeColor("accent"));
+  drag(540, 500, 510, 460);
+  assert.deepEqual(current().end, { x: 160, y: 45 });
+  // The rotated midpoint comes within 5 screen px of the local center.
+  pointer("pointerdown", 525, 300);
+  pointer("pointermove", 545, 320);
+  assert.deepEqual(current().start, { x: 10, y: 22.5 });
+  assert.deepEqual(current().end, { x: 170, y: 37.5 });
+  const guides = () =>
+    handles().filter((rect) => rect.id.startsWith("gradient-snap-"));
+  assert.equal(guides().length, 2);
+  key("keydown", "Alt", { altKey: true });
+  assert.deepEqual(current().start, { x: 10, y: 20 });
+  assert.equal(guides().length, 0);
+  key("keyup", "Alt");
+  assert.equal(guides().length, 2);
+  pointer("pointerup", 545, 320, { altKey: true });
+  assert.equal(guides().length, 0);
+  assert.deepEqual(current().start, { x: 10, y: 20 });
+  assert.deepEqual(current().end, { x: 170, y: 35 });
+  assert.deepEqual({ ...editor.scene.children[0], fill }, shape);
+  click("editor-color-picker-done");
+  const committed = current();
+  key("keydown", "z", { metaKey: true });
+  assert.deepEqual(current(), fill);
+  key("keydown", "z", { metaKey: true, shiftKey: true });
+  assert.deepEqual(current(), committed);
+  click("editor-fill-paint");
+  click("editor-paint-picker-add");
+  assert.equal(current().stops.length, 4);
+  key("keydown", "Delete");
+  assert.equal(current().stops.length, 3);
+  click("editor-paint-picker-remove");
+  assert.equal(current().stops.length, 2);
+  assert.equal(element("editor-paint-picker-remove").disabled, true);
+  key("keydown", "Escape");
+  assert.deepEqual(current(), committed);
+});
+
+test("background ramp drags follow the selected stop across neighbors and keep viewport coordinates", (t) => {
+  const background = {
+    type: "linear-gradient",
+    start: { x: 320, y: 240 },
+    end: { x: 620, y: 240 },
+    colors: [
+      { r: 1, g: 0, b: 0, a: 1 },
+      { r: 0, g: 0, b: 1, a: 1 },
+    ],
+  };
+  const { editor, element, pointer, key } = setup(t, [], false, undefined, {
+    background,
+    initialCamera: { x: 100, y: 120, zoom: 2 },
+  });
+  emit(element("editor-background-paint"), "click");
+  const ramp = editor.overlay.layers
+    .flatMap((layer) => layer.rectangles)
+    .find((rect) => rect.id === "ui-paint-picker-gradient");
+  const drag = (x, y, toX, toY) => {
+    pointer("pointerdown", x, y);
+    pointer("pointermove", toX, toY);
+    pointer("pointerup", toX, toY);
+  };
+  drag(
+    ramp.x + ramp.width / 2,
+    ramp.y + 9,
+    ramp.x + ramp.width / 2,
+    ramp.y + 9,
+  );
+  drag(ramp.x, ramp.y + 9, ramp.x + ramp.width * 0.75 + 4, ramp.y + 9);
+  assert.deepEqual(
+    editor.scene.background.stops.map((s) => s.offset),
+    [0.5, 0.75, 1],
+  );
+  emit(element("editor-color-picker-swatch-text"), "click");
+  assert.deepEqual(editor.scene.background.stops[1].color, themeColor("text"));
+  drag(320, 240, 338, 255);
+  assert.deepEqual(editor.scene.background.start, { x: 338, y: 255 });
+  key("keydown", "Escape");
+  assert.deepEqual(editor.scene.background, background);
+});
+
+test("center, radii, and angular ring use a single editable ramp through all four modes", (t) => {
+  const fill = { type: "solid", color: { r: 1, g: 0.5, b: 0, a: 1 } };
+  const shape = {
+    type: "rect",
+    id: "centered",
+    x: 320,
+    y: 170,
+    width: 300,
+    height: 240,
+    fill,
+  };
+  const { editor, element, key, pointer } = setup(t, [shape]);
+  const click = (id) => emit(element(id), "click");
+  const mode = (name) => click("editor-paint-picker-" + name);
+  const current = () => editor.scene.children[0].fill;
+  const drag = (x, y, tx = x, ty = y) => {
+    emit(window, "pointerdown", { clientX: x, clientY: y });
+    pointer("pointerdown", x, y);
+    pointer("pointermove", tx, ty);
+    pointer("pointerup", tx, ty);
+  };
+  emit(element("editor-layers").children[0], "click");
+  click("editor-fill-paint");
+  mode("radial");
+  assert.deepEqual(current().start, { x: 150, y: 120 });
+  assert.deepEqual(current().secondary, { x: 150, y: 240 });
+  drag(470, 410, 470, 390);
+  drag(470, 290, 450, 300);
+  assert.deepEqual(current().start, { x: 130, y: 130 });
+  assert.deepEqual(current().end, { x: 280, y: 130 });
+  assert.deepEqual(current().secondary, { x: 130, y: 230 });
+  mode("diamond");
+  drag(600, 300, 450, 425);
+  assert.deepEqual(current().end, { x: 130, y: 255 });
+  assert.deepEqual(current().secondary, { x: 30, y: 130 });
+  mode("angular");
+  // A clockwise quarter turn lies on the secondary axis. Continue to half a turn.
+  drag(350, 300, 454, 175);
+  assert.equal(current().stops.length, 3);
+  assert.ok(Math.abs(current().stops[1].offset - 0.5) < 1e-8);
+  click("editor-color-picker-swatch-accent");
+  drag(450, 425, 575, 300);
+  assert.deepEqual(current().end, { x: 255, y: 130 });
+  assert.deepEqual(current().secondary, { x: 130, y: 230 });
+  drag(450, 400);
+  assert.equal(current().stops.length, 4);
+  assert.ok(Math.abs(current().stops[1].offset - 0.25) < 1e-8);
+  mode("linear");
+  const stops = current().stops;
+  assert.deepEqual(stops[2].color, themeColor("accent"));
+  assert.equal(element("editor-paint-picker-position").value, "25");
+  mode("radial");
+  assert.deepEqual(current().secondary, { x: 130, y: 230 });
+  assert.deepEqual(current().stops, stops);
+  click("editor-color-picker-done");
+  const committed = current();
+  key("keydown", "z", { metaKey: true });
+  assert.deepEqual(current(), fill);
+  key("keydown", "z", { metaKey: true, shiftKey: true });
+  assert.deepEqual(current(), committed);
+});
+
+test("gradient handles follow the magnet, Shift constrains angles and OKLab inserts a matching stop", (t) => {
+  const fill = {
+    type: "linear-gradient",
+    start: { x: 0, y: 100 },
+    end: { x: 240, y: 100 },
+    colors: [
+      { r: 1, g: 0, b: 0, a: 1 },
+      { r: 0, g: 0, b: 1, a: 1 },
+    ],
+  };
+  const shape = {
+    type: "rect",
+    id: "ramp",
+    x: 320,
+    y: 160,
+    width: 300,
+    height: 200,
+    fill,
+  };
+  const { editor, element, key, pointer } = setup(t, [shape]);
+  const current = () => editor.scene.children[0].fill;
+  const click = (id) => emit(element(id), "click");
+  emit(element("editor-layers").children[0], "click");
+  click("editor-fill-paint");
+  const lab = element("editor-paint-picker-oklab");
+  assert.equal(lab.getAttribute("aria-pressed"), "false");
+  emit(lab, "click");
+  assert.equal(lab.getAttribute("aria-pressed"), "true");
+  click("editor-paint-picker-add");
+  assert.ok(Math.abs(current().stops[1].color.g - 0.32562) < 1e-5);
+  const ramp = editor.overlay.layers
+    .flatMap((layer) => layer.rectangles)
+    .find((r) => r.id === "ui-paint-picker-gradient");
+  assert.equal(ramp.fill.interpolation, "oklab");
+  click("editor-paint-picker-radial");
+  assert.equal(current().interpolation, "oklab");
+  assert.equal(element("editor-paint-picker-position").value, "50");
+  pointer("pointerdown", 440, 340);
+  pointer("pointerup", 440, 376);
+  assert.deepEqual(current().secondary, { x: 120, y: 220 });
+  click("editor-paint-picker-linear");
+  pointer("pointerdown", 560, 260);
+  pointer("pointermove", 615, 264);
+  assert.deepEqual(current().end, { x: 300, y: 100 });
+  pointer("pointermove", 500, 315);
+  key("keydown", "Shift", { shiftKey: true });
+  const end = current().end;
+  assert.ok(Math.abs(Math.atan2(end.y - 100, end.x) - Math.PI / 12) < 1e-8);
+  key("keyup", "Shift");
+  assert.deepEqual(current().end, { x: 180, y: 155 });
+  pointer("pointerup", 615, 264);
+  click("editor-color-picker-done");
+  key("keydown", "z", { metaKey: true });
+  assert.deepEqual(current(), fill);
+  click("editor-snap");
+  click("editor-fill-paint");
+  pointer("pointerdown", 560, 260);
+  pointer("pointerup", 615, 264);
+  assert.deepEqual(current().end, { x: 295, y: 104 });
+  key("keydown", "Escape");
+  assert.deepEqual(current(), fill);
+});
+
+test("bypassing and resuming a stop snap preserves both sides of a hard edge", (t) => {
+  const red = { r: 1, g: 0, b: 0, a: 1 },
+    blue = { r: 0, g: 0, b: 1, a: 1 };
+  const background = {
+    type: "linear-gradient",
+    interpolation: "oklab",
+    start: { x: 320, y: 240 },
+    end: { x: 620, y: 240 },
+    stops: [
+      { offset: 0, color: red },
+      { offset: 0.4, color: blue },
+      { offset: 1, color: red },
+    ],
+  };
+  const { editor, element, pointer, key } = setup(t, [], false, undefined, {
+    background,
+  });
+  emit(element("editor-background-paint"), "click");
+  const stops = () => editor.scene.background.stops;
+  pointer("pointerdown", 320, 260);
+  pointer("pointermove", 444, 260);
+  assert.deepEqual(
+    stops().map((s) => s.offset),
+    [0.4, 0.4, 1],
+  );
+  key("keydown", "Alt", { altKey: true });
+  assert.equal(stops()[1].offset, 124 / 300);
+  key("keyup", "Alt");
+  pointer("pointerup", 444, 260);
+  assert.deepEqual(stops(), [
+    { offset: 0.4, color: red },
+    { offset: 0.4, color: blue },
+    { offset: 1, color: red },
+  ]);
+  assert.equal(editor.scene.background.interpolation, "oklab");
+});

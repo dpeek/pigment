@@ -1,5 +1,5 @@
 import type { Point, Rect } from "../core/geometry.ts";
-import { GLASS_SETTINGS } from "../core/paint.ts";
+import { GLASS_SETTINGS, isGradientType } from "../core/paint.ts";
 import type { GlassSetting, ImageFit, RectFill } from "../core/paint.ts";
 import {
   box,
@@ -32,12 +32,24 @@ export const imagePositions = positionNames.map((name, index) => ({
 }));
 export type ImagePlacementPart =
   ImageFit | (typeof imagePositions)[number]["part"];
+export const paintModes = [
+  "solid",
+  "glass",
+  "image",
+  "linear",
+  "radial",
+  "angular",
+  "diamond",
+] as const;
 export type ColorPickerPart =
-  | "solid"
-  | "linear"
-  | "glass"
-  | "image"
+  | (typeof paintModes)[number]
   | "replace"
+  | "srgb"
+  | "oklab"
+  | "gradient"
+  | "position"
+  | "add"
+  | "remove"
   | "start"
   | "end"
   | "sv"
@@ -65,6 +77,9 @@ export type ColorPickerLayout = {
   header: Rect;
   solid?: Rect;
   linear?: Rect;
+  radial?: Rect;
+  angular?: Rect;
+  diamond?: Rect;
   glass?: Rect;
   image?: Rect;
   error?: Rect;
@@ -75,7 +90,12 @@ export type ColorPickerLayout = {
     grid: Rect;
     controls: { part: ImagePlacementPart; bounds: Rect }[];
   };
+  srgb?: Rect;
+  oklab?: Rect;
   gradient?: Rect;
+  position?: Rect;
+  add?: Rect;
+  remove?: Rect;
   start?: Rect;
   end?: Rect;
   swatches: { token: ColorTokenId; bounds: Rect }[];
@@ -134,14 +154,9 @@ function pickerContent(
           ...(!options.solidOnly
             ? [
                 row(
-                  [
-                    box("solid", { width: "fill", height: 28 * scale }),
-                    box("linear", { width: "fill", height: 28 * scale }),
-                    box("glass", { width: "fill", height: 28 * scale }),
-                    ...(options.allowImage
-                      ? [box("image", { width: "fill", height: 28 * scale })]
-                      : []),
-                  ],
+                  paintModes
+                    .filter((mode) => mode !== "image" || options.allowImage)
+                    .map(action),
                   { width: "fill", gap: swatchGap },
                 ),
               ]
@@ -149,17 +164,23 @@ function pickerContent(
           ...(showGlassControls
             ? [column(opticalRows, { width: "fill", gap: 5 * scale })]
             : []),
-          ...(!options.solidOnly && mode === "linear-gradient"
+          ...(!options.solidOnly && isGradientType(mode)
             ? [
                 column(
                   [
                     box("gradient", { width: "fill", height: 18 * scale }),
                     row(
                       [
-                        box("start", { width: "fill", height: 28 * scale }),
-                        box("end", { width: "fill", height: 28 * scale }),
+                        action("start"),
+                        box("position", {
+                          width: Math.min(76, innerWidth * 0.36),
+                          height: 28 * scale,
+                        }),
+                        action("end"),
+                        action("remove"),
+                        action("add"),
                       ],
-                      { width: "fill", gap: swatchGap * 2 },
+                      { width: "fill", gap: swatchGap },
                     ),
                   ],
                   { width: "fill", gap: 8 * scale },
@@ -384,14 +405,25 @@ export function layoutColorPicker(
       ],
     };
   }
+  const header = bounds("header");
+  const buttonsWidth = Math.min(header.width * 0.54, 116 * scale);
+  const gap = Math.min(3 * scale, buttonsWidth);
+  const option = {
+    width: (buttonsWidth - gap) / 2,
+    height: 22 * scale,
+    y: header.y + 5 * scale,
+  };
   return {
     panel,
     scale,
-    header: bounds("header"),
+    header,
     ...(!solidOnly
       ? {
           solid: bounds("solid"),
           linear: bounds("linear"),
+          radial: bounds("radial"),
+          angular: bounds("angular"),
+          diamond: bounds("diamond"),
           glass: bounds("glass"),
         }
       : {}),
@@ -406,10 +438,15 @@ export function layoutColorPicker(
           })),
         }
       : {}),
-    ...(!solidOnly && mode === "linear-gradient"
+    ...(!solidOnly && isGradientType(mode)
       ? {
+          srgb: { ...option, x: header.x + header.width - buttonsWidth },
+          oklab: { ...option, x: header.x + header.width - option.width },
           gradient: bounds("gradient"),
           start: bounds("start"),
+          position: bounds("position"),
+          remove: bounds("remove"),
+          add: bounds("add"),
           end: bounds("end"),
         }
       : {}),
@@ -436,11 +473,14 @@ export function pickColorPickerPart(
 ): ColorPickerPart | undefined {
   if (!containsFieldPoint(layout.panel, point)) return undefined;
   for (const part of [
-    "solid",
-    "linear",
-    "glass",
-    "image",
+    ...paintModes,
     "replace",
+    "srgb",
+    "oklab",
+    "gradient",
+    "position",
+    "add",
+    "remove",
     "start",
     "end",
     "sv",

@@ -104,6 +104,38 @@ export class BoardImageStorage {
     return true;
   }
 
+  /** The source is a committed scene, so its immutable assets already passed upload validation. */
+  async prepareCopy(sourceKey: string, ids: Set<string>) {
+    const types = new Map<string, ImageType>();
+    let used = 0;
+    for (const id of ids) {
+      const object = await this.bucket.get(sourceKey + "/" + id);
+      const type = BOARD_IMAGE_TYPES.find(
+        (value) => value === object?.httpMetadata?.contentType,
+      );
+      if (!object || !type) throw new Error("Missing source image.");
+      used += object.size;
+      if (used > MAX_BOARD_IMAGE_STORAGE_BYTES)
+        throw new Error("Artboard image limit exceeded.");
+      await this.bucket.put(this.boardKey + "/" + id, object.body, {
+        httpMetadata: { contentType: type },
+      });
+      types.set(id, type);
+    }
+    // Publish the registry and quota inside the same transaction as the new scene.
+    return () => {
+      for (const [id, type] of types) this.storage.kv.put("image:" + id, type);
+      this.storage.kv.put("imageBytes", used);
+    };
+  }
+
+  /** Only used before a new board's edit link has been issued. */
+  async discardCopy(ids: Set<string>): Promise<void> {
+    const keys = Array.from(ids, (id) => this.boardKey + "/" + id);
+    for (let i = 0; i < keys.length; i += 1000)
+      await this.bucket.delete(keys.slice(i, i + 1000));
+  }
+
   upload(request: Request): Promise<string> {
     // Serialize only uploads. While a body streams or R2 writes, document edits and downloads can continue.
     const result = this.uploads.then(() => this.store(request));

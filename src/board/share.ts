@@ -1,3 +1,4 @@
+import { basePath } from "../base-path.ts";
 import { toolbarFrameScale } from "../app-layout.ts";
 import type { Motion } from "../core/motion.ts";
 import {
@@ -7,7 +8,11 @@ import {
 import { createActionToolbar } from "../ui/action-toolbar.ts";
 import { layoutActionToolbarAtCorner } from "../ui/action-toolbar-layout.ts";
 
-const items = [
+const navigation = [
+  { action: "home", id: "artboard-home", label: "Home", icon: "home" },
+  { action: "new", id: "new-artboard", label: "New artboard", icon: "plus" },
+] as const;
+const copyItems = [
   {
     action: "view",
     id: "copy-view-link",
@@ -30,23 +35,47 @@ const items = [
     message: "Agent instructions copied",
   },
 ] as const;
-type ShareAction = (typeof items)[number]["action"];
-const actions = items.map(({ action }) => action);
+const items = [...navigation, ...copyItems];
+type CopyAction = (typeof copyItems)[number]["action"];
 const COPY_FEEDBACK_MS = 1400;
+
+export function layoutBoardToolbar(
+  width: number,
+  height: number,
+  editable: boolean,
+) {
+  const { toolbarFrame, zoomBounds } = layoutEditorTopChrome(width, height);
+  // The board has one more button than the workspace navigation used to place zoom.
+  const right =
+    zoomBounds.y === toolbarFrame.y
+      ? zoomBounds.x - EDITOR_PANEL_GAP
+      : toolbarFrame.x + toolbarFrame.width;
+  const actions = (editable ? items : navigation).map((item) => item.action);
+  const toolbar = layoutActionToolbarAtCorner(
+    { ...toolbarFrame, width: Math.max(0, right - toolbarFrame.x) },
+    [{ actions, gapBefore: 0 }],
+    "top-left",
+    {},
+    toolbarFrameScale(toolbarFrame),
+  );
+  return { toolbar, toolbarFrame, right };
+}
 
 /** Share controls paint on the canvas and use native buttons for activation and clipboard access. */
 export function createBoardShareToolbar(
   canvas: HTMLCanvasElement,
   container: HTMLElement,
-  getViewLink: () => Promise<string>,
+  openHome: () => void,
+  getViewLink: (() => Promise<string>) | undefined,
   focusTarget: () => HTMLElement,
   invalidate: () => void,
   signal: AbortSignal,
   motion?: Motion,
 ) {
+  const available = getViewLink ? items : navigation;
   const group = container.querySelector<HTMLElement>("#board-share")!;
   const buttons = new Map(
-    items.map(({ action, id }) => [
+    available.map(({ action, id }) => [
       action,
       container.querySelector<HTMLButtonElement>(`#${id}`)!,
     ]),
@@ -58,29 +87,23 @@ export function createBoardShareToolbar(
   const feedback =
     container.querySelector<HTMLOutputElement>("#share-feedback")!;
   const status = container.querySelector<HTMLOutputElement>("#board-status")!;
-  const confirmations = new Map<ShareAction, number>();
+  const confirmations = new Map<CopyAction, number>();
   let viewLink: Promise<string> | undefined;
   let copying = false;
-  let fallbackAction: ShareAction | undefined;
+  let fallbackAction: CopyAction | undefined;
 
   function layout() {
-    const { toolbarFrame, zoomBounds } = layoutEditorTopChrome(
+    const {
+      toolbar: current,
+      toolbarFrame,
+      right: statusEnd,
+    } = layoutBoardToolbar(
       canvas.clientWidth,
       canvas.clientHeight,
-    );
-    const current = layoutActionToolbarAtCorner(
-      toolbarFrame,
-      [{ actions, gapBefore: 0 }],
-      "top-left",
-      {},
-      toolbarFrameScale(toolbarFrame),
+      !!getViewLink,
     );
     const { panel } = current;
     const statusLeft = panel.x + panel.width + EDITOR_PANEL_GAP;
-    const statusEnd =
-      zoomBounds.y === panel.y
-        ? zoomBounds.x - EDITOR_PANEL_GAP
-        : toolbarFrame.x + toolbarFrame.width;
     Object.assign(status.style, {
       left: `${statusLeft}px`,
       top: `${panel.y + panel.height / 2}px`,
@@ -103,16 +126,23 @@ export function createBoardShareToolbar(
     layout,
     focusTarget,
     activate: (kind) => {
-      void copy(kind);
+      if (kind === "home") {
+        dismissFallback();
+        openHome();
+      } else if (kind === "new") location.assign(`${basePath}/`);
+      else void copy(kind);
     },
   });
 
   function refresh() {
     toolbar.update(
-      items.map(({ action, label, icon }) => ({
-        action,
-        label,
-        icon: confirmations.has(action) ? "check" : icon,
+      available.map((item) => ({
+        action: item.action,
+        label: item.label,
+        icon:
+          "message" in item && confirmations.has(item.action)
+            ? "check"
+            : item.icon,
       })),
     );
     invalidate();
@@ -125,7 +155,7 @@ export function createBoardShareToolbar(
     manual.value = "";
   }
 
-  function confirmCopy(kind: ShareAction) {
+  function confirmCopy(kind: CopyAction) {
     confirmations.set(
       kind,
       window.setTimeout(() => {
@@ -133,13 +163,13 @@ export function createBoardShareToolbar(
         refresh();
       }, COPY_FEEDBACK_MS),
     );
-    feedback.value = items.find(({ action }) => action === kind)!.message;
+    feedback.value = copyItems.find(({ action }) => action === kind)!.message;
     refresh();
   }
 
-  function copyText(kind: ShareAction): Promise<string> {
+  function copyText(kind: CopyAction): Promise<string> {
     if (kind === "view")
-      return (viewLink ??= getViewLink().catch((error) => {
+      return (viewLink ??= getViewLink!().catch((error) => {
         viewLink = undefined;
         throw error;
       }));
@@ -156,7 +186,7 @@ export function createBoardShareToolbar(
     );
   }
 
-  async function copy(kind: ShareAction) {
+  async function copy(kind: CopyAction) {
     if (copying || signal.aborted) return;
     copying = true;
     const button = buttons.get(kind)!;

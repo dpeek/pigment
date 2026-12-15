@@ -1,4 +1,5 @@
 import test from "node:test";
+import { validatePatch } from "../src/board/operation-schema.ts";
 import assert from "node:assert/strict";
 import {
   getPaint,
@@ -467,7 +468,7 @@ test("invalid appearance drafts and edits of disabled paints cannot alter the do
     { kind: "strokeWidth", width: -1 },
     { kind: "strokeWidth", width: Infinity },
     { kind: "strokeWidth", width: 1_000_001 },
-    { kind: "color", target: "fill", stop: 2, color: colors[0] },
+    { kind: "color", target: "fill", stop: -1, color: colors[0] },
     { kind: "color", target: "fill", stop: 0, color: { ...colors[0], a: 2 } },
     { kind: "color", target: "fill", stop: 0, color: { ...colors[0], r: NaN } },
     { kind: "enabled", target: "fill", enabled: "yes" },
@@ -751,6 +752,176 @@ test("glass mode is unavailable to text, icons and drop shadows", () => {
       target: "shadow",
       mode: "liquid-glass",
     }),
+    false,
+  );
+});
+
+test("stop lists validate on boards and in previews, scale opacity and survive mode changes", () => {
+  const stops = [
+    { offset: 0, color: colors[0] },
+    { offset: 0.4, color: { ...colors[0], a: 1 } },
+    { offset: 1, color: colors[1] },
+  ];
+  const change = { kind: "gradientStops", target: "fill", stops };
+  const edited = setAppearance(node, change);
+  assert.equal(edited.fill.colors, undefined);
+  assert.equal(getPaintOpacity(edited, "fill"), 100);
+  assert.equal(getPaintColor(edited, "fill", 2), colors[1]);
+  const half = setAppearance(edited, {
+    kind: "opacity",
+    target: "fill",
+    opacity: 50,
+  });
+  assert.deepEqual(
+    half.fill.stops.map((s) => s.color.a),
+    [0.4, 0.5, 0.1],
+  );
+  const solid = setAppearance(half, {
+    kind: "paintMode",
+    target: "fill",
+    mode: "solid",
+  });
+  assert.deepEqual(
+    setAppearance(solid, {
+      kind: "paintMode",
+      target: "fill",
+      mode: "linear-gradient",
+    }).fill,
+    half.fill,
+  );
+  validatePatch(node, { fill: edited.fill });
+  validatePatch(node, { fill: gradient });
+  assert.throws(() =>
+    validatePatch(node, { fill: { ...edited.fill, colors } }),
+  );
+  for (const invalid of [
+    [],
+    [stops[0]],
+    stops.toReversed(),
+    [stops[0], { ...stops[1], offset: 1.1 }],
+    [stops[0], { ...stops[1], offset: NaN }],
+  ]) {
+    assert.equal(setAppearance(node, { ...change, stops: invalid }), node);
+    assert.throws(() =>
+      validatePatch(node, { fill: { ...edited.fill, stops: invalid } }),
+    );
+  }
+  assert.equal(
+    setAppearance(node, {
+      kind: "color",
+      target: "fill",
+      stop: 2,
+      color: colors[0],
+    }),
+    node,
+  );
+  assert.equal(
+    setAppearance(node, {
+      kind: "gradientAxis",
+      target: "fill",
+      start: { x: NaN, y: 10 },
+      end: gradient.end,
+    }),
+    node,
+  );
+});
+
+test("centered paints preserve their ramp across modes, resizing and board serialization", () => {
+  const stops = [
+    { offset: 0, color: colors[0] },
+    { offset: 0.4, color: colors[1] },
+    { offset: 1, color: colors[0] },
+  ];
+  const change = (layer, mode) =>
+    setAppearance(layer, { kind: "paintMode", target: "fill", mode });
+  const linear = setAppearance(node, {
+    kind: "gradientStops",
+    target: "fill",
+    stops,
+  });
+  const radial = change(linear, "radial-gradient");
+  assert.deepEqual(radial.fill.start, { x: 95, y: 40 });
+  assert.deepEqual(radial.fill.end, gradient.end);
+  const angular = change(radial, "angular-gradient");
+  const diamond = change(angular, "diamond-gradient");
+  for (const layer of [radial, angular, diamond]) {
+    assert.deepEqual(layer.fill.stops, stops);
+    assert.deepEqual(layer.fill.secondary, radial.fill.secondary);
+    validatePatch(node, {
+      fill: layer.fill,
+      stroke: { width: 3, paint: layer.fill },
+    });
+    assert.throws(() =>
+      validatePatch(node, { fill: { ...layer.fill, secondary: { x: 2 } } }),
+    );
+    assert.throws(() =>
+      validatePatch(node, {
+        fill: {
+          type: layer.fill.type,
+          start: gradient.start,
+          end: gradient.end,
+          colors,
+        },
+      }),
+    );
+    assert.deepEqual(
+      change(change(layer, "solid"), layer.fill.type).fill,
+      layer.fill,
+    );
+  }
+  const edited = setAppearance(diamond, {
+    kind: "color",
+    target: "fill",
+    stop: 1,
+    color: colors[0],
+  });
+  const back = change(edited, "angular-gradient");
+  assert.deepEqual(back.fill.stops[1].color, colors[0]);
+  assert.deepEqual(change(back, "linear-gradient").fill.start, gradient.start);
+  const resized = resizeNodeGeometry(diamond, 400, 50);
+  for (const paint of [resized.fill, resized.fillAlternate]) {
+    for (const key of ["start", "end", "secondary"]) {
+      assert.deepEqual(paint[key], {
+        x: diamond.fill[key].x * 2,
+        y: diamond.fill[key].y / 2,
+      });
+    }
+    assert.deepEqual(paint.stops, stops);
+  }
+});
+
+test("interpolation validates and persists through legacy, explicit and centered gradient edits", () => {
+  const change = {
+    kind: "gradientInterpolation",
+    target: "fill",
+    interpolation: "oklab",
+  };
+  const edited = setAppearance(node, change);
+  assert.deepEqual(edited.fill, { ...gradient, interpolation: "oklab" });
+  const stops = colors.map((color, offset) => ({ color, offset }));
+  const explicit = setAppearance(edited, {
+    kind: "gradientStops",
+    target: "fill",
+    stops,
+  });
+  const centered = setAppearance(explicit, {
+    kind: "paintMode",
+    target: "fill",
+    mode: "diamond-gradient",
+  });
+  for (const { fill } of [edited, explicit, centered]) {
+    assert.equal(fill.interpolation, "oklab");
+    validatePatch(node, { fill });
+    assert.throws(() =>
+      validatePatch(node, { fill: { ...fill, interpolation: "unknown" } }),
+    );
+  }
+  assert.deepEqual(
+    setAppearance(edited, { ...change, interpolation: "srgb" }).fill,
+    gradient,
+  );
+  assert.equal(
+    isValidAppearanceChange({ ...change, interpolation: "unknown" }),
     false,
   );
 });

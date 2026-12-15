@@ -16,13 +16,16 @@ import type { Affine2D } from "./core/geometry";
 import { cameraTransform, DEFAULT_CAMERA } from "./core/camera";
 import type { Camera } from "./core/camera";
 import {
+  gradientBasis,
+  gradientStops,
+  isGradient,
   glassSettings,
   glassValue,
   IMAGE_CENTER,
   type Paint,
   type RectFill,
 } from "./core/paint";
-import type { Color } from "./core/color";
+import { premultipliedOklab, type Color } from "./core/color";
 import type { Stroke } from "./core/stroke";
 import type { DropShadow, FrameNode, Scene, SceneNode } from "./scene";
 import { iconCatalog } from "./icons/index.ts";
@@ -57,6 +60,8 @@ import { drawGlyphLabels } from "./ui/glyph-labels.ts";
 // affine basis, translation, radius + stroke width, stroke paint, blur + opacity,
 // checkerboard, fill/stroke glass parameters (enabled, bend, frost),
 // and fill/stroke optics (depth, zoom, dispersion, rim).
+// Explicit ramps replace the second color with (first stop index, count, kind, -1 for sRGB or -2 for OKLab).
+// For centered gradients the first color holds the inverse basis in row order.
 // Solid paints use identical stops and a zero-length line; absent paints are zeroed.
 // Core geometry types stay independent of this packed representation.
 const FLOATS_PER_RECT = 55;
@@ -459,6 +464,13 @@ export type Renderer = {
     glyphRuns?: ReadonlyMap<string, Pick<GlyphRun, "glyphs">>,
     playback?: ComponentPlayback,
   ): void;
+  /** Render a fitted scene on a separate canvas, reusing this device and its image assets. */
+  thumbnail(
+    scene: Scene,
+    camera: Camera,
+    width: number,
+    height: number,
+  ): string;
   /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
   /** Release the texture. Layers referencing this ID draw a transparent fill. */
@@ -556,6 +568,11 @@ export async function createRenderer(
         binding: 0,
         visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
         buffer: { type: "uniform" },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.FRAGMENT,
+        buffer: { type: "read-only-storage" },
       },
     ],
   });
@@ -691,10 +708,27 @@ export async function createRenderer(
     size: viewportData.byteLength,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  const bindGroup = device.createBindGroup({
-    layout: viewportLayout,
-    entries: [{ binding: 0, resource: { buffer: viewportBuffer } }],
-  });
+  // GradientStop in rect.wgsl has a 32-byte stride (aligned to vec4f).
+  const stride = 8;
+  let stopData = new Float32Array(16 * stride);
+  let stopCount = 0;
+  let stopBuffer: GPUBuffer;
+  function bindPaintBuffers() {
+    stopBuffer?.destroy();
+    stopBuffer = device.createBuffer({
+      label: "Gradient stops",
+      size: stopData.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    return device.createBindGroup({
+      layout: viewportLayout,
+      entries: [
+        { binding: 0, resource: { buffer: viewportBuffer } },
+        { binding: 1, resource: { buffer: stopBuffer } },
+      ],
+    });
+  }
+  let bindGroup = bindPaintBuffers();
   const pathBackend = options.pathBackend ?? "slug-direct";
   const timer = new GpuTimer(device, options.gpuTiming ?? false);
   const rasterRenderer = await createRasterRenderer(
@@ -720,12 +754,13 @@ export async function createRenderer(
   device.addEventListener("uncapturederror", (event) => {
     if (!destroyed) onError(new Error(event.error.message));
   });
-  context.configure({
+  const configuration: GPUCanvasConfiguration = {
     device,
     format,
     alphaMode: "opaque",
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
-  });
+  };
+  context.configure(configuration);
 
   function writePaint(offset: number, paint?: RectFill, tint?: Color): void {
     if (!paint) {
@@ -758,10 +793,53 @@ export async function createRenderer(
       );
       return;
     }
-    const color0 =
-      paint.type === "linear-gradient" ? paint.colors[0] : paint.color;
-    const color1 =
-      paint.type === "linear-gradient" ? paint.colors[1] : paint.color;
+    if (isGradient(paint) && (paint.stops || paint.interpolation === "oklab")) {
+      const { start, end } = paint;
+      const stops = gradientStops(paint);
+      const perceptual = paint.interpolation === "oklab" && !tint;
+      const needed = (stopCount + stops.length) * stride;
+      if (needed > stopData.length) {
+        const expanded = new Float32Array(
+          Math.max(needed, stopData.length * 2),
+        );
+        expanded.set(stopData);
+        stopData = expanded;
+      }
+      const kind = {
+        "linear-gradient": 0,
+        "radial-gradient": 1,
+        "angular-gradient": 2,
+        "diamond-gradient": 3,
+      }[paint.type];
+      const basis =
+        paint.type === "linear-gradient" ? null : gradientBasis(paint);
+      instanceData.set(
+        [
+          basis?.a ?? 0,
+          basis?.c ?? 0,
+          basis?.b ?? 0,
+          basis?.d ?? 0,
+          stopCount,
+          stops.length,
+          kind,
+          perceptual ? -2 : -1,
+          start.x,
+          start.y,
+          end.x,
+          end.y,
+        ],
+        offset,
+      );
+      for (const stop of stops) {
+        const rgb = tint ?? stop.color;
+        const base = stopCount++ * stride;
+        stopData.set([rgb.r, rgb.g, rgb.b, stop.color.a, stop.offset], base);
+        if (perceptual) stopData.set(premultipliedOklab(stop.color), base + 5);
+      }
+      return;
+    }
+    const color0 = isGradient(paint) ? paint.colors[0] : paint.color;
+    const color1 = isGradient(paint) ? paint.colors[1] : paint.color;
     const rgb0 = tint ?? color0,
       rgb1 = tint ?? color1;
     const start =
@@ -903,19 +981,50 @@ export async function createRenderer(
     return index + 1;
   }
 
-  return {
+  let preview:
+    { canvas: HTMLCanvasElement; context: GPUCanvasContext } | undefined;
+  const renderer = {
     maxTextureDimension2D: device.limits.maxTextureDimension2D,
     registerImage: imageAssets.register,
     removeImage: imageAssets.remove,
-    render(scene, overlay, camera = DEFAULT_CAMERA, glyphRuns, playback) {
+    thumbnail(scene, camera, width, height) {
+      if (!preview) {
+        const target = document.createElement("canvas");
+        const gpu = target.getContext("webgpu");
+        if (!gpu) throw new Error("Unable to create a thumbnail canvas.");
+        gpu.configure(configuration);
+        preview = { canvas: target, context: gpu };
+      }
+      renderer.render(scene, undefined, camera, undefined, undefined, {
+        ...preview,
+        width,
+        height,
+      });
+      return preview.canvas.toDataURL("image/webp", 0.82);
+    },
+    render(
+      scene,
+      overlay,
+      camera: Camera = DEFAULT_CAMERA,
+      glyphRuns,
+      playback,
+      output?: {
+        canvas: HTMLCanvasElement;
+        context: GPUCanvasContext;
+        width: number;
+        height: number;
+      },
+    ) {
       if (destroyed) return;
       const frameStarted = performance.now();
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
+      const width = output?.width ?? canvas.clientWidth;
+      const height = output?.height ?? canvas.clientHeight;
       if (width === 0 || height === 0) return;
 
       const limit = device.limits.maxTextureDimension2D;
-      const pixelRatio = options.pixelRatio ?? devicePixelRatio;
+      const pixelRatio = output
+        ? 448 / width
+        : (options.pixelRatio ?? devicePixelRatio);
       const pixelWidth = Math.max(
         1,
         Math.min(limit, Math.round(width * pixelRatio)),
@@ -924,8 +1033,9 @@ export async function createRenderer(
         1,
         Math.min(limit, Math.round(height * pixelRatio)),
       );
-      if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-      if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+      const surface = output?.canvas ?? canvas;
+      if (surface.width !== pixelWidth) surface.width = pixelWidth;
+      if (surface.height !== pixelHeight) surface.height = pixelHeight;
 
       const ordered = documentLayers(
         scene,
@@ -994,6 +1104,7 @@ export async function createRenderer(
         });
       }
 
+      stopCount = 0;
       let nextInstance = 0;
       for (const { layer } of layers) {
         for (const rect of layer.rectangles) {
@@ -1029,6 +1140,15 @@ export async function createRenderer(
           rect.cornerRadius,
         );
       });
+      if (stopBuffer.size < stopData.byteLength) bindGroup = bindPaintBuffers();
+      if (stopCount)
+        device.queue.writeBuffer(
+          stopBuffer,
+          0,
+          stopData,
+          0,
+          stopCount * stride,
+        );
       device.queue.writeBuffer(
         instanceBuffer!,
         0,
@@ -1051,7 +1171,7 @@ export async function createRenderer(
       );
 
       const encoder = device.createCommandEncoder();
-      const canvasTexture = context.getCurrentTexture();
+      const canvasTexture = (output?.context ?? context).getCurrentTexture();
       const canvasTarget = {
         texture: canvasTexture,
         view: canvasTexture.createView(),
@@ -1271,9 +1391,12 @@ export async function createRenderer(
       instanceBuffer?.destroy();
       glassBackdrop.destroy();
       for (const target of clipTargets) target.texture.destroy();
+      stopBuffer.destroy();
       viewportBuffer.destroy();
+      preview?.context.unconfigure();
       context.unconfigure();
       device.destroy();
     },
-  };
+  } satisfies Renderer;
+  return renderer;
 }

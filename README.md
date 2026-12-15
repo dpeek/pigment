@@ -20,6 +20,27 @@ The image bytes live in a private R2 bucket. The document stores the asset ID an
 placement. Each file can be up to 8 MiB, with 64 MiB of distinct uploads per board.
 Replacing a fill retains its previous image for duplicates and undo.
 
+### Finding artboards
+
+Click **Home** at the top left of an editor or live view to open **Artboards**.
+Click **+** beside Home to create a blank shared canvas directly in the same tab.
+Bookmark `/pigment/?home` to browse without creating a board. Choose a preview
+to reopen a board, or use **•••** to rename, duplicate, pin, unpin or forget it.
+Pinned boards appear first, followed by up to
+24 recent boards. A preview shows the content at the last visit.
+
+Choose **••• → Duplicate** on an editable or view-only board to open an
+editable copy in the same tab. It starts with the latest saved scene and its
+own copies of the images used by active and alternate fills. Unused uploads
+and edit history stay with the original. Share the new board’s links to
+collaborate on the copy.
+
+This browser stores names, previews, pins and links in local storage. These
+names are private to the browser. If you open both links for the same board,
+Home keeps the edit link. Anyone using this browser profile can reopen it.
+Save important links separately, especially before using **Clear history** on
+a shared device. Forgetting a link leaves the shared artboard intact.
+
 ### Artboard components
 
 Choose **Insert Select** in the bottom-left toolbar of a shared artboard. If a frame is
@@ -64,7 +85,9 @@ read-only instructions.
 
 Fetch the edit URL with `Accept: application/json` to get the layer outline and
 links to the full scene, edit endpoint, and JSON Schema. To obtain a view link,
-POST to the returned `viewLinkUrl` and read `url` from the response. Fetching
+POST to the returned `viewLinkUrl` and read `url` from the response. Either link
+also provides a `duplicateUrl`. POST to it without a body to create an independent
+artboard at revision zero. The response contains its edit link in `url`. Fetching
 a view URL as JSON returns the outline, scene and sync links with `access: "view"`. The links are relative
 to the site origin. For example, after setting `BOARD_URL` to your edit link:
 
@@ -499,7 +522,7 @@ A shared outline surrounds multiple selected shapes. Drag any selected shape to
 move the whole selection, keeping its spacing and each shape's appearance intact.
 Selection changes do not create undo steps; **Escape** during a marquee restores
 the previous selection. With nothing selected, open **Fill** in **Properties**
-to choose a solid canvas colour or edit either gradient stop. Selecting a layer shows its
+to choose a solid canvas colour or edit a gradient’s stops and position. Selecting a layer shows its
 properties and transform handles.
 
 While moving a selection, edges and centers snap to nearby visible shapes within
@@ -625,10 +648,30 @@ offsets, and blur. The default is black at 32% opacity, 4 units down, with 12
 units of blur. Offsets and blur use the shape's local units and follow its
 transform and canvas zoom. Switching the shadow off retains its settings.
 
-Click the Fill or Stroke paint input to open the shared WebGPU paint editor. **Solid**, **Linear**,
-and **Glass** switch paint type. Linear shows a gradient preview and **Start** / **End** stop selectors;
-the selected stop uses the same inline saturation/brightness, hue, and opacity controls
-as a solid paint. Editing one stop preserves the other and the gradient's coordinates.
+Click a Fill or Stroke swatch to open the WebGPU paint editor. Choose **Solid**,
+**Glass**, or one of the four gradients. Switching between gradients keeps the
+stops, their colors and opacity, the selected stop and the interpolation mode.
+Choose **sRGB** (the default) or **OKLab** for perceptual blending in the picker header.
+The ramp and canvas use the same mode when you insert a stop.
+
+- **Linear** — Drag either square endpoint to change direction and length. Drag the line to move the gradient.
+- **Radial** and **Diamond** — Drag the center to move the gradient. Drag the square at the end of the stop line to rotate and scale the primary radius. Drag the other square to stretch the second radius.
+- **Angular** — Drag the center to move the gradient. Drag the square to rotate the seam. Stops run clockwise around the ring. The two pins beside the seam control its start and end colors independently.
+
+With the magnet on, drag an endpoint, center or linear midpoint within **6 screen pixels**
+of the shape's edges or center to snap. Background gradients use the viewport.
+Pink guides show alignment. Stops snap to quarter intervals and other stops on
+the ramp or canvas, including around the angular ring. Hold **Alt/Option** to
+bypass the magnet. Hold **Shift** while turning the axis to constrain its angle
+to 15° steps. The second radius snaps to the primary length when close, or
+whenever **Shift** is held.
+
+Click the stop line, angular ring or picker ramp to insert a stop at the sampled color and opacity.
+The **+** button places a stop midway through the largest gap. Drag a circular
+stop on the canvas or ramp to reposition it. Use the arrows beside the percentage
+to select overlapping stops. Drag the percentage or focus it and use the arrow
+keys to adjust the selected position. The color and opacity controls apply to
+the selected stop. **−** or **Delete** removes it while keeping at least two stops.
 Keyboard focus exposes buttons and native range controls for the same actions.
 
 For a rectangle or frame, choose **Image** in the Fill picker and select a local image file.
@@ -645,21 +688,21 @@ the extra space. The preview uses the shape's proportions. Image fills default
 to centered Fill and keep their placement when the shape is resized or the image is replaced.
 
 Each shape remembers its previous paint separately for Fill and Stroke. Switching
-directly back to a Solid, Linear, or Glass paint restores those settings, including gradient direction and stop alpha;
-visiting a third mode replaces the older remembered paint. On the first switch,
-Solid and Glass use the current color or gradient's first stop; Linear makes a
-horizontal fade from that color to transparent. Glass uses the color as a subtle
+back from a different material restores the previous paint. Visiting a third
+mode replaces the older remembered paint. A new gradient fades from the
+current color to transparent. Switching from a gradient to Solid or Glass uses
+its first stop unless a previous paint is restored. Glass uses the color as a subtle
 tint and alpha as the whole effect's opacity. Remembered gradient endpoints resize
 with the shape, and duplicates own copies of both paints. Mode memory lives in the document
 alongside the active paint and participates in undo; reloading still resets the example.
 
 **Done**, **Enter**, or clicking outside commits the entire paint editor session as
-one undo step, including mode changes and edits to both stops. **Escape** or **Undo**
+one undo step, including mode changes, positioning and stop edits. **Escape** or **Undo**
 cancels the whole session and restores both the visible paint and remembered settings.
 
-The paint opacity field shows the highest stop opacity and scales both gradient
-alphas together, preserving their ratio while the original maximum is nonzero.
-If both stops are transparent, increasing opacity gives them equal alpha. The picker
+The paint opacity field shows the highest stop opacity and scales all gradient
+alphas together, preserving their ratios while the original maximum is nonzero.
+If all stops are transparent, increasing opacity gives them equal alpha. The picker
 can edit each stop's alpha independently. Stroke width changes leave geometry and
 corner radius unchanged. Opacity accepts 0–100%, and stroke width accepts 0–1,000,000.
 
@@ -912,32 +955,47 @@ when packing GPU buffers. The shared WGSL affine helper is used by both the vert
 shader and a compute-based comparison test; numerical agreement is checked with
 an explicit tolerance, not assumed to be bit-for-bit identical.
 
-Fills and strokes support solid colors, two-stop linear gradients, and liquid glass.
-Rectangle fills also support registered images. Here is a two-stop gradient.
+Fills and strokes support solid colors, multi-stop linear, radial, angular and diamond gradients, and liquid glass.
+Rectangle fills also support registered images. Here is a three-stop gradient.
 
 ```ts
 fill: {
   type: 'linear-gradient',
   start: { x: 0, y: 0 },
   end: { x: 240, y: 160 },
-  colors: [
-    { r: 1, g: 0.78, b: 0.3, a: 1 },
-    { r: 0.95, g: 0.22, b: 0.12, a: 1 },
+  stops: [
+    { offset: 0, color: { r: 1, g: 0.78, b: 0.3, a: 1 } },
+    { offset: 0.35, color: { r: 0.95, g: 0.22, b: 0.12, a: 1 } },
+    { offset: 1, color: { r: 0.46, g: 0.12, b: 0.72, a: 0.6 } },
   ],
 }
 ```
 
+Supply at least two stops ordered by offset from 0 to 1. The first and last
+colors extend beyond their stops. Equal offsets create a hard edge, with the
+last stop at that offset taking effect there. The older `colors: [start, end]`
+form still works for linear stops at 0 and 1. The editor switches to `stops` when
+you change a stop position, add a stop or choose another gradient type.
+
 Gradient endpoints use CSS pixels relative to the rectangle's top-left, before
 its node transform. Moving or rotating a node carries its paint with it; editor
 resizing updates gradient endpoints to retain their relative positions in the bounds.
-The background uses the viewport's top-left. Projection onto the gradient axis
-is clamped to its endpoints; a zero-length gradient selects the first color.
+The background uses the viewport's top-left.
 
-Color channels range from 0 to 1 and use straight alpha in scene data. Both stops
-are premultiplied before interpolation, and the result remains premultiplied for
-source-over blending. A fully transparent stop contributes no RGB. Interpolation
-uses the existing numeric render-target channel space; this is not linear-light
-color interpolation, and gamma/color-space conversion is not implemented yet.
+For `linear-gradient`, the renderer projects onto the segment from `start` to
+`end`. For `radial-gradient`, `angular-gradient` and `diamond-gradient`, `start`
+is the center and `end` is the primary radius endpoint. The optional `secondary`
+point specifies the second radius endpoint. It defaults to a clockwise quarter
+turn from the first. The two radii define local coordinates for elliptical distance,
+angle or diamond distance. The angular seam follows the primary radius. A collapsed
+axis or singular pair of radii selects the first color.
+
+Scene colors use straight alpha and sRGB channels from 0 to 1. Set the optional
+`interpolation` field on any gradient to `"srgb"` (default) or `"oklab"`.
+Adjacent colors are premultiplied by alpha in the selected space, so a fully
+transparent stop contributes no color. OKLab samples are converted back to sRGB
+and clipped to its gamut. The renderer blends premultiplied sRGB samples using
+source-over compositing.
 
 The renderer represents solid paints with identical stops and a zero-length axis.
 Solids and gradients use the same pipeline and sampling helper. Glass uses a

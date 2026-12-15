@@ -21,6 +21,7 @@ import {
   pickActionToolbarButton,
 } from "../src/ui/action-toolbar-layout.ts";
 import { EDITOR_PANEL_GAP } from "../src/editor/panel-layout.ts";
+import { layoutBoardToolbar } from "../src/board/share.ts";
 import { layoutZoomToolbar } from "../src/editor/zoom-toolbar-layout.ts";
 import { layoutEditorTopChrome } from "../src/editor/top-chrome-layout.ts";
 import { layoutIconEditor } from "../src/screens/icon-editor-layout.ts";
@@ -1013,4 +1014,29 @@ test("tooltip sizing uses the fractional widths of its action and shortcut on a 
     reset.layers[0].labels[0].y,
     reset.rectangles[0].y + reset.rectangles[0].height / 2,
   );
+});
+
+test("New artboard follows Home and stays clear of zoom in the editor and live viewer", () => {
+  for (const editable of [false, true]) {
+    for (const width of [280, 316, 320, 350, 375, 1280]) {
+      const { toolbar } = layoutBoardToolbar(width, 640, editable);
+      assert.deepEqual(
+        toolbar.buttons.map((button) => button.action),
+        editable ? ["home", "new", "view", "edit", "agent"] : ["home", "new"],
+      );
+      const zoom = layoutZoomToolbar(width, 640).panel;
+      const { panel } = toolbar;
+      assert.ok(
+        panel.x + panel.width <= zoom.x || panel.y + panel.height <= zoom.y,
+      );
+      const button = toolbar.buttons[1];
+      assert.equal(
+        pickActionToolbarButton(toolbar, {
+          x: button.x + button.width / 2,
+          y: button.y + button.height / 2,
+        })?.action,
+        "new",
+      );
+    }
+  }
 });

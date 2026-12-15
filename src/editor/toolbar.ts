@@ -163,7 +163,7 @@ export function createToolbar(
               : isEditorTool(action)
                 ? !previewing && action === state.tool
                 : action === "snap"
-                  ? !previewing && state.snapEnabled
+                  ? !previewing && state.snapEnabled && !state.snapBypassed
                   : undefined,
           disabled: previewing && action !== "preview",
           hidden: !toolbarActionAvailable(action, state),

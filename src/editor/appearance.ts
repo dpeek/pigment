@@ -1,11 +1,20 @@
 import type { Color } from "../core/color.ts";
 import type { Rect } from "../core/geometry.ts";
 import {
+  gradientStops,
+  isGradient,
+  isGradientType,
   editGlassPaint,
   IMAGE_CENTER,
   isValidGlassPaintChange,
 } from "../core/paint.ts";
-import type { GlassPaintChange, Paint, RectFill } from "../core/paint.ts";
+import type {
+  GradientChange,
+  GradientPaint,
+  GlassPaintChange,
+  Paint,
+  RectFill,
+} from "../core/paint.ts";
 import type {
   BoxNode,
   FrameNode,
@@ -26,8 +35,9 @@ type PaintTarget = Exclude<AppearanceTarget, "shadow">;
 export type ShadowDimension = "offsetX" | "offsetY" | "blur";
 export type AppearanceChange =
   | { kind: "enabled"; target: AppearanceTarget; enabled: boolean }
-  | { kind: "color"; target: AppearanceTarget; stop: 0 | 1; color: Color }
+  | { kind: "color"; target: AppearanceTarget; stop: number; color: Color }
   | { kind: "paintMode"; target: PaintTarget; mode: Paint["type"] }
+  | (GradientChange & { target: PaintTarget })
   | (GlassPaintChange & { target: PaintTarget })
   | { kind: "imageSource"; target: "fill"; assetId: string }
   | (ImagePlacementChange & { target: "fill" })
@@ -71,11 +81,20 @@ export function isPaintEnabled(
 export function getPaintColor(
   node: SceneNode,
   target: AppearanceTarget,
-  stop: 0 | 1 = 0,
+  stop = 0,
 ): Color {
   const paint = getPaint(node, target);
   if (!paint || paint.type === "image") return defaultColor(target);
-  return paint.type === "linear-gradient" ? paint.colors[stop] : paint.color;
+  return isGradient(paint)
+    ? (gradientStops(paint)[stop]?.color ?? defaultColor(target))
+    : paint.color;
+}
+
+function gradientOpacity(paint: GradientPaint): number {
+  return gradientStops(paint).reduce(
+    (max, stop) => Math.max(max, stop.color.a),
+    0,
+  );
 }
 
 /** The brightest alpha stop is the paint's opacity; stop ratios are retained. */
@@ -86,11 +105,7 @@ export function getPaintOpacity(
   const paint = getPaint(node, target);
   if (!paint) return defaultColor(target).a * 100;
   if (paint.type === "image") return (paint.opacity ?? 1) * 100;
-  return (
-    (paint.type !== "linear-gradient"
-      ? paint.color.a
-      : Math.max(paint.colors[0].a, paint.colors[1].a)) * 100
-  );
+  return (!isGradient(paint) ? paint.color.a : gradientOpacity(paint)) * 100;
 }
 
 function validColor(color: Color): boolean {
@@ -103,11 +118,39 @@ function validColor(color: Color): boolean {
 }
 
 function validPaintChange(change: PaintPickerChange): boolean {
+  if (change?.kind === "gradientInterpolation")
+    return change.interpolation === "oklab" || change.interpolation === "srgb";
+  if (change?.kind === "gradientAxis")
+    return [
+      change.start,
+      change.end,
+      ...(change.secondary === undefined ? [] : [change.secondary]),
+    ].every(
+      (point) => point && Number.isFinite(point.x) && Number.isFinite(point.y),
+    );
+  if (change?.kind === "gradientStops")
+    return (
+      Array.isArray(change.stops) &&
+      change.stops.length >= 2 &&
+      change.stops.every(
+        (stop, i) =>
+          Number.isFinite(stop?.offset) &&
+          stop.offset >= 0 &&
+          stop.offset <= 1 &&
+          (i === 0 || stop.offset >= change.stops[i - 1].offset) &&
+          validColor(stop.color),
+      )
+    );
   if (change?.kind === "paintMode")
-    return ["solid", "linear-gradient", "liquid-glass"].includes(change.mode);
+    return (
+      isGradientType(change.mode) ||
+      change.mode === "solid" ||
+      change.mode === "liquid-glass"
+    );
   return (
     change?.kind === "color" &&
-    (change.stop === 0 || change.stop === 1) &&
+    Number.isSafeInteger(change.stop) &&
+    change.stop >= 0 &&
     validColor(change.color)
   );
 }
@@ -138,6 +181,9 @@ export function isValidAppearanceChange(change: AppearanceChange): boolean {
         validPaintChange(change) &&
         (change.target !== "shadow" || change.stop === 0)
       );
+    case "gradientInterpolation":
+    case "gradientStops":
+    case "gradientAxis":
     case "paintMode":
       return (
         validPaintChange(change) && ["fill", "stroke"].includes(change.target)
@@ -191,12 +237,98 @@ function replacePaint(
     : { ...node, stroke: { ...node.stroke!, paint } };
 }
 
+/** A linear segment spans the diameter. Centered modes share the same
+ * coordinate system, so changing the shape never discards edited stops. */
+function switchGradient(
+  paint: GradientPaint,
+  type: GradientPaint["type"],
+  size: Pick<Rect, "width" | "height">,
+  alternate?: RectFill,
+): GradientPaint {
+  const { start, end } = paint;
+  const stops = gradientStops(paint);
+  const ramp = paint.interpolation
+    ? { stops, interpolation: paint.interpolation }
+    : { stops };
+  if (type === "linear-gradient") {
+    return {
+      type,
+      start: { x: 2 * start.x - end.x, y: 2 * start.y - end.y },
+      end,
+      ...ramp,
+    };
+  }
+  if (paint.type !== "linear-gradient") return { ...paint, type };
+  const center = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  if (
+    isGradient(alternate) &&
+    alternate.type !== "linear-gradient" &&
+    alternate.start.x === center.x &&
+    alternate.start.y === center.y &&
+    alternate.end.x === end.x &&
+    alternate.end.y === end.y
+  )
+    return {
+      type,
+      start: center,
+      end,
+      ...(alternate.secondary ? { secondary: alternate.secondary } : {}),
+      ...ramp,
+    };
+  const gradient = { type, start: center, end, ...ramp };
+  if (type === "angular-gradient") return gradient;
+  const aspect = size.width > 0 ? size.height / size.width : 1;
+  return {
+    ...gradient,
+    secondary: {
+      x: center.x - (end.y - center.y) * aspect,
+      y: center.y + (end.x - center.x) * aspect,
+    },
+  };
+}
+
 function editPaint(
   paint: Paint,
   change: PaintPickerChange,
   alternate: RectFill | undefined,
   size: Pick<Rect, "width" | "height">,
 ): Paint {
+  if (change.kind === "gradientInterpolation") {
+    if (
+      !isGradient(paint) ||
+      (paint.interpolation ?? "srgb") === change.interpolation
+    )
+      return paint;
+    const next = { ...paint };
+    if (change.interpolation === "srgb") delete next.interpolation;
+    else next.interpolation = change.interpolation;
+    return next;
+  }
+  if (change.kind === "gradientAxis" || change.kind === "gradientStops") {
+    if (!isGradient(paint)) return paint;
+    if (change.kind === "gradientAxis") {
+      const { start, end, secondary } = change;
+      if (paint.type !== "linear-gradient" && secondary)
+        return { ...paint, start, end, secondary };
+      if (
+        start.x === paint.start.x &&
+        start.y === paint.start.y &&
+        end.x === paint.end.x &&
+        end.y === paint.end.y
+      )
+        return paint;
+      return { ...paint, start, end };
+    }
+    if (paint.type !== "linear-gradient")
+      return { ...paint, stops: change.stops };
+    return {
+      type: paint.type,
+      start: paint.start,
+      end: paint.end,
+      stops: change.stops,
+      ...(paint.interpolation ? { interpolation: paint.interpolation } : {}),
+    };
+  }
   if (change.kind === "glassSetting") {
     return paint.type === "liquid-glass"
       ? editGlassPaint(paint, change, Math.min(size.width, size.height))
@@ -204,23 +336,53 @@ function editPaint(
   }
   if (change.kind === "paintMode") {
     if (paint.type === change.mode) return paint;
+    if (isGradient(paint) && isGradientType(change.mode))
+      return switchGradient(paint, change.mode, size, alternate);
     if (alternate?.type === change.mode) return alternate;
-    const color =
-      paint.type === "linear-gradient" ? paint.colors[0] : paint.color;
-    if (change.mode !== "linear-gradient")
+    const color = isGradient(paint)
+      ? gradientStops(paint)[0].color
+      : paint.color;
+    if (!isGradientType(change.mode))
       return { type: change.mode, color: { ...color } };
-    return {
+    if (change.mode === "angular-gradient") {
+      const start = { x: size.width / 2, y: size.height / 2 };
+      return {
+        type: change.mode,
+        start,
+        end: {
+          x: start.x + Math.min(size.width, size.height) * 0.4,
+          y: start.y,
+        },
+        stops: [
+          { offset: 0, color: { ...color } },
+          { offset: 1, color: { ...color, a: 0 } },
+        ],
+      };
+    }
+    const line: GradientPaint = {
       type: "linear-gradient",
       start: { x: 0, y: size.height / 2 },
       end: { x: size.width, y: size.height / 2 },
       colors: [{ ...color }, { ...color, a: 0 }],
     };
+    return change.mode === "linear-gradient"
+      ? line
+      : switchGradient(line, change.mode, size);
   }
-  if (paint.type !== "linear-gradient") {
+  if (!isGradient(paint)) {
     if (change.stop !== 0 || sameColor(paint.color, change.color)) return paint;
     return { ...paint, color: { ...change.color } };
   }
-  if (sameColor(paint.colors[change.stop], change.color)) return paint;
+  const previous = gradientStops(paint)[change.stop];
+  if (!previous || sameColor(previous.color, change.color)) return paint;
+  if (paint.stops)
+    return {
+      ...paint,
+      stops: paint.stops.map((s, i) =>
+        i === change.stop ? { ...s, color: { ...change.color } } : s,
+      ),
+    };
+
   const colors: [Color, Color] = [...paint.colors];
   colors[change.stop] = { ...change.color };
   return { ...paint, colors };
@@ -384,6 +546,9 @@ export function setAppearance(
     return { ...node, fill, fillAlternate: paint };
   }
   if (
+    change.kind === "gradientInterpolation" ||
+    change.kind === "gradientAxis" ||
+    change.kind === "gradientStops" ||
     change.kind === "paintMode" ||
     change.kind === "color" ||
     change.kind === "glassSetting"
@@ -399,19 +564,27 @@ export function setAppearance(
       : { ...changed, strokeAlternate: paint };
   }
   const alpha = change.opacity / 100;
-  if (paint.type !== "linear-gradient") {
+  if (!isGradient(paint)) {
     if (paint.color.a === alpha) return node;
     return replacePaint(node, change.target, {
       ...paint,
       color: { ...paint.color, a: alpha },
     });
   }
-  const maximum = Math.max(paint.colors[0].a, paint.colors[1].a);
+  const maximum = gradientOpacity(paint);
   if (maximum === alpha) return node;
   const opacity = (color: Color): Color => ({
     ...color,
     a: maximum === 0 ? alpha : (color.a / maximum) * alpha,
   });
+  if (paint.stops)
+    return replacePaint(node, change.target, {
+      ...paint,
+      stops: paint.stops.map((stop) => ({
+        ...stop,
+        color: opacity(stop.color),
+      })),
+    });
   return replacePaint(node, change.target, {
     ...paint,
     colors: [opacity(paint.colors[0]), opacity(paint.colors[1])],

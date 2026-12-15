@@ -109,7 +109,14 @@ test("image sizing, nine alignment targets, replacement and error feedback fit t
 });
 
 test("all paint modes fit beside their owner or inside compact viewports above the toolbar", () => {
-  for (const mode of ["solid", "linear-gradient", "liquid-glass"]) {
+  for (const mode of [
+    "solid",
+    "linear-gradient",
+    "radial-gradient",
+    "angular-gradient",
+    "diamond-gradient",
+    "liquid-glass",
+  ]) {
     for (const [width, height] of [
       [320, 568],
       [556, 805],
@@ -132,8 +139,13 @@ test("all paint modes fit beside their owner or inside compact viewports above t
       for (const part of [
         "solid",
         "linear",
+        "radial",
+        "angular",
+        "diamond",
         "glass",
-        ...(mode === "linear-gradient" ? ["start", "end"] : []),
+        ...(mode.endsWith("-gradient")
+          ? ["srgb", "oklab", "start", "end"]
+          : []),
         "sv",
         "hue",
         "alpha",
@@ -236,21 +248,31 @@ test("a mobile picker shifts beside action columns and fits above them when both
   );
 });
 
-test("solid paint lays out mode choices above the existing color controls", () => {
-  const result = layoutColorPicker(1280, 720, {
-    x: 1044,
-    y: 236,
-    width: 220,
-    height: 32,
-  });
+test("rectangle fill modes share a single row above the color controls", () => {
+  const result = layoutColorPicker(
+    1280,
+    720,
+    {
+      x: 1044,
+      y: 236,
+      width: 220,
+      height: 32,
+    },
+    "solid",
+    { allowImage: true },
+  );
   const { swatches, swatchLabel, ...controls } = result;
   assert.deepEqual(controls, {
     panel: { x: 788, y: 236, width: 244, height: 374 },
     scale: 1,
     header: { x: 800, y: 236, width: 220, height: 32 },
-    solid: { x: 800, y: 268, width: 212 / 3, height: 28 },
-    linear: { x: 874.6666666666666, y: 268, width: 212 / 3, height: 28 },
-    glass: { x: 949.3333333333334, y: 268, width: 212 / 3, height: 28 },
+    solid: { x: 800, y: 268, width: 28, height: 28 },
+    glass: { x: 832, y: 268, width: 28, height: 28 },
+    image: { x: 864, y: 268, width: 28, height: 28 },
+    linear: { x: 896, y: 268, width: 28, height: 28 },
+    radial: { x: 928, y: 268, width: 28, height: 28 },
+    angular: { x: 960, y: 268, width: 28, height: 28 },
+    diamond: { x: 992, y: 268, width: 28, height: 28 },
     sv: { x: 800, y: 306, width: 220, height: 156 },
     hue: { x: 800, y: 472, width: 220, height: 16 },
     alpha: { x: 800, y: 498, width: 220, height: 16 },
@@ -275,12 +297,24 @@ test("linear paint adds a gradient preview and independent stop hit regions in t
   );
   assert.equal(result.panel.height, 438);
   assert.deepEqual(result.gradient, { x: 800, y: 306, width: 220, height: 18 });
-  assert.deepEqual(result.start, { x: 800, y: 332, width: 106, height: 28 });
-  assert.deepEqual(result.end, { x: 914, y: 332, width: 106, height: 28 });
   assert.deepEqual(result.sv, { x: 800, y: 370, width: 220, height: 156 });
-  assert.equal(pickColorPickerPart(result, { x: 850, y: 346 }), "start");
-  assert.equal(pickColorPickerPart(result, { x: 960, y: 346 }), "end");
-  assert.equal(pickColorPickerPart(result, { x: 910, y: 346 }), "panel");
+  let x = result.gradient.x;
+  for (const part of ["start", "position", "end", "remove", "add"]) {
+    const bounds = result[part];
+    assert.equal(bounds.x, x);
+    assert.equal(bounds.y, 332);
+    assert.equal(bounds.height, 28);
+    assert.equal(
+      pickColorPickerPart(result, {
+        x: x + bounds.width / 2,
+        y: bounds.y + bounds.height / 2,
+      }),
+      part,
+    );
+    x += bounds.width + 4;
+  }
+  assert.equal(x - 4, 1020);
+  assert.equal(pickColorPickerPart(result, { x: 910, y: 315 }), "gradient");
   const solid = layoutColorPicker(1280, 720, result.panel, "solid");
   assert.equal(solid.start, undefined);
   assert.equal(solid.end, undefined);
@@ -288,7 +322,14 @@ test("linear paint adds a gradient preview and independent stop hit regions in t
 });
 
 test("short paint editors preserve separation and shrink their color area before other controls", () => {
-  for (const mode of ["solid", "linear-gradient", "liquid-glass"]) {
+  for (const mode of [
+    "solid",
+    "linear-gradient",
+    "radial-gradient",
+    "angular-gradient",
+    "diamond-gradient",
+    "liquid-glass",
+  ]) {
     for (const viewportHeight of [240, 250, 300, 500]) {
       const result = layoutColorPicker(
         320,
@@ -323,7 +364,12 @@ test("short paint editors preserve separation and shrink their color area before
       assert.ok(result.sv.height > 0);
       near(result.solid.height, 28 * scale);
       near(result.linear.height, result.solid.height);
-      if (mode === "linear-gradient") {
+      near(result.diamond.y, result.solid.y);
+      near(
+        result.diamond.x + result.diamond.width,
+        result.sv.x + result.sv.width,
+      );
+      if (mode.endsWith("-gradient")) {
         near(result.start.height, 28 * scale);
         near(result.end.height, result.start.height);
         near(result.sv.y - (result.start.y + result.start.height), 10 * scale);
@@ -341,7 +387,14 @@ test("short paint editors preserve separation and shrink their color area before
 });
 
 test("narrow picker footers keep Done inside the available width", () => {
-  for (const mode of ["solid", "linear-gradient", "liquid-glass"]) {
+  for (const mode of [
+    "solid",
+    "linear-gradient",
+    "radial-gradient",
+    "angular-gradient",
+    "diamond-gradient",
+    "liquid-glass",
+  ]) {
     for (const viewportWidth of [48, 72, 120, 240]) {
       const result = layoutColorPicker(
         viewportWidth,
@@ -369,7 +422,14 @@ test("narrow picker footers keep Done inside the available width", () => {
 });
 
 test("solid-only pickers omit modes and stops while retaining every color and theme control", () => {
-  for (const mode of ["solid", "linear-gradient", "liquid-glass"]) {
+  for (const mode of [
+    "solid",
+    "linear-gradient",
+    "radial-gradient",
+    "angular-gradient",
+    "diamond-gradient",
+    "liquid-glass",
+  ]) {
     for (const [width, height] of [
       [1280, 720],
       [320, 240],

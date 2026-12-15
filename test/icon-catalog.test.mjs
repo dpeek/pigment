@@ -139,7 +139,7 @@ test("catalog native hit areas and paint clip move together when navigation padd
 });
 
 test("each lower-kebab-case catalog ID resolves to editable path geometry", () => {
-  assert.equal(iconIds.length, 74);
+  assert.equal(iconIds.length, 81);
   assert.equal(new Set(iconIds).size, iconIds.length);
   assert.deepEqual(iconIds, Object.keys(iconCatalog));
   const keys = new Set();
@@ -195,7 +195,13 @@ test("session edits replace shared icon geometry while preserving the built-in r
 });
 
 test("catalog icons preserve their viewBox, paint grouping and fill or stroke style", () => {
-  const filled = new Set(["play", "pause", "skip-back", "skip-forward"]);
+  const filled = new Set([
+    "solid",
+    "play",
+    "pause",
+    "skip-back",
+    "skip-forward",
+  ]);
   const shapeCounts = {
     select: 1,
     rectangle: 1,
@@ -211,6 +217,13 @@ test("catalog icons preserve their viewBox, paint grouping and fill or stroke st
     "corner-radius": 4,
     "stroke-width": 3,
     blur: 13,
+    solid: 1,
+    "liquid-glass": 2,
+    image: 3,
+    "linear-gradient": 3,
+    "radial-gradient": 3,
+    "angular-gradient": 2,
+    "diamond-gradient": 2,
     "line-height": 4,
     "arrows-from-axis-vertical": 5,
     "square-padding-horizontal": 3,

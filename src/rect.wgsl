@@ -4,6 +4,15 @@ struct Viewport {
 }
 
 @group(0) @binding(0) var<uniform> viewport: Viewport;
+struct GradientStop {
+  color: vec4f,
+  offset: f32,
+  // Use the existing padding so each stop still occupies 32 bytes.
+  labL: f32,
+  labA: f32,
+  labB: f32,
+}
+@group(0) @binding(1) var<storage, read> stops: array<GradientStop>;
 @group(2) @binding(0) var imageTexture: texture_2d<f32>;
 @group(2) @binding(1) var imageSampler: sampler;
 
@@ -150,7 +159,56 @@ fn checkerShade(point: vec2f, size: vec2f, pixelSize: vec2f, checker: vec3f) -> 
   return mix(checker.z, checker.y, lightFraction);
 }
 
-fn rectangleColor(input: VertexOutput, fill: vec4f, stroke: vec4f) -> vec4f {
+// Retain the sampled segment for dithering only interpolated channels.
+struct PaintSample {
+  color: vec4f,
+  start: vec4f,
+  end: vec4f,
+}
+
+fn flatSample(color: vec4f) -> PaintSample {
+  return PaintSample(color, color, color);
+}
+
+fn samplePaint(point: vec2f, axis: vec4f, first: vec4f, second: vec4f) -> PaintSample {
+  if (second.a >= 0.0) {
+    return PaintSample(sampleLinearGradient(point, axis.xy, axis.zw, first, second), first, second);
+  }
+  // A negative second alpha tags an explicit ramp. Find the first stop
+  // strictly after t, skipping coincident stops without dividing by zero.
+  let base = u32(second.x);
+  let limit = base + u32(second.y);
+  var t: f32;
+  if (second.z == 0.0) {
+    t = gradientPosition(point, axis.xy, axis.zw);
+  } else {
+    if (all(first == vec4f(0))) { return flatSample(premultiply(stops[base].color)); }
+    t = centeredPosition(point - axis.xy, first, second.z);
+  }
+  if (all(axis.xy == axis.zw) || t < stops[base].offset) {
+    return flatSample(premultiply(stops[base].color));
+  }
+  var lo = base;
+  var hi = limit;
+  while (hi - lo > 1u) {
+    let mid = (lo + hi) / 2u;
+    if (stops[mid].offset <= t) { lo = mid; } else { hi = mid; }
+  }
+  let a = stops[lo];
+  if (hi == limit) { return flatSample(premultiply(a.color)); }
+  let b = stops[hi];
+  let amount = (t - a.offset) / (b.offset - a.offset);
+  if (second.a == -2.0 && amount > 0.0 && a.color.a > 0.0 && b.color.a > 0.0 && any(a.color.rgb != b.color.rgb)) {
+    let alpha = mix(a.color.a, b.color.a, amount);
+    let lab = mix(vec3f(a.labL, a.labA, a.labB), vec3f(b.labL, b.labA, b.labB), amount) / alpha;
+    return PaintSample(vec4f(oklabToSrgb(lab) * alpha, alpha), a.color, b.color);
+  }
+  return PaintSample(mix(premultiply(a.color), premultiply(b.color), amount), a.color, b.color);
+}
+
+fn rectangleColor(input: VertexOutput, fillSample: PaintSample, strokeSample: PaintSample) -> vec4f {
+  let fill = fillSample.color;
+  let stroke = strokeSample.color;
   let outerDistance = roundedRectDistance(input.paintPoint, input.shape.xy, input.shape.z);
   let innerDistance = insetRoundedRectDistance(
     input.paintPoint, input.shape.xy, input.shape.z, input.shape.w,
@@ -179,7 +237,7 @@ fn rectangleColor(input: VertexOutput, fill: vec4f, stroke: vec4f) -> vec4f {
     // of each edge pixel so separate source-over draws reproduce one rounded edge.
     let borderAlpha = stroke.a * (coverage.x - coverage.y);
     let undercoat = select((coverage.x - borderAlpha) / max(1.0 - borderAlpha, 1e-6), 1.0, coverage.x == 1.0);
-    return ditherPaint(fill, input.color0, input.color1, dither) * undercoat;
+    return ditherPaint(fill, fillSample.start, fillSample.end, dither) * undercoat;
   }
   if (blurWidth > 0.0) {
     let outerFade = coverage.x > 0.0 && coverage.x < 1.0;
@@ -192,17 +250,17 @@ fn rectangleColor(input: VertexOutput, fill: vec4f, stroke: vec4f) -> vec4f {
       return vec4f((shadow.rgb / shadow.a) * alpha, alpha);
     }
   }
-  var displayFill = ditherPaint(fill, input.color0, input.color1, dither);
+  var displayFill = ditherPaint(fill, fillSample.start, fillSample.end, dither);
   if (input.checkerboard.x > 0.0 && displayFill.a < 1.0) {
     let shade = checkerShade(input.paintPoint, input.shape.xy, paintPixelSize, input.checkerboard);
     displayFill = vec4f(displayFill.rgb + vec3f(shade) * (1.0 - displayFill.a), 1.0);
   }
-  let displayStroke = ditherPaint(stroke, input.strokeColor0, input.strokeColor1, dither);
+  let displayStroke = ditherPaint(stroke, strokeSample.start, strokeSample.end, dither);
   return compositeStroke(displayFill, displayStroke, coverage.x, coverage.y) * input.blurAndOpacity.y;
 }
 
-fn sampleStroke(input: VertexOutput) -> vec4f {
-  return sampleLinearGradient(input.paintPoint, input.strokeGradient.xy, input.strokeGradient.zw, input.strokeColor0, input.strokeColor1);
+fn sampleStroke(input: VertexOutput) -> PaintSample {
+  return samplePaint(input.paintPoint, input.strokeGradient, input.strokeColor0, input.strokeColor1);
 }
 
 fn intervalCoverage(point: f32, length: f32, pixelWidth: f32) -> f32 {
@@ -239,13 +297,13 @@ fn sampleImageFill(input: VertexOutput) -> vec4f {
 
 @fragment
 fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
-  let fill = sampleLinearGradient(input.paintPoint, input.gradient.xy, input.gradient.zw, input.color0, input.color1);
+  let fill = samplePaint(input.paintPoint, input.gradient, input.color0, input.color1);
   return rectangleColor(input, fill, sampleStroke(input));
 }
 
 @fragment
 fn imageFragment(input: VertexOutput) -> @location(0) vec4f {
-  return rectangleColor(input, sampleImageFill(input), sampleStroke(input));
+  return rectangleColor(input, flatSample(sampleImageFill(input)), sampleStroke(input));
 }
 
 fn frameCoverage(input: VertexOutput) -> f32 {

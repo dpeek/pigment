@@ -2,9 +2,11 @@ import "./style.css";
 import {
   connectBoard,
   openBoard,
+  isBoardHome,
   requestViewLink,
   subscribeBoardView,
 } from "./board/client";
+import { createBoardHome } from "./board/home";
 import { createBoardShareToolbar } from "./board/share";
 import { createBoardImages, withImageBitmap } from "./board/image-client";
 import { createBoardViewer } from "./board/viewer";
@@ -26,7 +28,6 @@ import { observeFrameInputs } from "./app-invalidation";
 import { createEditor } from "./editor/editor";
 import { initialSceneCamera } from "./editor/initial-camera";
 import { createZoomToolbar } from "./editor/zoom-toolbar";
-import { layoutZoomToolbarInBounds } from "./editor/zoom-toolbar-layout";
 import {
   componentPageNames,
   type ComponentPage,
@@ -92,11 +93,29 @@ function showBoardStatus(output: HTMLOutputElement, message: string): void {
   output.value = visible ? message : "";
 }
 
+function applyTheme() {
+  for (const id of colorTokenIds) {
+    const { r, g, b, a } = themeColor(id);
+    document.documentElement.style.setProperty(
+      `--theme-${id}`,
+      `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`,
+    );
+  }
+}
+
 async function start(): Promise<void> {
   const board = await openBoard();
   if (board)
     document.querySelector<HTMLElement>("#board-header")!.hidden = false;
   loadThemeOverrides();
+  const events = new AbortController();
+  if (!board && isBoardHome()) {
+    document.body.dataset.screen = "home";
+    applyTheme();
+    createBoardHome(events.signal).open();
+    import.meta.hot?.dispose(() => events.abort());
+    return;
+  }
   const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
   const editorScreen = document.querySelector<HTMLElement>("#editor-screen")!;
   const catalogScreen = document.querySelector<HTMLElement>(
@@ -111,20 +130,13 @@ async function start(): Promise<void> {
   const themeSurface = document.querySelector<HTMLElement>("#theme-panel")!;
   const navigationElement =
     document.querySelector<HTMLElement>("#screen-navigation")!;
-  const events = new AbortController();
   let drawWorkspace: ((timestamp: number) => void) | undefined;
   const clock = createFrameClock((timestamp) => {
     if (!drawWorkspace) return;
     try {
       motion.sample(timestamp);
       if (appliedThemeRevision !== themeRevision()) {
-        for (const id of colorTokenIds) {
-          const { r, g, b, a } = themeColor(id);
-          document.documentElement.style.setProperty(
-            `--theme-${id}`,
-            `rgb(${r * 255} ${g * 255} ${b * 255} / ${a})`,
-          );
-        }
+        applyTheme();
         appliedThemeRevision = themeRevision();
       }
       drawWorkspace(timestamp);
@@ -201,9 +213,41 @@ async function start(): Promise<void> {
   );
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   observeFrameInputs(canvas, clock.invalidate, events.signal);
+  let session: ReturnType<typeof connectBoard> | undefined;
+  const home =
+    board &&
+    createBoardHome(events.signal, {
+      board,
+      renderer,
+      hasPendingChanges: () => session?.hasPendingChanges ?? false,
+    });
   const boardImages =
     board &&
-    createBoardImages(board, renderer, clock.invalidate, events.signal);
+    createBoardImages(
+      board,
+      renderer,
+      () => {
+        home?.schedule();
+        clock.invalidate();
+      },
+      events.signal,
+    );
+  function boardToolbar(focusTarget: () => HTMLElement) {
+    const controls = document.querySelector<HTMLElement>("#board-controls")!;
+    controls.hidden = false;
+    return createBoardShareToolbar(
+      canvas,
+      controls,
+      home!.open,
+      board?.access === "edit"
+        ? () => requestViewLink(board, events.signal)
+        : undefined,
+      focusTarget,
+      clock.invalidate,
+      events.signal,
+      motion,
+    );
+  }
   const tooltips = createTooltipController(window, events.signal, motion);
 
   function drawOverlay(
@@ -273,7 +317,7 @@ async function start(): Promise<void> {
   if (board?.access === "view") {
     editorScreen.hidden = editorScreen.inert = true;
     navigationElement.hidden = true;
-    document.title = "Live view · Pigment";
+    const share = boardToolbar(() => canvas);
     canvas.tabIndex = 0;
     canvas.setAttribute("aria-label", "Read-only artboard");
     document.body.dataset.screen = "viewer";
@@ -293,12 +337,6 @@ async function start(): Promise<void> {
         semanticPrefix: "viewer",
         id: "viewer-zoom-toolbar",
         resetLabel: "Fit to content",
-        layout: (zoom, minZoom) =>
-          layoutZoomToolbarInBounds(
-            appToolbarFrame(canvas.clientWidth, canvas.clientHeight),
-            zoom,
-            minZoom,
-          ),
       },
     );
     events.signal.addEventListener("abort", zoomToolbar.destroy, {
@@ -309,6 +347,7 @@ async function start(): Promise<void> {
       (scene) => {
         boardImages?.hydrate(scene);
         viewer.applyBoardScene(scene);
+        home?.schedule(viewer.scene);
       },
       (message) => {
         showBoardStatus(status, message);
@@ -318,7 +357,11 @@ async function start(): Promise<void> {
     drawWorkspace = (timestamp) =>
       playback.render((overlay) => {
         zoomToolbar.update(viewer.camera.zoom, false, viewer.minZoom);
-        return drawOverlay(overlay, uiLayers(zoomToolbar.overlay), timestamp);
+        return drawOverlay(
+          overlay,
+          [...uiLayers(zoomToolbar.overlay), share.overlay],
+          timestamp,
+        );
       });
     clock.invalidate();
     import.meta.hot?.dispose(() => {
@@ -338,7 +381,6 @@ async function start(): Promise<void> {
       renderer.registerImage(assetId, bitmap),
     );
   }
-  let session: ReturnType<typeof connectBoard> | undefined;
   let preview: Awaited<ReturnType<typeof createPlayback>> | undefined;
   let previewSession: AbortController | undefined;
   let loadingPreview = false;
@@ -354,6 +396,7 @@ async function start(): Promise<void> {
       ? {
           commit(operations) {
             boardImages?.hydrate(editor.scene);
+            home?.schedule(editor.scene);
             session?.commit(operations);
           },
         }
@@ -420,33 +463,24 @@ async function start(): Promise<void> {
   }
 
   if (board) {
-    const controls = document.querySelector<HTMLElement>("#board-controls")!;
     const status = document.querySelector<HTMLOutputElement>("#board-status")!;
-    controls.hidden = false;
     navigationElement.hidden = true;
     editorScreen.setAttribute("role", "region");
     editorScreen.removeAttribute("aria-labelledby");
     editorScreen.setAttribute("aria-label", "Artboard editor");
-    document.title = "Artboard · Pigment";
     activeScreen = "editor";
     document.body.dataset.screen = activeScreen;
-    const share = createBoardShareToolbar(
-      canvas,
-      controls,
-      () => requestViewLink(board, events.signal),
-      () =>
-        preview
-          ? canvas
-          : document.querySelector<HTMLElement>("#editor-surface")!,
-      clock.invalidate,
-      events.signal,
-      motion,
+    const share = boardToolbar(() =>
+      preview
+        ? canvas
+        : document.querySelector<HTMLElement>("#editor-surface")!,
     );
     session = connectBoard(
       board,
       (scene) => {
         editor.applyBoardScene(scene);
         boardImages?.hydrate(editor.scene);
+        home?.schedule(editor.scene);
         preview?.applyBoardScene(editor.scene);
       },
       (message) => {

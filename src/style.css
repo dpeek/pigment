@@ -332,7 +332,7 @@ body:is([data-screen="viewer"], [data-screen="preview"]) canvas:active {
 #viewer-status {
   position: absolute;
   top: 16px;
-  left: 16px;
+  left: 106px;
   padding: 6px 10px;
   border-radius: 14px;
   background: var(--theme-surface);
@@ -341,7 +341,7 @@ body:is([data-screen="viewer"], [data-screen="preview"]) canvas:active {
 }
 @media (max-width: 420px) {
   #viewer-status {
-    top: 8px;
+    top: 62px;
     left: 8px;
   }
 }

@@ -681,6 +681,10 @@ export function createPropertiesInspector(
   );
 
   return {
+    setGradientTransform: paints.setGradientTransform,
+    get gradientOverlay() {
+      return paints.gradientOverlay;
+    },
     trigger: accordion.trigger,
     get popupBounds() {
       return selector.popupBounds ?? paints.popupBounds;

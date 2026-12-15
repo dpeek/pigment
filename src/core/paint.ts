@@ -1,5 +1,6 @@
-import { interpolateColors, premultiply } from "./color.ts";
+import { interpolateColors, interpolateOklab, premultiply } from "./color.ts";
 import type { Color, PremultipliedColor } from "./color.ts";
+import { invert } from "./geometry.ts";
 import type { Point } from "./geometry.ts";
 
 export type SolidPaint = {
@@ -7,16 +8,120 @@ export type SolidPaint = {
   color: Color;
 };
 
-/**
- * Two stops at t=0 and t=1. Endpoints are local CSS pixels measured from the
- * rectangle's top-left, before applying its scene-node transform.
- */
+export type GradientInterpolation = "srgb" | "oklab";
+export type GradientChange =
+  | { kind: "gradientInterpolation"; interpolation: GradientInterpolation }
+  | { kind: "gradientAxis"; start: Point; end: Point; secondary?: Point }
+  | { kind: "gradientStops"; stops: readonly GradientStop[] };
+
+export type GradientStop = { offset: number; color: Color };
+
+/** Endpoints are local CSS pixels, before the node transform. Older paints
+ * store only the colors at 0 and 1. Preserve that form until stops change. */
 export type LinearGradientPaint = {
   type: "linear-gradient";
+  interpolation?: GradientInterpolation;
   start: Point;
   end: Point;
-  colors: readonly [Color, Color];
+} & (
+  | { colors: readonly [Color, Color]; stops?: never }
+  | { stops: readonly GradientStop[]; colors?: never }
+);
+
+export type CenteredGradientPaint = {
+  interpolation?: GradientInterpolation;
+  type: "radial-gradient" | "angular-gradient" | "diamond-gradient";
+  /** Center, zero-angle radius and optional second radius in local pixels. */
+  start: Point;
+  end: Point;
+  secondary?: Point;
+  stops: readonly GradientStop[];
+  colors?: never;
 };
+export type GradientPaint = LinearGradientPaint | CenteredGradientPaint;
+export const GRADIENT_NAMES = {
+  "linear-gradient": "Linear",
+  "radial-gradient": "Radial",
+  "angular-gradient": "Angular",
+  "diamond-gradient": "Diamond",
+} as const;
+
+export function isGradientType(type: string): type is GradientPaint["type"] {
+  return typeof type === "string" && Object.hasOwn(GRADIENT_NAMES, type);
+}
+export function isGradient(
+  paint: RectFill | undefined,
+): paint is GradientPaint {
+  return !!paint && isGradientType(paint.type);
+}
+
+/** The implicit secondary radius is a clockwise quarter turn of the primary. */
+export function secondaryPoint(paint: CenteredGradientPaint): Point {
+  const { start, end } = paint;
+  return (
+    paint.secondary ?? {
+      x: start.x - (end.y - start.y),
+      y: start.y + (end.x - start.x),
+    }
+  );
+}
+
+/** Invert once per GPU instance. Keep the translation separate so the center
+ * stays exact and tiny gradients far from the local origin retain precision. */
+export function gradientBasis(paint: CenteredGradientPaint) {
+  const { start, end } = paint;
+  const side = secondaryPoint(paint);
+  return invert({
+    a: end.x - start.x,
+    b: end.y - start.y,
+    c: side.x - start.x,
+    d: side.y - start.y,
+    tx: 0,
+    ty: 0,
+  });
+}
+
+export function angularPosition(x: number, y: number): number {
+  if (y === 0) return x < 0 ? 0.5 : 0;
+  const turns = Math.atan2(y, x) / (Math.PI * 2);
+  return turns < 0 ? 1 + turns : turns;
+}
+
+export function gradientStops(paint: GradientPaint): readonly GradientStop[] {
+  return (
+    paint.stops ?? [
+      { offset: 0, color: paint.colors[0] },
+      { offset: 1, color: paint.colors[1] },
+    ]
+  );
+}
+
+/** Equal offsets make a hard edge. The last stop at the edge wins. */
+export function sampleStops(
+  stops: readonly GradientStop[],
+  t: number,
+  interpolation: GradientInterpolation = "srgb",
+): PremultipliedColor {
+  const right = stops.findIndex((stop) => stop.offset > t);
+  if (right <= 0)
+    return premultiply(stops[right === 0 ? 0 : stops.length - 1].color);
+  const a = stops[right - 1],
+    b = stops[right];
+  const mix = interpolation === "oklab" ? interpolateOklab : interpolateColors;
+  return mix(a.color, b.color, (t - a.offset) / (b.offset - a.offset));
+}
+
+/** Insertion uses the existing ramp so the new stop doesn't alter its appearance. */
+export function sampledStop(
+  stops: readonly GradientStop[],
+  offset: number,
+  interpolation?: GradientInterpolation,
+): GradientStop {
+  const { r, g, b, a } = sampleStops(stops, offset, interpolation);
+  const channel = (value: number) =>
+    a === 0 ? 0 : Math.min(1, Math.max(0, value / a));
+  return { offset, color: { r: channel(r), g: channel(g), b: channel(b), a } };
+}
 
 /** Backdrop lens for rectangle paints. Alpha controls the entire glass effect. */
 export type LiquidGlassPaint = {
@@ -144,7 +249,7 @@ export function editGlassPaint(
   return next;
 }
 
-export type Paint = SolidPaint | LinearGradientPaint | LiquidGlassPaint;
+export type Paint = SolidPaint | GradientPaint | LiquidGlassPaint;
 
 export type ImageFit = "cover" | "contain";
 export type ImagePosition = Point;
@@ -185,11 +290,30 @@ export function samplePaint(paint: Paint, point: Point): PremultipliedColor {
     case "solid":
     case "liquid-glass":
       return premultiply(paint.color);
+    case "radial-gradient":
+    case "angular-gradient":
+    case "diamond-gradient": {
+      const basis = gradientBasis(paint);
+      if (!basis) return premultiply(paint.stops[0].color);
+      const dx = point.x - paint.start.x,
+        dy = point.y - paint.start.y;
+      const u = basis.a * dx + basis.c * dy,
+        v = basis.b * dx + basis.d * dy;
+      const t =
+        paint.type === "angular-gradient"
+          ? angularPosition(u, v)
+          : paint.type === "diamond-gradient"
+            ? Math.abs(u) + Math.abs(v)
+            : Math.hypot(u, v);
+      return sampleStops(paint.stops, Math.min(1, t), paint.interpolation);
+    }
     case "linear-gradient":
-      return interpolateColors(
-        paint.colors[0],
-        paint.colors[1],
-        gradientPosition(point, paint.start, paint.end),
-      );
+      const t = gradientPosition(point, paint.start, paint.end);
+      if (paint.colors && paint.interpolation !== "oklab")
+        return interpolateColors(paint.colors[0], paint.colors[1], t);
+      const stops = gradientStops(paint);
+      if (paint.start.x === paint.end.x && paint.start.y === paint.end.y)
+        return premultiply(stops[0].color);
+      return sampleStops(stops, t, paint.interpolation);
   }
 }

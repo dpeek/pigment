@@ -1,5 +1,9 @@
 import paintShader from "../src/shaders/paint.wgsl?raw";
-import { gradientPosition, samplePaint } from "../src/core/paint";
+import {
+  gradientPosition,
+  gradientStops,
+  samplePaint,
+} from "../src/core/paint";
 import type { LinearGradientPaint, SolidPaint } from "../src/core/paint";
 import type { Color } from "../src/core/color";
 import type { Point } from "../src/core/geometry";
@@ -147,7 +151,9 @@ cases.forEach(({ paint, point }, index) => {
   const start = paint.type === "solid" ? { x: 0, y: 0 } : paint.start;
   const end = paint.type === "solid" ? { x: 0, y: 0 } : paint.end;
   const [c0, c1] =
-    paint.type === "solid" ? [paint.color, paint.color] : paint.colors;
+    paint.type === "solid"
+      ? [paint.color, paint.color]
+      : gradientStops(paint).map((stop) => stop.color);
   packed.set(
     [
       start.x,

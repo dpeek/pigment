@@ -27,7 +27,7 @@ function layoutScene(scene: Scene): Scene {
 }
 
 /** A clipped frame's own bounds already enclose everything visible through it. */
-function boardBounds(scene: Scene) {
+export function boardBounds(scene: Scene) {
   return getSelectionBounds(
     resolveScene(scene)
       .filter((entry) => !entry.clipFrames.length)

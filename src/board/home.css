@@ -1,0 +1,278 @@
+body[data-screen="home"] > :not(#artboards, #error) {
+  display: none;
+}
+body[data-screen="home"] #artboards {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+}
+#artboards {
+  --inset: 24px;
+  --line: color-mix(in srgb, var(--theme-text) 11%, transparent);
+  width: min(846px, 100% - 32px);
+  max-width: none;
+  max-height: min(82dvh, 780px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-sizing: border-box;
+  padding: 0;
+  color: var(--theme-text);
+  background: var(--theme-surface);
+  box-shadow:
+    0 24px 80px #0006,
+    0 4px 16px #0003;
+  font-size: 14px;
+}
+#artboards[open] {
+  display: flex;
+  flex-direction: column;
+}
+#artboards.few-boards {
+  width: min(620px, 100% - 32px);
+}
+#artboards.one-board {
+  width: min(450px, 100% - 32px);
+}
+#artboards.one-board .board-grid {
+  grid-template-columns: 1fr;
+}
+#artboards::backdrop {
+  background: #0008;
+  backdrop-filter: blur(5px);
+}
+#artboards :is(button, a, input) {
+  font: inherit;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  text-box-trim: none;
+}
+#artboards :focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+#artboards :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px var(--inset);
+}
+#artboards header {
+  border-bottom: 1px solid var(--line);
+}
+#artboards h1 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  margin: 0 auto 0 0;
+}
+#artboards .new-artboard,
+#artboards .board-rename button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  background: var(--theme-accent);
+  font-size: 13px;
+  font-weight: 550;
+}
+#artboards .new-artboard:hover {
+  filter: brightness(1.1);
+}
+#artboards .new-artboard span {
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1;
+}
+#artboards .close-artboards {
+  font-size: 24px;
+  line-height: 32px;
+  width: 32px;
+  color: var(--theme-text-muted);
+}
+#artboards .board-list {
+  padding: 0 var(--inset) var(--inset);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#artboards .board-list[aria-busy="true"] {
+  opacity: 0.65;
+  cursor: progress;
+}
+#artboards h2 {
+  font-size: 14px;
+  font-weight: 550;
+  margin: 24px 0 16px;
+}
+#artboards .board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(218px, 100%), 1fr));
+  gap: 22px 18px;
+}
+#artboards .recent-board {
+  position: relative;
+  min-width: 0;
+}
+#artboards .board-link {
+  display: block;
+  border-radius: 10px;
+}
+#artboards .board-preview {
+  pointer-events: none;
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  aspect-ratio: 8 / 5;
+  background: var(--theme-field-background);
+}
+#artboards .board-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+#artboards .board-link:hover .board-preview::after {
+  box-shadow: inset 0 0 0 2px var(--theme-accent);
+}
+#artboards .board-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+#artboards .pinned-board {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  background: #151515bf;
+  color: white;
+  border: 1px solid #ffffff25;
+  border-radius: 20px;
+  padding: 6px 9px;
+}
+#artboards .board-link[aria-current] .board-meta::before {
+  display: inline-block;
+  content: "";
+  vertical-align: middle;
+  margin: 0 6px 2px 0;
+  background: var(--theme-accent);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+#artboards .board-name,
+#artboards .board-meta {
+  display: block;
+  margin-right: 34px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-box-trim: none;
+}
+#artboards .board-name {
+  margin-top: 10px;
+  line-height: 19px;
+  font-weight: 550;
+}
+#artboards .board-meta {
+  color: var(--theme-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  margin-top: 2px;
+}
+#artboards .board-options {
+  position: absolute;
+  right: 0;
+  bottom: 6px;
+  width: 30px;
+  height: 30px;
+  letter-spacing: 1px;
+  font-size: 10px;
+  color: var(--theme-text-muted);
+}
+#artboards button:is(:hover, [aria-expanded="true"]) {
+  background: var(--theme-hover);
+  color: var(--theme-text);
+}
+#artboards .board-actions {
+  position: absolute;
+  bottom: 40px;
+  right: 0;
+  background: var(--theme-surface);
+  box-shadow: 0 4px 20px #0006;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  width: 138px;
+  padding: 5px;
+}
+#artboards .board-actions button {
+  display: block;
+  padding: 9px 10px;
+  text-align: left;
+  width: 100%;
+  font-size: 13px;
+}
+#artboards .board-rename {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+}
+#artboards .board-rename input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  background: var(--theme-field-background);
+  cursor: text;
+}
+#artboards .no-boards {
+  text-align: center;
+  padding: 40px 0 20px;
+  display: grid;
+  gap: 18px;
+}
+#artboards .no-boards button {
+  color: var(--theme-accent);
+  padding: 10px;
+}
+#artboards footer {
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+#artboards .clear-boards {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 7px 8px;
+}
+@media (max-width: 560px) {
+  #artboards {
+    --inset: 16px;
+    max-height: calc(100dvh - 28px);
+  }
+  #artboards h1 {
+    font-size: 18px;
+  }
+  #artboards header,
+  #artboards footer {
+    gap: 6px;
+    padding-block: 12px;
+  }
+  #artboards .new-artboard {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  #artboards .board-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(175px, 100%), 1fr));
+    gap: 16px 12px;
+  }
+}
