@@ -6,8 +6,33 @@ import {
   type Camera,
 } from "../core/camera.ts";
 import type { Rect } from "../core/geometry.ts";
+import { layoutToolbar } from "./toolbar-layout.ts";
 
 const viewportPadding = 24;
+
+/** Keep the first view of a new copy clear of the layer and property panels. */
+export function initialCopyCamera(
+  bounds: Rect,
+  width: number,
+  height: number,
+): Camera {
+  const { layersViewport, panelViewport } = layoutToolbar(width, height, {
+    canInsertComponents: true,
+    canPreview: true,
+  });
+  const left = layersViewport.x + layersViewport.width;
+  const top = Math.max(layersViewport.y, panelViewport.y);
+  const bottom = Math.min(
+    layersViewport.y + layersViewport.height,
+    panelViewport.y + panelViewport.height,
+  );
+  const fitted = initialSceneCamera(
+    bounds,
+    panelViewport.x - left,
+    bottom - top,
+  );
+  return { ...fitted, x: left + fitted.x, y: top + fitted.y };
+}
 
 /** Fit the opening view to the full canvas, with editor panels floating above it. */
 export function initialSceneCamera(

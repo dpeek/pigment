@@ -18,15 +18,19 @@ const uuid =
 const boardPath = new RegExp(`^${basePath}/b/(${uuid})/${uuid}$`);
 const validPreview = /^data:image\/(webp|png|jpeg);base64,[a-z0-9+/]+=*$/i;
 
-export function boardName(entry: RecentBoard) {
+export function boardName(entry: Pick<RecentBoard, "name">) {
   return entry.name || "Untitled artboard";
 }
 
-export function copyName(source: RecentBoard, items: RecentBoard[]) {
+export function copyName(
+  source: Pick<RecentBoard, "name">,
+  items: RecentBoard[],
+  kind: "Copy" | "Remix" = "Copy",
+) {
   const title = boardName(source).replace(/^Copy(?: \d+)? of /, "");
   const names = new Set(items.map(boardName));
   for (let n = 1; ; n++) {
-    const prefix = n === 1 ? "Copy of " : `Copy ${n} of `;
+    const prefix = n === 1 ? `${kind} of ` : `${kind} ${n} of `;
     const name = (prefix + title).slice(0, 100).trimEnd();
     if (!names.has(name)) return name;
   }

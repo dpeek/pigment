@@ -23,7 +23,12 @@ export default defineConfig({
     assets: {
       basePath,
       notFoundHandling: "single-page-application",
-      runWorkerFirst: [basePath, `${basePath}/b/*`, `${basePath}/api/*`],
+      runWorkerFirst: [
+        basePath,
+        `${basePath}/b/*`,
+        `${basePath}/gallery/*`,
+        `${basePath}/api/*`,
+      ],
     },
   },
 });

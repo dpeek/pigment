@@ -212,3 +212,27 @@ test("the artboard browser can be bookmarked without allocating a blank board", 
   );
   assert.equal(await openBoard(), undefined);
 });
+
+test("opening a gallery URL reads a fixed scene without creating a live board", async (t) => {
+  const origin = "https://pigment.test";
+  const path = "/pigment/gallery/blue-hour";
+  const location = new URL(path, origin);
+  installGlobal(t, "location", location);
+  const requests = [];
+  installGlobal(t, "fetch", async (url, options) => {
+    requests.push([url, options.method ?? "GET"]);
+    return Response.json({
+      access: "view",
+      revision: 0,
+      scene: emptyBoardScene(),
+    });
+  });
+  const board = await openBoard();
+  assert.equal(board.access, "view");
+  assert.equal(board.featured.name, "Blue hour");
+  assert.equal(board.syncUrl, undefined);
+  assert.equal(board.operationsUrl, undefined);
+  location.pathname = "/pigment/gallery/unknown";
+  await assert.rejects(openBoard(), /unavailable/);
+  assert.deepEqual(requests, [[path + "?view=scene", "GET"]]);
+});

@@ -9,7 +9,7 @@ body[data-screen="home"] #artboards {
 #artboards {
   --inset: 24px;
   --line: color-mix(in srgb, var(--theme-text) 11%, transparent);
-  width: min(846px, 100% - 32px);
+  width: min(962px, 100% - 32px);
   max-width: none;
   max-height: min(82dvh, 780px);
   border: 1px solid var(--line);
@@ -26,15 +26,6 @@ body[data-screen="home"] #artboards {
 #artboards[open] {
   display: flex;
   flex-direction: column;
-}
-#artboards.few-boards {
-  width: min(620px, 100% - 32px);
-}
-#artboards.one-board {
-  width: min(450px, 100% - 32px);
-}
-#artboards.one-board .board-grid {
-  grid-template-columns: 1fr;
 }
 #artboards::backdrop {
   background: #0008;
@@ -110,9 +101,19 @@ body[data-screen="home"] #artboards {
   font-weight: 550;
   margin: 24px 0 16px;
 }
+#artboards .featured-heading {
+  display: flex;
+  align-items: baseline;
+}
+#artboards .featured-heading span {
+  margin-left: 12px;
+  color: var(--theme-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
 #artboards .board-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(218px, 100%), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 22px 18px;
 }
 #artboards .recent-board {
@@ -146,6 +147,12 @@ body[data-screen="home"] #artboards {
   height: 100%;
   object-fit: contain;
   display: block;
+}
+#artboards .featured-boards .board-preview {
+  aspect-ratio: 364 / 246;
+}
+#artboards .featured-boards :is(.board-name, .board-meta) {
+  margin-right: 0;
 }
 #artboards .pinned-board {
   position: absolute;
@@ -235,14 +242,13 @@ body[data-screen="home"] #artboards {
   cursor: text;
 }
 #artboards .no-boards {
-  text-align: center;
-  padding: 40px 0 20px;
-  display: grid;
-  gap: 18px;
+  color: var(--theme-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-box-trim: none;
 }
 #artboards .no-boards button {
   color: var(--theme-accent);
-  padding: 10px;
 }
 #artboards footer {
   border-top: 1px solid var(--line);
@@ -253,6 +259,11 @@ body[data-screen="home"] #artboards {
   margin-left: auto;
   flex-shrink: 0;
   padding: 7px 8px;
+}
+@media (max-width: 760px) {
+  #artboards .board-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 560px) {
   #artboards {
@@ -272,7 +283,57 @@ body[data-screen="home"] #artboards {
     font-size: 12px;
   }
   #artboards .board-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(175px, 100%), 1fr));
     gap: 16px 12px;
   }
+}
+
+#board-header .remix-bar {
+  position: absolute;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 8px 8px 8px 16px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  pointer-events: auto;
+  color: var(--theme-text);
+  background: var(--theme-surface);
+  border: 1px solid var(--theme-border);
+  border-radius: 16px;
+  box-shadow: 0 4px 18px #0004;
+}
+.remix-caption {
+  display: grid;
+  gap: 7px;
+  padding-block: 4px;
+}
+.remix-caption strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+.remix-status {
+  font-size: 12px;
+  color: var(--theme-text-muted);
+}
+.remix-bar button {
+  border: 0;
+  border-radius: 9px;
+  padding: 0 20px;
+  min-height: 38px;
+  font: inherit;
+  font-weight: 550;
+  background: var(--theme-accent);
+  color: var(--theme-text);
+  cursor: pointer;
+}
+.remix-bar button:hover {
+  filter: brightness(1.1);
+}
+.remix-bar button:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }

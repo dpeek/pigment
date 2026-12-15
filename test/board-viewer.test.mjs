@@ -266,3 +266,14 @@ test("reader Fit animates all the way back to a board fitted below ten percent",
   sample(360);
   assert.deepEqual(viewer.camera, fitted);
 });
+
+test("fitting a featured board reserves space for the remix bar", (t) => {
+  const { viewer } = setup(t, board(rect("study", 0, 0, 364, 246)), {
+    fitInset: 64,
+  });
+  assertCentered(viewer.camera, 182, 123);
+  near(worldToScreen(viewer.camera, { x: 0, y: 246 }).y, 600 - 64 - 24);
+  viewer.zoomIn();
+  viewer.fit();
+  near(worldToScreen(viewer.camera, { x: 0, y: 0 }).y, 64 + 24);
+});

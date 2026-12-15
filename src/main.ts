@@ -9,7 +9,7 @@ import {
 import { createBoardHome } from "./board/home";
 import { createBoardShareToolbar } from "./board/share";
 import { createBoardImages, withImageBitmap } from "./board/image-client";
-import { createBoardViewer } from "./board/viewer";
+import { boardBounds, createBoardViewer } from "./board/viewer";
 import {
   AFTERGLOW_COLLAPSED_FRAMES,
   AFTERGLOW_COVER_ID,
@@ -26,7 +26,7 @@ import type { Scene } from "./scene";
 import { createMotion } from "./core/motion";
 import { observeFrameInputs } from "./app-invalidation";
 import { createEditor } from "./editor/editor";
-import { initialSceneCamera } from "./editor/initial-camera";
+import { initialCopyCamera, initialSceneCamera } from "./editor/initial-camera";
 import { createZoomToolbar } from "./editor/zoom-toolbar";
 import {
   componentPageNames,
@@ -222,16 +222,17 @@ async function start(): Promise<void> {
       hasPendingChanges: () => session?.hasPendingChanges ?? false,
     });
   const boardImages =
-    board &&
-    createBoardImages(
-      board,
-      renderer,
-      () => {
-        home?.schedule();
-        clock.invalidate();
-      },
-      events.signal,
-    );
+    board && "assetsUrl" in board
+      ? createBoardImages(
+          board,
+          renderer,
+          () => {
+            home?.schedule();
+            clock.invalidate();
+          },
+          events.signal,
+        )
+      : undefined;
   function boardToolbar(focusTarget: () => HTMLElement) {
     const controls = document.querySelector<HTMLElement>("#board-controls")!;
     controls.hidden = false;
@@ -292,7 +293,11 @@ async function start(): Promise<void> {
       initial,
       clock.invalidate,
       signal,
-      { initialCamera: camera, motion },
+      {
+        initialCamera: camera,
+        motion,
+        fitInset: board && "featured" in board ? 64 : 0,
+      },
     );
     return {
       viewer,
@@ -342,18 +347,19 @@ async function start(): Promise<void> {
     events.signal.addEventListener("abort", zoomToolbar.destroy, {
       once: true,
     });
-    subscribeBoardView(
-      board,
-      (scene) => {
-        boardImages?.hydrate(scene);
-        viewer.applyBoardScene(scene);
-        home?.schedule(viewer.scene);
-      },
-      (message) => {
-        showBoardStatus(status, message);
-      },
-      events.signal,
-    );
+    if ("syncUrl" in board)
+      subscribeBoardView(
+        board,
+        (scene) => {
+          boardImages?.hydrate(scene);
+          viewer.applyBoardScene(scene);
+          home?.schedule(viewer.scene);
+        },
+        (message) => {
+          showBoardStatus(status, message);
+        },
+        events.signal,
+      );
     drawWorkspace = (timestamp) =>
       playback.render((overlay) => {
         zoomToolbar.update(viewer.camera.zoom, false, viewer.minZoom);
@@ -389,6 +395,8 @@ async function start(): Promise<void> {
     (glassDemo
       ? createLiquidGlassScene(canvas.clientWidth, canvas.clientHeight)
       : scene);
+  // Only remixes and duplicates start at revision zero with artwork.
+  const copyBounds = board?.revision === 0 && boardBounds(board.scene);
   const editor = createEditor(canvas, initialScene, {
     motion,
     clock,
@@ -416,8 +424,9 @@ async function start(): Promise<void> {
         return assetId;
       }),
     removeImage: boardImages?.discardImport ?? renderer.removeImage,
-    initialCamera:
-      board || glassDemo
+    initialCamera: copyBounds
+      ? initialCopyCamera(copyBounds, canvas.clientWidth, canvas.clientHeight)
+      : board || glassDemo
         ? undefined
         : initialSceneCamera(
             EXAMPLE_SCENE_BOUNDS,

@@ -7,6 +7,7 @@ import {
   applyBoardOperations,
   type BoardOperation,
 } from "./document.ts";
+import { featuredAt, galleryPath, type FeaturedBoard } from "./featured.ts";
 import { decodeBoardScene, type BoardScene } from "./scene.ts";
 import { readBoardStore, type BoardSnapshot } from "./store.ts";
 import type { Scene } from "../scene.ts";
@@ -20,6 +21,10 @@ export type EditableBoard = BoardResources & {
 };
 export type ViewBoard = BoardResources & { access: "view"; syncUrl: string };
 export type Board = EditableBoard | ViewBoard;
+export type GalleryView = BoardSnapshot & {
+  access: "view";
+  featured: FeaturedBoard;
+};
 type ConnectionState = "connecting" | "live" | "reconnecting";
 type Batch = { requestId: string; operations: BoardOperation[] };
 
@@ -59,7 +64,7 @@ export function isBoardHome() {
   );
 }
 
-export async function openBoard(): Promise<Board | undefined> {
+export async function openBoard(): Promise<Board | GalleryView | undefined> {
   if (isBoardHome()) return;
   if (
     location.pathname === `${basePath}/` &&
@@ -71,6 +76,14 @@ export async function openBoard(): Promise<Board | undefined> {
     });
     const { url } = await creation.json();
     history.replaceState(null, "", url + location.search);
+  }
+  if (location.pathname.startsWith(galleryPath)) {
+    const featured = featuredAt(location.pathname);
+    if (!featured) throw new Error("This featured artboard is unavailable.");
+    const snapshot = await (
+      await boardRequest(location.pathname + "?view=scene")
+    ).json();
+    return { access: "view", featured, ...decodeSnapshot(snapshot) };
   }
   if (!location.pathname.startsWith(`${basePath}/b/`)) return;
   const board = await (

@@ -2,7 +2,9 @@ import "./home.css";
 import { DEFAULT_CAMERA } from "../core/camera.ts";
 import { initialSceneCamera } from "../editor/initial-camera.ts";
 import type { Renderer } from "../renderer.ts";
-import { duplicateBoard, type Board } from "./client.ts";
+import { basePath } from "../base-path.ts";
+import { featuredBoards, galleryPath, type FeaturedBoard } from "./featured.ts";
+import { duplicateBoard, type Board, type GalleryView } from "./client.ts";
 import { boardBounds } from "./viewer.ts";
 import {
   boardName,
@@ -45,14 +47,18 @@ function lastOpened(time: number) {
 export function createBoardHome(
   signal: AbortSignal,
   current?: {
-    board: Board;
+    board: Board | GalleryView;
     renderer: Renderer;
     hasPendingChanges: () => boolean;
   },
 ) {
   const recents = createRecents();
   const board = current?.board;
-  const id = board && recents.open(location.pathname, board.access).id;
+  const featured = board && "featured" in board ? board.featured : undefined;
+  const id =
+    board && !featured
+      ? recents.open(location.pathname, board.access).id
+      : undefined;
   const dialog = document.querySelector<HTMLDialogElement>("#artboards")!;
   const list = dialog.querySelector<HTMLElement>(".board-list")!;
   const note = dialog.querySelector<HTMLElement>(".board-note")!;
@@ -63,6 +69,10 @@ export function createBoardHome(
   let timer: number | undefined;
 
   function updateTitle() {
+    if (featured) {
+      document.title = featured.name + " · Featured · Pigment";
+      return;
+    }
     if (!board || !id) {
       document.title = "Artboards · Pigment";
       return;
@@ -120,6 +130,47 @@ export function createBoardHome(
     menu = undefined;
   }
 
+  async function makeCopy(item: RecentBoard | FeaturedBoard) {
+    const remix = "slug" in item;
+    const path = await duplicateBoard(
+      remix ? galleryPath + item.slug : item.path,
+      signal,
+    );
+    signal.throwIfAborted();
+    const name = copyName(item, recents.list(), remix ? "Remix" : "Copy");
+    const copy = recents.open(path, "edit");
+    recents.update(copy.id, { name });
+    return copy.path;
+  }
+
+  function showRemix(item: FeaturedBoard) {
+    const bar = element("div", "remix-bar");
+    const caption = element("div", "remix-caption");
+    const status = element("span", "remix-status", item.medium);
+    status.setAttribute("role", "status");
+    caption.append(element("strong", "", item.name), status);
+    const button = action("Remix", async () => {
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      button.textContent = "Remixing…";
+      status.textContent = item.medium;
+      try {
+        const path = await makeCopy(item);
+        location.assign(path);
+      } catch {
+        status.textContent = "Couldn’t remix. Try again.";
+      } finally {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        button.textContent = "Remix";
+      }
+    });
+    button.title = "Create your own editable copy";
+    bar.append(caption, button);
+    document.querySelector("#board-header")!.append(bar);
+    signal.addEventListener("abort", () => bar.remove(), { once: true });
+  }
+
   async function duplicate(item: RecentBoard, toggle: HTMLButtonElement) {
     if (list.inert) return;
     hideMenu();
@@ -133,12 +184,8 @@ export function createBoardHome(
     clear.disabled = true;
     note.textContent = "Duplicating artboard and images…";
     try {
-      const path = await duplicateBoard(item.path, signal);
-      if (signal.aborted) return;
-      const name = copyName(item, recents.list());
-      const copy = recents.open(path, "edit");
-      recents.update(copy.id, { name });
-      if (dialog.open) location.assign(copy.path);
+      const path = await makeCopy(item);
+      if (dialog.open) location.assign(path);
     } catch {
       note.textContent = "Couldn’t duplicate this artboard. Try again.";
       toggle.focus();
@@ -175,20 +222,15 @@ export function createBoardHome(
     input.select();
   }
 
-  function tile(item: RecentBoard) {
-    const card = element("article", "recent-board");
-    const title = boardName(item);
+  function boardLink(path: string, title: string, thumbnail?: string) {
     const link = element("a", "board-link");
-    link.href = item.path;
-    link.dataset.id = item.id;
+    link.href = path;
     const art = element("div", "board-preview");
     const image = element("img", "");
     image.alt = "";
-    if (item.thumbnail) image.src = item.thumbnail;
+    if (thumbnail) image.src = thumbnail;
     art.append(image);
-    if (item.pinned) art.append(element("span", "pinned-board", "Pinned"));
-    const active = item.path === location.pathname;
-    if (active) {
+    if (path === location.pathname) {
       link.setAttribute("aria-current", "page");
       link.onclick = (e) => {
         if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
@@ -199,14 +241,30 @@ export function createBoardHome(
     }
     const name = element("strong", "board-name", title);
     name.title = title;
-    const info = element("span", "board-meta");
-    info.append(
-      element("span", "", item.access === "edit" ? "Can edit" : "View only"),
-      document.createTextNode(
-        " · " + (active ? "Current" : lastOpened(item.opened)),
-      ),
+    link.append(art, name);
+    return { link, art };
+  }
+
+  function featuredTile(item: FeaturedBoard) {
+    const { link } = boardLink(
+      galleryPath + item.slug,
+      item.name,
+      `${basePath}/featured/${item.slug}.webp`,
     );
-    link.append(art, name, info);
+    link.append(element("span", "board-meta", item.medium));
+    return link;
+  }
+
+  function tile(item: RecentBoard) {
+    const card = element("article", "recent-board");
+    const title = boardName(item);
+    const { link, art } = boardLink(item.path, title, item.thumbnail);
+    link.dataset.id = item.id;
+    if (item.pinned) art.append(element("span", "pinned-board", "Pinned"));
+    const access = item.access === "edit" ? "Can edit" : "View only";
+    const when =
+      item.path === location.pathname ? "Current" : lastOpened(item.opened);
+    link.append(element("span", "board-meta", access + " · " + when));
     const toggle = action("•••", () => {
       if (!options.hidden) {
         hideMenu();
@@ -253,37 +311,39 @@ export function createBoardHome(
     hideMenu();
     updateTitle();
     const items = recents.list();
-    dialog.classList.toggle("few-boards", items.length === 2);
-    dialog.classList.toggle("one-board", items.length < 2);
-    list.replaceChildren();
+    const gallery = element("div", "board-grid featured-boards");
+    gallery.append(...featuredBoards.map(featuredTile));
+    const heading = element("div", "featured-heading");
+    heading.append(
+      element("h2", "", "Featured"),
+      element("span", "", "Open a study to remix it"),
+    );
+    list.replaceChildren(heading, gallery, element("h2", "", "Recent"));
     if (items.length) {
       const grid = element("div", "board-grid");
       grid.append(...items.map(tile));
-      list.append(element("h2", "", "Recent"), grid);
-    }
-    if (!items.length) {
+      list.append(grid);
+    } else {
       const empty = element("div", "no-boards");
-      empty.append(
-        element("strong", "", "No recent artboards"),
-        board
-          ? action("Remember this artboard", () => {
-              recents.open(location.pathname, board.access);
-              schedule();
-              capture();
-              render(id);
-            })
-          : element(
-              "span",
-              "board-empty-note",
-              "Artboards you open in this browser will appear here.",
-            ),
-      );
+      if (board && !featured) {
+        empty.append(
+          action("Remember this artboard", () => {
+            recents.open(location.pathname, board.access);
+            schedule();
+            capture();
+            render(id);
+          }),
+        );
+      } else {
+        empty.textContent =
+          "Artboards you create or open in this browser will appear here.";
+      }
       list.append(empty);
     }
     clear.hidden = !items.length;
     if (!list.inert)
       note.textContent = recents.persistent
-        ? "Names, previews and links are saved in this browser only."
+        ? "Your recent artboards are listed only in this browser."
         : "Browser storage unavailable. Keep a copy of your links.";
     if (focus) list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
   }
@@ -367,7 +427,8 @@ export function createBoardHome(
     { once: true },
   );
   updateTitle();
-  if (board) schedule();
+  if (featured) showRemix(featured);
+  if (id) schedule();
   return {
     schedule,
     open() {

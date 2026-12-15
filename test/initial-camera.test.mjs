@@ -6,7 +6,11 @@ import {
   MIN_ZOOM,
   worldToScreen,
 } from "../src/core/camera.ts";
-import { initialSceneCamera } from "../src/editor/initial-camera.ts";
+import { layoutToolbar } from "../src/editor/toolbar-layout.ts";
+import {
+  initialCopyCamera,
+  initialSceneCamera,
+} from "../src/editor/initial-camera.ts";
 import { EXAMPLE_SCENE_BOUNDS } from "../src/example-scene.ts";
 import { resetMetrics, updateMetric } from "../src/ui/metrics.ts";
 import { resetTypography, updateTypography } from "../src/ui/typography.ts";
@@ -86,4 +90,28 @@ test("opening fit obeys the camera zoom limits and handles unusable sizes", () =
     initialSceneCamera({ ...bounds, x: NaN }, 1280, 720),
     DEFAULT_CAMERA,
   );
+});
+
+test("fresh copies fit between the editor controls on mobile and desktop", () => {
+  const art = { x: 360, y: 160, width: 364, height: 246 };
+  for (const [width, height] of [
+    [390, 844],
+    [800, 600],
+    [1280, 820],
+  ]) {
+    const camera = initialCopyCamera(art, width, height);
+    const { layersViewport, panelViewport } = layoutToolbar(width, height, {
+      canInsertComponents: true,
+      canPreview: true,
+    });
+    const start = worldToScreen(camera, art);
+    const end = worldToScreen(camera, {
+      x: art.x + art.width,
+      y: art.y + art.height,
+    });
+    assert.ok(start.x >= layersViewport.x + layersViewport.width);
+    assert.ok(start.y >= panelViewport.y);
+    assert.ok(end.x <= panelViewport.x);
+    assert.ok(end.y <= layersViewport.y + layersViewport.height);
+  }
 });

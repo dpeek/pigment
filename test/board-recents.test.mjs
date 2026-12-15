@@ -157,3 +157,11 @@ test("storage denial degrades to memory and a quota error drops the preview befo
   assert.equal(restored.name, "Untouched");
   assert.equal(restored.thumbnail, undefined);
 });
+
+test("remixes get independent local names without replacing the original", () => {
+  const source = { name: "Blue hour" };
+  const first = { name: copyName(source, [], "Remix") };
+  assert.equal(first.name, "Remix of Blue hour");
+  assert.equal(copyName(source, [first], "Remix"), "Remix 2 of Blue hour");
+  assert.equal(source.name, "Blue hour");
+});

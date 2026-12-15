@@ -24,10 +24,17 @@ Replacing a fill retains its previous image for duplicates and undo.
 
 Click **Home** at the top left of an editor or live view to open **Artboards**.
 Click **+** beside Home to create a blank shared canvas directly in the same tab.
-Bookmark `/pigment/?home` to browse without creating a board. Choose a preview
-to reopen a board, or use **•••** to rename, duplicate, pin, unpin or forget it.
-Pinned boards appear first, followed by up to
-24 recent boards. A preview shows the content at the last visit.
+Bookmark `/pigment/?home` to browse without creating a board.
+
+**Featured** opens four public gradient studies in the read-only viewer. Try
+`/pigment/gallery/blue-hour` for the radial gradient study. Choose **Remix**
+to open a new editable board with the study’s layers and independent sharing
+links. Anyone can browse these fixed snapshots without an account. Only the
+remix enters your browser history in **Recent**.
+
+Under **Recent**, choose a preview to reopen a board, or use **•••** to rename,
+duplicate, pin, unpin or forget it. Pinned boards appear first, followed by up
+to 24 recent boards. A preview shows the content at the last visit.
 
 Choose **••• → Duplicate** on an editable or view-only board to open an
 editable copy in the same tab. It starts with the latest saved scene and its
@@ -40,6 +47,11 @@ names are private to the browser. If you open both links for the same board,
 Home keeps the edit link. Anyone using this browser profile can reopen it.
 Save important links separately, especially before using **Clear history** on
 a shared device. Forgetting a link leaves the shared artboard intact.
+
+The featured collection is curated in `src/board/featured.ts`. Each entry
+uses a standalone scene from `gallery/` registered in `worker/gallery.ts`
+and a WebP preview in `public/featured/`. These scenes use native shapes and
+gradients and contain no source links or board-specific image assets.
 
 ### Artboard components
 

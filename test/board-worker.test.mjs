@@ -6,6 +6,7 @@ import { crc32 } from "node:zlib";
 import { Miniflare } from "miniflare";
 import { createMergeableStore } from "tinybase/mergeable-store";
 import { createWsSynchronizer } from "tinybase/synchronizers/synchronizer-ws-client";
+import { featuredBoards, galleryPath } from "../src/board/featured.ts";
 import { BoardImageStorage } from "../worker/image-storage.ts";
 import { MAX_BOARD_IMAGE_BYTES } from "../src/board/image-assets.ts";
 
@@ -525,6 +526,81 @@ function paddedPng(size, seed) {
   chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
   return Buffer.concat([png.subarray(0, -12), chunk, png.subarray(-12)]);
 }
+
+test("featured studies are immutable, public and remix into independent collaborative boards", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const get = (path) => fetch(origin + path);
+    const post = (path, body) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body && JSON.stringify(body),
+      });
+    expect((await get(galleryPath + "missing")).status).toBe(404);
+    expect((await post(galleryPath + "missing/duplicate")).status).toBe(404);
+    const copies = new Set();
+    for (const item of featuredBoards) {
+      const path = galleryPath + item.slug;
+      const preview = Bun.file("public/featured/" + item.slug + ".webp");
+      expect(preview.size).toBeGreaterThan(0);
+      const html = await fetch(origin + path, {
+        headers: { Accept: "text/html" },
+      });
+      expect(await html.text()).toContain('id="canvas"');
+      expect(html.headers.get("vary")).toContain("Accept");
+      const original = await (await get(path + "?view=scene")).json();
+      expect(original).toMatchObject({
+        access: "view",
+        revision: 0,
+        duplicateUrl: path + "/duplicate",
+      });
+      expect(original.operationsUrl).toBeUndefined();
+      expect(original.syncUrl).toBeUndefined();
+      expect(JSON.stringify(original)).not.toContain("/pigment/b/");
+      expect(original.scene.children[0].name).toBe(item.name);
+      expect(JSON.stringify(original.scene)).toContain(
+        item.medium.toLowerCase().replace(" ", "-"),
+      );
+      expect((await post(path)).status).toBe(405);
+      for (const endpoint of ["operations", "sync", "view-link", "assets"]) {
+        expect((await post(path + "/" + endpoint)).status).toBe(404);
+      }
+      expect((await get(original.duplicateUrl)).status).toBe(405);
+      const result = await post(original.duplicateUrl, {
+        scene: { children: [] },
+      });
+      expect(result.status).toBe(201);
+      const { url } = await result.json();
+      expect(copies.has(url)).toBe(false);
+      copies.add(url);
+      const copy = await (await get(url + "?view=scene")).json();
+      expect(copy.access).toBe("edit");
+      expect(copy.revision).toBe(0);
+      expect(copy.scene).toEqual(original.scene);
+      const edit = await post(copy.operationsUrl, {
+        requestId: crypto.randomUUID(),
+        baseRevision: 0,
+        operations: [
+          {
+            op: "set",
+            id: copy.scene.children[0].id,
+            values: { name: "My remix" },
+          },
+        ],
+      });
+      expect(edit.status).toBe(200);
+      const { url: view } = await (await post(copy.viewLinkUrl)).json();
+      const shared = await (await get(view + "?view=scene")).json();
+      expect(shared.scene.children[0].name).toBe("My remix");
+      expect(await (await get(path)).json()).toEqual(original);
+    }
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test("either link can duplicate the committed scene and only its referenced images into an independent board", async () => {
   const config = await workerConfig();

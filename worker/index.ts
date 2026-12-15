@@ -21,7 +21,9 @@ import {
   emptyBoardScene,
 } from "../src/board/document.ts";
 import { boardImageIds } from "../src/board/image-assets.ts";
-import { encodeBoardScene } from "../src/board/scene.ts";
+import { featuredAt, galleryPath } from "../src/board/featured.ts";
+import { featuredScene } from "./gallery.ts";
+import { decodeBoardScene, encodeBoardScene } from "../src/board/scene.ts";
 import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
 import type { Scene, SceneNode } from "../src/scene.ts";
 import { agentGuide } from "./agent-guide.ts";
@@ -41,6 +43,28 @@ type Env = { ASSETS: Fetcher; BOARD_IMAGES: R2Bucket };
 
 function json(body: unknown, status = 200, headers?: HeadersInit): Response {
   const response = Response.json(body, { status, headers });
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  return response;
+}
+
+function wantsHtml(request: Request, url: URL) {
+  const accept = request.headers.get("accept");
+  return (
+    url.searchParams.get("format") !== "json" &&
+    accept?.includes("text/html") &&
+    !accept.includes("application/json")
+  );
+}
+
+async function boardHtml(env: Env, url: URL) {
+  const html = await env.ASSETS.fetch(
+    new Request(new URL(`${basePath}/`, url), {
+      headers: { Accept: "text/html" },
+    }),
+  );
+  const response = new Response(html.body, html);
+  response.headers.set("Vary", "Accept");
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Referrer-Policy", "no-referrer");
   return response;
@@ -338,9 +362,11 @@ export class Artboard extends WsServerDurableObject<Env> {
     writeBoardStore(initial, scene, 0);
     const content = initial.getMergeableContent();
     const ids = boardImageIds(scene);
+    if (ids.size && !source?.boardKey)
+      throw new Error("Cannot initialize image fills without a source board.");
     try {
       const registerImages =
-        source && ids.size
+        source?.boardKey && ids.size
           ? await this.images.prepareCopy(source.boardKey, ids)
           : undefined;
       this.ctx.storage.transactionSync(() => {
@@ -419,22 +445,9 @@ export class Artboard extends WsServerDurableObject<Env> {
         ? `<${schemaUrl}>; rel="describedby"`
         : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
     const linkHeader = `${boardLink}, <${agentGuideUrl}>; rel="help"; type="text/html"`;
-    const accept = request.headers.get("accept");
-    if (
-      url.searchParams.get("format") !== "json" &&
-      accept?.includes("text/html") &&
-      !accept.includes("application/json")
-    ) {
-      const html = await this.env.ASSETS.fetch(
-        new Request(new URL(`${basePath}/`, url), {
-          headers: { Accept: "text/html" },
-        }),
-      );
-      const response = new Response(html.body, html);
-      response.headers.set("Vary", "Accept");
+    if (wantsHtml(request, url)) {
+      const response = await boardHtml(this.env, url);
       response.headers.set("Link", linkHeader);
-      response.headers.set("Cache-Control", "no-store");
-      response.headers.set("Referrer-Policy", "no-referrer");
       return new HTMLRewriter()
         .on("head", {
           element: (element) => {
@@ -609,7 +622,7 @@ export class Artboard extends WsServerDurableObject<Env> {
   }
 }
 
-type CopySource = { scene: Scene; boardKey: string };
+type CopySource = { scene: Scene; boardKey?: string };
 
 function boardNamespace(ctx: Pick<ExecutionContext, "exports">) {
   return (ctx.exports as { Artboard: DurableObjectNamespace<Artboard> })
@@ -650,6 +663,32 @@ export default {
       return createBoard(boards);
     if (pathname === schemaUrl && request.method === "GET")
       return json(batchSchema);
+    if (pathname.startsWith(galleryPath)) {
+      const duplicate = pathname.endsWith("/duplicate");
+      const path = duplicate
+        ? pathname.slice(0, -"/duplicate".length)
+        : pathname;
+      const item = featuredAt(path);
+      if (!item) return json({ error: "Artboard not found." }, 404);
+      const method = duplicate ? "POST" : "GET";
+      if (request.method !== method)
+        return json({ error: "Method not allowed." }, 405, { Allow: method });
+      const scene = featuredScene(item);
+      if (duplicate)
+        return createBoard(boards, { scene: decodeBoardScene(scene) });
+      if (wantsHtml(request, url)) return boardHtml(env, url);
+      return json(
+        {
+          schemaVersion: BOARD_SCHEMA_VERSION,
+          access: "view",
+          revision: 0,
+          duplicateUrl: path + "/duplicate",
+          scene,
+        },
+        200,
+        { Vary: "Accept" },
+      );
+    }
     const match = boardRoute.exec(pathname);
     if (match) return boards.getByName(match[1]).fetch(request);
     if (
