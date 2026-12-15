@@ -6,7 +6,7 @@ import {
   rootPage,
   subscribeBoardView,
 } from "./board/client";
-import { createBoardHome } from "./board/home";
+import { showBoardHome, trackBoard } from "./board/home";
 import { createSharePreview, renderShareImage } from "./board/preview";
 import { createBoardShareToolbar } from "./board/share";
 import { createBoardImages, withImageBitmap } from "./board/image-client";
@@ -113,7 +113,7 @@ async function start(): Promise<void> {
   if (rootPage() === "home") {
     document.body.dataset.screen = "home";
     applyTheme();
-    createBoardHome(events.signal).open();
+    showBoardHome(events.signal);
     // The playground uses hash routes on the same pathname as the gallery.
     window.addEventListener("hashchange", () => location.reload(), {
       signal: events.signal,
@@ -230,19 +230,13 @@ async function start(): Promise<void> {
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   observeFrameInputs(canvas, clock.invalidate, events.signal);
   let session: ReturnType<typeof connectBoard> | undefined;
-  const home =
-    board &&
-    createBoardHome(events.signal, {
-      board,
-      renderer,
-      hasPendingChanges: () => session?.hasPendingChanges ?? false,
-    });
+  const recent = board && trackBoard(board, renderer, events.signal);
   const boardImages = board
     ? createBoardImages(
         board,
         renderer,
         () => {
-          home?.schedule();
+          recent?.schedule();
           clock.invalidate();
         },
         events.signal,
@@ -254,7 +248,7 @@ async function start(): Promise<void> {
     return createBoardShareToolbar(
       canvas,
       controls,
-      home!.open,
+      recent?.capture,
       board?.access === "edit"
         ? {
             view: () => requestViewLink(board, events.signal),
@@ -377,7 +371,7 @@ async function start(): Promise<void> {
         (scene) => {
           boardImages?.hydrate(scene);
           viewer.applyBoardScene(scene);
-          home?.schedule(viewer.scene);
+          recent?.schedule(viewer.scene);
         },
         (message) => {
           showBoardStatus(status, message);
@@ -428,7 +422,7 @@ async function start(): Promise<void> {
       ? {
           commit(operations) {
             boardImages?.hydrate(editor.scene);
-            home?.schedule(editor.scene);
+            recent?.schedule(editor.scene);
             session?.commit(operations);
           },
         }
@@ -513,7 +507,7 @@ async function start(): Promise<void> {
       (scene) => {
         editor.applyBoardScene(scene);
         boardImages?.hydrate(editor.scene);
-        home?.schedule(editor.scene);
+        recent?.schedule(editor.scene);
         preview?.applyBoardScene(editor.scene);
       },
       (message) => {

@@ -65,7 +65,7 @@ export function layoutBoardToolbar(
 export function createBoardShareToolbar(
   canvas: HTMLCanvasElement,
   container: HTMLElement,
-  openHome: () => void,
+  captureThumbnail: (() => void) | undefined,
   links:
     | {
         view: () => Promise<string>;
@@ -127,11 +127,10 @@ export function createBoardShareToolbar(
     layout,
     focusTarget,
     activate: (kind) => {
-      if (kind === "home") {
-        dismissFallback();
-        openHome();
-      } else if (kind === "new") location.assign(`${basePath}/?new`);
-      else void copy(kind);
+      if (kind === "home" || kind === "new") {
+        captureThumbnail?.();
+        location.assign(kind === "home" ? `${basePath}/` : `${basePath}/?new`);
+      } else void copy(kind);
     },
   });
 

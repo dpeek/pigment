@@ -9,7 +9,12 @@ import {
 import { openSubmission } from "./submission.ts";
 import type { Renderer } from "../renderer.ts";
 import { appHost, legacyHost } from "../base-path.ts";
-import { duplicateBoard, type Board, type GalleryView } from "./client.ts";
+import {
+  duplicateBoard,
+  hasQueuedEdits,
+  type Board,
+  type GalleryView,
+} from "./client.ts";
 import { renderThumbnail } from "./preview.ts";
 import {
   boardName,
@@ -53,52 +58,88 @@ function lastOpened(time: number) {
   });
 }
 
-export function createBoardHome(
+async function makeCopy(
+  recents: ReturnType<typeof createRecents>,
   signal: AbortSignal,
-  current?: {
-    board: Board | GalleryView;
-    renderer: Renderer;
-    hasPendingChanges: () => boolean;
-  },
+  source: string,
+  title: string,
+  kind: "Remix" | "Copy",
+) {
+  const path = await duplicateBoard(source, signal);
+  signal.throwIfAborted();
+  const name = copyName({ name: title }, recents.list(), kind);
+  const copy = recents.open(path, "edit");
+  recents.update(copy.id, { name });
+  return copy.path;
+}
+
+function showRemix(
+  item: CommunityItem,
+  recents: ReturnType<typeof createRecents>,
+  signal: AbortSignal,
+) {
+  const bar = element("div", "remix-bar");
+  const caption = element("div", "remix-caption");
+  const author = byline(item);
+  const status = element("span", "remix-status", author);
+  status.setAttribute("role", "status");
+  status.title = author;
+  const name = element("strong", "", item.title);
+  name.title = item.title;
+  caption.append(name, status);
+  bar.append(caption);
+  if (item.description) {
+    const details = element("details", "gallery-details");
+    details.append(
+      element("summary", "", "About"),
+      element("p", "", item.description),
+    );
+    bar.append(details);
+  }
+  const button = action("Remix", async () => {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = "Remixing…";
+    status.textContent = author;
+    try {
+      const path = await makeCopy(
+        recents,
+        signal,
+        galleryPath + item.id,
+        item.title,
+        "Remix",
+      );
+      location.assign(path);
+    } catch {
+      status.textContent = "Couldn’t remix. Try again.";
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.textContent = "Remix";
+    }
+  });
+  button.title = "Create your own editable copy";
+  bar.append(button);
+  document.querySelector("#board-header")!.append(bar);
+  signal.addEventListener("abort", () => bar.remove(), { once: true });
+}
+
+export function trackBoard(
+  board: Board | GalleryView,
+  renderer: Renderer,
+  signal: AbortSignal,
 ) {
   const recents = createRecents();
-  const board = current?.board;
-  const entry = board && "community" in board ? board.community : undefined;
-  const id =
-    board && !entry
-      ? recents.open(location.pathname, board.access).id
-      : undefined;
-  const dialog = document.querySelector<HTMLDialogElement>("#artboards")!;
-  const list = dialog.querySelector<HTMLElement>(".board-list")!;
-  const note = dialog.querySelector<HTMLElement>(".board-note")!;
-  const clear = dialog.querySelector<HTMLButtonElement>(".clear-boards")!;
-  const close = dialog.querySelector<HTMLButtonElement>(".close-artboards")!;
-  const recovering = location.hostname === legacyHost;
-  if (!board) {
-    dialog.querySelector("h1")!.textContent = recovering
-      ? "Pigment"
-      : "Pigment Gallery";
-    if (recovering) {
-      const gallery = dialog.querySelector<HTMLAnchorElement>(".new-artboard")!;
-      gallery.textContent = "Open gallery";
-      gallery.href = `https://${appHost}/`;
-    }
+  if ("community" in board) {
+    document.title = board.community.title + " · Gallery · Pigment";
+    showRemix(board.community, recents, signal);
+    return;
   }
-  let menu: HTMLElement | undefined;
-  let scene = board?.scene;
+  const { id } = recents.open(location.pathname, board.access);
+  let scene = board.scene;
   let timer: number | undefined;
 
   function updateTitle() {
-    if (entry) {
-      document.title = entry.title + " · Gallery · Pigment";
-      return;
-    }
-    if (!board || !id) {
-      document.title = recovering
-        ? "Recent on dpeek.com · Pigment"
-        : "Pigment Gallery";
-      return;
-    }
     const name = recents.read(id)?.name;
     document.title = [
       name,
@@ -113,16 +154,11 @@ export function createBoardHome(
     if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
-    if (signal.aborted || !id || !scene || !current || !recents.read(id))
-      return;
+    if (signal.aborted || !recents.read(id)) return;
     try {
-      const thumbnail = renderThumbnail(current.renderer, scene);
-      if (thumbnail.startsWith("data:image/")) {
+      const thumbnail = renderThumbnail(renderer, scene);
+      if (thumbnail.startsWith("data:image/"))
         recents.update(id, { thumbnail });
-        const image =
-          list.querySelector<HTMLImageElement>("[aria-current] img");
-        if (image) image.src = thumbnail;
-      }
     } catch {
       // Thumbnail encoding is optional. A failed preview must never block editing.
     }
@@ -134,6 +170,38 @@ export function createBoardHome(
     timer = window.setTimeout(capture, 500);
   }
 
+  window.addEventListener(
+    "storage",
+    (event) => {
+      if (event.key === null || event.key === recentPrefix + id) updateTitle();
+    },
+    { signal },
+  );
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  updateTitle();
+  schedule();
+  return { schedule, capture };
+}
+
+export function showBoardHome(signal: AbortSignal) {
+  const recents = createRecents();
+  const home = document.querySelector<HTMLElement>("#artboards")!;
+  home.hidden = false;
+  const list = home.querySelector<HTMLElement>(".board-list")!;
+  const note = home.querySelector<HTMLElement>(".board-note")!;
+  const clear = home.querySelector<HTMLButtonElement>(".clear-boards")!;
+  const newBoard = home.querySelector<HTMLAnchorElement>(".new-artboard")!;
+  const recovering = location.hostname === legacyHost;
+  document.title = recovering
+    ? "Recent on dpeek.com · Pigment"
+    : "Pigment Gallery";
+  if (recovering) {
+    home.querySelector("h1")!.textContent = "Pigment";
+    newBoard.textContent = "Open gallery";
+    newBoard.href = `https://${appHost}/`;
+  }
+  let menu: HTMLElement | undefined;
+
   function hideMenu() {
     if (!menu) return;
     menu.hidden = true;
@@ -141,65 +209,12 @@ export function createBoardHome(
     menu = undefined;
   }
 
-  async function makeCopy(
-    source: string,
-    title: string,
-    kind: "Remix" | "Copy",
-  ) {
-    const path = await duplicateBoard(source, signal);
-    signal.throwIfAborted();
-    const name = copyName({ name: title }, recents.list(), kind);
-    const copy = recents.open(path, "edit");
-    recents.update(copy.id, { name });
-    return copy.path;
-  }
-
-  function showRemix(item: CommunityItem) {
-    const bar = element("div", "remix-bar");
-    const caption = element("div", "remix-caption");
-    const author = byline(item);
-    const status = element("span", "remix-status", author);
-    status.setAttribute("role", "status");
-    status.title = author;
-    const name = element("strong", "", item.title);
-    name.title = item.title;
-    caption.append(name, status);
-    bar.append(caption);
-    if (item.description) {
-      const details = element("details", "gallery-details");
-      details.append(
-        element("summary", "", "About"),
-        element("p", "", item.description),
-      );
-      bar.append(details);
-    }
-    const button = action("Remix", async () => {
-      button.disabled = true;
-      button.setAttribute("aria-busy", "true");
-      button.textContent = "Remixing…";
-      status.textContent = author;
-      try {
-        const path = await makeCopy(galleryPath + item.id, item.title, "Remix");
-        location.assign(path);
-      } catch {
-        status.textContent = "Couldn’t remix. Try again.";
-      } finally {
-        button.disabled = false;
-        button.removeAttribute("aria-busy");
-        button.textContent = "Remix";
-      }
-    });
-    button.title = "Create your own editable copy";
-    bar.append(button);
-    document.querySelector("#board-header")!.append(bar);
-    signal.addEventListener("abort", () => bar.remove(), { once: true });
-  }
-
   async function duplicate(item: RecentBoard, toggle: HTMLButtonElement) {
     if (list.inert) return;
     hideMenu();
-    if (item.id === id && current?.hasPendingChanges()) {
-      note.textContent = "Wait for your changes to save, then try again.";
+    if (hasQueuedEdits(item.id)) {
+      note.textContent =
+        "Reopen this artboard to finish saving before duplicating it.";
       toggle.focus();
       return;
     }
@@ -208,8 +223,14 @@ export function createBoardHome(
     clear.disabled = true;
     note.textContent = "Duplicating artboard and images…";
     try {
-      const path = await makeCopy(item.path, item.name, "Copy");
-      if (dialog.open) location.assign(path);
+      const path = await makeCopy(
+        recents,
+        signal,
+        item.path,
+        item.name,
+        "Copy",
+      );
+      location.assign(path);
     } catch {
       note.textContent = "Couldn’t duplicate this artboard. Try again.";
       toggle.focus();
@@ -254,15 +275,6 @@ export function createBoardHome(
     image.alt = "";
     if (thumbnail) image.src = thumbnail;
     art.append(image);
-    if (path === location.pathname) {
-      link.setAttribute("aria-current", "page");
-      link.onclick = (e) => {
-        if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
-          e.preventDefault();
-          dialog.close();
-        }
-      };
-    }
     const name = element("strong", "board-name", title);
     name.title = title;
     link.append(art, name);
@@ -276,8 +288,7 @@ export function createBoardHome(
     link.dataset.id = item.id;
     if (item.pinned) art.append(element("span", "pinned-board", "Pinned"));
     const access = item.access === "edit" ? "Can edit" : "View only";
-    const when =
-      item.path === location.pathname ? "Current" : lastOpened(item.opened);
+    const when = lastOpened(item.opened);
     link.append(element("span", "board-meta", access + " · " + when));
     const toggle = action("•••", () => {
       if (!options.hidden) {
@@ -306,11 +317,7 @@ export function createBoardHome(
             action("Submit to gallery", () => {
               hideMenu();
               toggle.focus();
-              void openSubmission(
-                item,
-                () => item.id === id && !!current?.hasPendingChanges(),
-                signal,
-              );
+              void openSubmission(item, () => hasQueuedEdits(item.id), signal);
             }),
           ]
         : []),
@@ -327,7 +334,7 @@ export function createBoardHome(
           return;
         recents.forget(item.id);
         render();
-        returnFocus.focus();
+        newBoard.focus();
       }),
     );
     card.append(link, toggle, options);
@@ -384,10 +391,9 @@ export function createBoardHome(
 
   function render(focus?: string) {
     hideMenu();
-    updateTitle();
     const items = recents.list();
     list.replaceChildren(...(recovering ? [] : [community]));
-    if (items.length || recovering || id)
+    if (items.length || recovering)
       list.append(
         element("h2", "", recovering ? "Recent on dpeek.com" : "Recent"),
       );
@@ -395,22 +401,14 @@ export function createBoardHome(
       const grid = element("div", "board-grid");
       grid.append(...items.map(tile));
       list.append(grid);
-    } else if (recovering || id) {
-      const empty = element("div", "no-boards");
-      if (board && !entry) {
-        empty.append(
-          action("Remember this artboard", () => {
-            recents.open(location.pathname, board.access);
-            schedule();
-            capture();
-            render(id);
-          }),
-        );
-      } else {
-        empty.textContent =
-          "This browser has no recent artboards from dpeek.com.";
-      }
-      list.append(empty);
+    } else if (recovering) {
+      list.append(
+        element(
+          "div",
+          "no-boards",
+          "This browser has no recent artboards from dpeek.com.",
+        ),
+      );
     }
     clear.hidden = !items.length;
     if (!list.inert)
@@ -422,11 +420,6 @@ export function createBoardHome(
     if (focus) list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
   }
 
-  close.hidden = !board;
-  const returnFocus = board
-    ? close
-    : dialog.querySelector<HTMLAnchorElement>(".new-artboard")!;
-  close.onclick = () => dialog.close();
   clear.onclick = () => {
     if (
       !window.confirm(
@@ -436,21 +429,11 @@ export function createBoardHome(
       return;
     recents.clear();
     render();
-    returnFocus.focus();
+    newBoard.focus();
   };
-  dialog.addEventListener(
+  home.addEventListener(
     "click",
     (e) => {
-      if (board && e.target === dialog) {
-        const b = dialog.getBoundingClientRect();
-        if (
-          e.clientX < b.left ||
-          e.clientX > b.right ||
-          e.clientY < b.top ||
-          e.clientY > b.bottom
-        )
-          dialog.close();
-      }
       if (
         menu &&
         e.target instanceof Element &&
@@ -460,7 +443,7 @@ export function createBoardHome(
     },
     { signal },
   );
-  dialog.addEventListener(
+  home.addEventListener(
     "keydown",
     (e) => {
       e.stopPropagation();
@@ -473,46 +456,30 @@ export function createBoardHome(
     },
     { signal },
   );
-  dialog.addEventListener("keyup", (e) => e.stopPropagation(), { signal });
-  dialog.addEventListener(
-    "close",
-    () => {
-      hideMenu();
-      listing?.abort();
-      list.replaceChildren();
-    },
-    { signal },
-  );
+  home.addEventListener("keyup", (e) => e.stopPropagation(), { signal });
   window.addEventListener(
     "storage",
     (e) => {
       if (e.key !== null && !e.key.startsWith(recentPrefix)) return;
-      updateTitle();
-      if (dialog.open && !menu && !list.querySelector("input")) render();
+      if (!menu && !list.querySelector("input")) render();
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "pageshow",
+    (event) => {
+      if (event.persisted) render();
     },
     { signal },
   );
   signal.addEventListener(
     "abort",
     () => {
-      clearTimeout(timer);
-      dialog.close();
+      home.hidden = true;
       list.replaceChildren();
     },
     { once: true },
   );
-  updateTitle();
-  if (entry) showRemix(entry);
-  if (id) schedule();
-  return {
-    schedule,
-    open() {
-      capture();
-      render();
-      if (board) dialog.showModal();
-      else dialog.open = true;
-      list.scrollTop = 0;
-      if (!recovering) void loadCommunity();
-    },
-  };
+  render();
+  if (!recovering) void loadCommunity();
 }

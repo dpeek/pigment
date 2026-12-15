@@ -1,55 +1,17 @@
 body[data-screen="home"] > :not(#artboards, #submission, #error) {
   display: none;
 }
-body[data-screen="home"] #artboards {
+#artboards:not([hidden]) {
   --inset: max(16px, 4vw, (100% - 1600px) / 2);
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100dvh;
-  max-height: none;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: var(--theme-canvas-background);
-}
-body[data-screen="home"] #artboards .board-list {
-  flex: 1;
-  padding-bottom: clamp(24px, 4vw, 64px);
-}
-body[data-screen="home"] #artboards h2 {
-  font-size: clamp(16px, 1.4vw, 19px);
-  margin-block: clamp(24px, 3vw, 44px) 18px;
-}
-body[data-screen="home"] #artboards .board-name {
-  font-size: clamp(14px, 1.2vw, 16px);
-  margin-top: 12px;
-}
-#artboards {
-  --inset: 24px;
   --line: color-mix(in srgb, var(--theme-text) 11%, transparent);
-  width: min(962px, 100% - 32px);
-  max-width: none;
-  max-height: min(82dvh, 780px);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  box-sizing: border-box;
-  padding: 0;
-  color: var(--theme-text);
-  background: var(--theme-surface);
-  box-shadow:
-    0 24px 80px #0006,
-    0 4px 16px #0003;
-  font-size: 14px;
-}
-#artboards[open] {
   display: flex;
   flex-direction: column;
-}
-#artboards::backdrop {
-  background: #0008;
-  backdrop-filter: blur(5px);
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  color: var(--theme-text);
+  background: var(--theme-canvas-background);
+  font-size: 14px;
 }
 #artboards :is(button, a, input) {
   font: inherit;
@@ -101,14 +63,9 @@ body[data-screen="home"] #artboards .board-name {
   font-weight: 400;
   line-height: 1;
 }
-#artboards .close-artboards {
-  font-size: 24px;
-  line-height: 32px;
-  width: 32px;
-  color: var(--theme-text-muted);
-}
 #artboards .board-list {
-  padding: 0 var(--inset) var(--inset);
+  flex: 1;
+  padding: 0 var(--inset) clamp(24px, 4vw, 64px);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -117,9 +74,9 @@ body[data-screen="home"] #artboards .board-name {
   cursor: progress;
 }
 #artboards h2 {
-  font-size: 14px;
+  font-size: clamp(16px, 1.4vw, 19px);
   font-weight: 550;
-  margin: 24px 0 16px;
+  margin: clamp(24px, 3vw, 44px) 0 18px;
 }
 #artboards .board-grid {
   display: grid;
@@ -170,16 +127,6 @@ body[data-screen="home"] #artboards .board-name {
   border-radius: 20px;
   padding: 6px 9px;
 }
-#artboards .board-link[aria-current] .board-meta::before {
-  display: inline-block;
-  content: "";
-  vertical-align: middle;
-  margin: 0 6px 2px 0;
-  background: var(--theme-accent);
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
 #artboards .board-name,
 #artboards .board-meta {
   display: block;
@@ -190,7 +137,8 @@ body[data-screen="home"] #artboards .board-name {
   text-box-trim: none;
 }
 #artboards .board-name {
-  margin-top: 10px;
+  font-size: clamp(14px, 1.2vw, 16px);
+  margin-top: 12px;
   line-height: 19px;
   font-weight: 550;
 }
@@ -251,9 +199,6 @@ body[data-screen="home"] #artboards .board-name {
   line-height: 1.5;
   text-box-trim: none;
 }
-#artboards .no-boards button {
-  color: var(--theme-accent);
-}
 #artboards footer {
   border-top: 1px solid var(--line);
   font-size: 12px;
@@ -273,10 +218,6 @@ body[data-screen="home"] #artboards .board-name {
   }
 }
 @media (max-width: 560px) {
-  #artboards {
-    --inset: 16px;
-    max-height: calc(100dvh - 28px);
-  }
   #artboards h1 {
     font-size: 18px;
   }

@@ -30,6 +30,7 @@ mock.module("tinybase/synchronizers/synchronizer-ws-client", () => ({
 const {
   connectBoard,
   duplicateBoard,
+  hasQueuedEdits,
   openBoard,
   requestViewLink,
   rootPage,
@@ -206,6 +207,54 @@ test("New artboard creates a board and carries only the remaining options into i
     ["/pigment/api/boards", "POST"],
     [`${url}?view=scene`, "GET"],
   ]);
+});
+
+test("Home can detect a board's unfinished saves after navigation", async (t) => {
+  const storage = new Map();
+  installGlobal(
+    t,
+    "location",
+    new URL("https://pigment.test/pigment/b/board/edit-token"),
+  );
+  installGlobal(t, "sessionStorage", {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  });
+  installGlobal(t, "window", new EventTarget());
+  window.clearTimeout = clearTimeout;
+  const controller = new AbortController();
+  const scene = emptyBoardScene();
+  const response = Promise.withResolvers();
+  installGlobal(t, "fetch", () => response.promise);
+  const saved = Promise.withResolvers();
+  const session = connectBoard(
+    {
+      access: "edit",
+      scene,
+      revision: 0,
+      syncUrl: "/sync",
+      operationsUrl: "/operations",
+    },
+    () => saved.resolve(),
+    () => {},
+    controller.signal,
+  );
+  assert.equal(hasQueuedEdits("board"), false);
+  session.commit([
+    {
+      op: "create",
+      parentId: null,
+      node: { id: "shape", type: "rect", name: "Shape" },
+    },
+  ]);
+  location.pathname = "/pigment/";
+  assert.equal(hasQueuedEdits("board"), true);
+  assert.equal(hasQueuedEdits("another"), false);
+  response.resolve(Response.json({ scene, revision: 1 }));
+  await saved.promise;
+  controller.abort();
+  assert.equal(hasQueuedEdits("board"), false);
 });
 
 test("the landing page and existing Home bookmarks show the gallery without creating a board", async (t) => {

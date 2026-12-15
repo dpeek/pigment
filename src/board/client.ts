@@ -229,6 +229,19 @@ export function subscribeBoardView(
   );
 }
 
+function pendingKey(boardId: string) {
+  return `pigment.pending.v${BOARD_SCHEMA_VERSION}.${boardId}`;
+}
+
+// Home is a separate page, but this tab may still have edits to replay.
+export function hasQueuedEdits(boardId: string) {
+  try {
+    return !!sessionStorage.getItem(pendingKey(boardId));
+  } catch {
+    return false;
+  }
+}
+
 /** HTTP edits are ordered per tab. A dropped response is retried with the same receipt ID. */
 export function connectBoard(
   board: EditableBoard,
@@ -242,7 +255,7 @@ export function connectBoard(
   const boardId = location.pathname
     .slice(`${basePath}/b/`.length)
     .split("/")[0];
-  const storageKey = `pigment.pending.v${BOARD_SCHEMA_VERSION}.${boardId}`;
+  const storageKey = pendingKey(boardId);
   let pending: Batch[] = [];
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "[]");
@@ -360,9 +373,6 @@ export function connectBoard(
   return {
     get savedSnapshot() {
       return pending.length ? undefined : confirmed;
-    },
-    get hasPendingChanges() {
-      return pending.length > 0;
     },
     commit(operations: BoardOperation[]) {
       if (!operations.length) return;

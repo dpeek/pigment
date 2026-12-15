@@ -32,7 +32,8 @@ Replacing a fill retains its previous image for duplicates and undo.
 
 ### Finding artboards
 
-Click **Home** at the top left of an editor or live view to open **Artboards**.
+Click **Home** at the top left of an artboard to open the gallery in the same tab.
+Use your browser’s Back button to return to the artboard.
 Click **+** beside Home to create a blank shared canvas directly in the same tab.
 The gallery at `/` and the older `/?home` bookmark both open without creating a board.
 

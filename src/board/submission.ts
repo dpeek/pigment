@@ -56,7 +56,7 @@ export async function openSubmission(
       throw new Error(data.error || "Couldn’t reach the gallery.");
     return data;
   }
-  const wait = "Wait for your changes to save, then reopen this form.";
+  const wait = "Reopen this artboard to finish saving before submitting it.";
   if (saving()) {
     status.textContent = wait;
     return;
