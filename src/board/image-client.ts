@@ -36,7 +36,7 @@ type ImageRenderer = Pick<
 >;
 
 export function createBoardImages(
-  board: Board,
+  board: Pick<Board, "access" | "scene" | "assetsUrl">,
   renderer: ImageRenderer,
   invalidate: () => void,
   signal: AbortSignal,

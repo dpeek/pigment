@@ -16,11 +16,18 @@ export class ImageStorageError extends Error {
   }
 }
 
-const tooLarge = () => new ImageStorageError(413, "Image exceeds 8 MiB.");
-
-async function readImage(request: Request): Promise<Uint8Array<ArrayBuffer>> {
-  if (Number(request.headers.get("Content-Length")) > MAX_BOARD_IMAGE_BYTES)
-    throw tooLarge();
+async function readImage(
+  request: Request,
+  limit = MAX_BOARD_IMAGE_BYTES,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const tooLarge = () =>
+    new ImageStorageError(
+      413,
+      limit === MAX_BOARD_IMAGE_BYTES
+        ? "Image exceeds 8 MiB."
+        : "Preview exceeds 512 KiB.",
+    );
+  if (Number(request.headers.get("Content-Length")) > limit) throw tooLarge();
   if (!request.body)
     throw new ImageStorageError(415, "Choose a PNG, JPEG, or WebP image.");
   const reader = request.body.getReader();
@@ -30,7 +37,7 @@ async function readImage(request: Request): Promise<Uint8Array<ArrayBuffer>> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BOARD_IMAGE_BYTES) {
+    if (size > limit) {
       void reader.cancel();
       throw tooLarge();
     }
@@ -106,22 +113,12 @@ export class BoardImageStorage {
 
   /** The source is a committed scene, so its immutable assets already passed upload validation. */
   async prepareCopy(sourceKey: string, ids: Set<string>) {
-    const types = new Map<string, ImageType>();
-    let used = 0;
-    for (const id of ids) {
-      const object = await this.bucket.get(sourceKey + "/" + id);
-      const type = BOARD_IMAGE_TYPES.find(
-        (value) => value === object?.httpMetadata?.contentType,
-      );
-      if (!object || !type) throw new Error("Missing source image.");
-      used += object.size;
-      if (used > MAX_BOARD_IMAGE_STORAGE_BYTES)
-        throw new Error("Artboard image limit exceeded.");
-      await this.bucket.put(this.boardKey + "/" + id, object.body, {
-        httpMetadata: { contentType: type },
-      });
-      types.set(id, type);
-    }
+    const { types, used } = await copyImages(
+      this.bucket,
+      sourceKey,
+      this.boardKey,
+      ids,
+    );
     // Publish the registry and quota inside the same transaction as the new scene.
     return () => {
       for (const [id, type] of types) this.storage.kv.put("image:" + id, type);
@@ -131,9 +128,7 @@ export class BoardImageStorage {
 
   /** Only used before a new board's edit link has been issued. */
   async discardCopy(ids: Set<string>): Promise<void> {
-    const keys = Array.from(ids, (id) => this.boardKey + "/" + id);
-    for (let i = 0; i < keys.length; i += 1000)
-      await this.bucket.delete(keys.slice(i, i + 1000));
+    await discardImages(this.bucket, this.boardKey, ids);
   }
 
   upload(request: Request): Promise<string> {
@@ -203,20 +198,77 @@ export class BoardImageStorage {
   async get(id: string): Promise<Response> {
     const type = this.storage.kv.get<ImageType>("image:" + id);
     if (!type) throw new ImageStorageError(404, "Image not found.");
-    const object = await this.bucket.get(this.boardKey + "/" + id);
-    if (!object)
-      throw new ImageStorageError(
-        503,
-        "Image storage is temporarily unavailable.",
-      );
-    return new Response(object.body, {
-      headers: {
-        "Content-Type": type,
-        "Content-Length": String(object.size),
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, max-age=31536000, immutable",
-        "Referrer-Policy": "no-referrer",
-      },
-    });
+    return serveImage(this.bucket, this.boardKey, id, type);
   }
+}
+
+export async function readPreview(request: Request) {
+  const bytes = await readImage(request, 512 * 1024);
+  const type = imageType(bytes);
+  if (!type) throw new ImageStorageError(415, "Invalid preview.");
+  return { type, bytes };
+}
+
+export async function copyImages(
+  bucket: R2Bucket,
+  sourceKey: string,
+  boardKey: string,
+  ids: Set<string>,
+) {
+  const types = new Map<string, ImageType>();
+  let used = 0;
+  for (const id of ids) {
+    const object = await bucket.get(sourceKey + "/" + id);
+    const type = BOARD_IMAGE_TYPES.find(
+      (value) => value === object?.httpMetadata?.contentType,
+    );
+    if (!object || !type) throw new Error("Missing source image.");
+    used += object.size;
+    if (used > MAX_BOARD_IMAGE_STORAGE_BYTES)
+      throw new Error("Artboard image limit exceeded.");
+    await bucket.put(boardKey + "/" + id, object.body, {
+      httpMetadata: { contentType: type },
+    });
+    types.set(id, type);
+  }
+  return { types, used };
+}
+
+export async function discardImages(
+  bucket: R2Bucket,
+  boardKey: string,
+  ids: Set<string>,
+) {
+  const keys = Array.from(ids, (id) => boardKey + "/" + id);
+  for (let i = 0; i < keys.length; i += 1000)
+    await bucket.delete(keys.slice(i, i + 1000));
+}
+
+export async function serveImage(
+  bucket: R2Bucket,
+  boardKey: string,
+  id: string,
+  type?: ImageType,
+): Promise<Response> {
+  const object = await bucket.get(boardKey + "/" + id);
+  if (!object)
+    throw new ImageStorageError(
+      503,
+      "Image storage is temporarily unavailable.",
+    );
+  const contentType =
+    type ??
+    BOARD_IMAGE_TYPES.find(
+      (value) => value === object.httpMetadata?.contentType,
+    );
+  if (!contentType) throw new ImageStorageError(503, "Image type unavailable.");
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": contentType,
+      "Content-Length": String(object.size),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
 }

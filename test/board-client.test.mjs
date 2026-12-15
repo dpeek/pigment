@@ -236,3 +236,36 @@ test("opening a gallery URL reads a fixed scene without creating a live board", 
   await assert.rejects(openBoard(), /unavailable/);
   assert.deepEqual(requests, [[path + "?view=scene", "GET"]]);
 });
+
+test("opening the moderation queue never allocates a new artboard", async (t) => {
+  installGlobal(t, "location", new URL("https://pigment.test/pigment/?review"));
+  installGlobal(t, "fetch", () => assert.fail("Unexpected board creation"));
+  assert.equal(await openBoard(), undefined);
+});
+
+test("published snapshots use their own asset endpoint and never join a live session", async (t) => {
+  const id = crypto.randomUUID();
+  const path = "/pigment/gallery/" + id;
+  installGlobal(t, "location", new URL(path, "https://pigment.test"));
+  installGlobal(t, "fetch", async () =>
+    Response.json({
+      access: "view",
+      revision: 0,
+      scene: emptyBoardScene(),
+      community: {
+        id,
+        title: "Daybreak",
+        author: "Sky",
+        description: "A morning study",
+      },
+      assetsUrl: "https://elsewhere.test/assets",
+    }),
+  );
+  const gallery = await openBoard();
+  assert.equal(gallery.access, "view");
+  assert.equal(gallery.assetsUrl, path + "/assets");
+  assert.equal(gallery.featured.name, "Daybreak");
+  assert.equal(gallery.featured.medium, "By Sky");
+  assert.equal(gallery.featured.description, "A morning study");
+  assert.equal(gallery.syncUrl, undefined);
+});

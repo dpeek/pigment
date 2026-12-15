@@ -22,6 +22,13 @@ import {
 } from "../src/board/document.ts";
 import { boardImageIds } from "../src/board/image-assets.ts";
 import { featuredAt, galleryPath } from "../src/board/featured.ts";
+import {
+  galleryApi,
+  reviewApi,
+  submissionFields,
+} from "../src/board/community.ts";
+import { communityRoute, gallery } from "./community.ts";
+import { json } from "./json.ts";
 import { featuredScene } from "./gallery.ts";
 import { decodeBoardScene, encodeBoardScene } from "../src/board/scene.ts";
 import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
@@ -29,24 +36,23 @@ import type { Scene, SceneNode } from "../src/scene.ts";
 import { agentGuide } from "./agent-guide.ts";
 import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
+export { Gallery } from "./community.ts";
+
 const UUID =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const boardRoute = new RegExp(
-  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
+  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|submission|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
 );
 const boardsUrl = `${basePath}/api/boards`;
 const schemaUrl = `${boardsUrl}/schema`;
 const maxOperations = 512;
 const maxBodyBytes = 512 * 1024;
 type Receipt = { digest: string; revision: number };
-type Env = { ASSETS: Fetcher; BOARD_IMAGES: R2Bucket };
-
-function json(body: unknown, status = 200, headers?: HeadersInit): Response {
-  const response = Response.json(body, { status, headers });
-  response.headers.set("Cache-Control", "no-store");
-  response.headers.set("Referrer-Policy", "no-referrer");
-  return response;
-}
+type Env = {
+  ASSETS: Fetcher;
+  BOARD_IMAGES: R2Bucket;
+  GALLERY_MODERATOR_TOKEN?: string;
+};
 
 function wantsHtml(request: Request, url: URL) {
   const accept = request.headers.get("accept");
@@ -83,7 +89,10 @@ function outline(nodes: SceneNode[]): object[] {
   }));
 }
 
-async function readBatch(request: Request): Promise<unknown> {
+async function readBatch(
+  request: Request,
+  limit = maxBodyBytes,
+): Promise<unknown> {
   if (!request.body) throw new Error("Expected a JSON operation batch.");
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
@@ -93,7 +102,7 @@ async function readBatch(request: Request): Promise<unknown> {
     const { done, value } = await reader.read();
     if (done) return JSON.parse(text + decoder.decode());
     size += value.byteLength;
-    if (size > maxBodyBytes) {
+    if (size > limit) {
       void reader.cancel();
       throw new RangeError("Operation batch exceeds the 512 KiB limit.");
     }
@@ -425,6 +434,8 @@ export class Artboard extends WsServerDurableObject<Env> {
         );
       }
     }
+    if (route === "submission" && access === "edit")
+      return this.submission(request);
     if (route) {
       if (access !== "edit")
         return json({ error: "This action requires an edit link." }, 403);
@@ -476,6 +487,7 @@ export class Artboard extends WsServerDurableObject<Env> {
         assetsUrl: `${url.pathname}/assets`,
         ...(access === "edit" && {
           operationsUrl: `${url.pathname}/operations`,
+          submissionUrl: `${url.pathname}/submission`,
           viewLinkUrl: `${url.pathname}/view-link`,
           schemaUrl,
         }),
@@ -486,6 +498,65 @@ export class Artboard extends WsServerDurableObject<Env> {
       200,
       { ETag: `"${snapshot.revision}"`, Vary: "Accept", Link: linkHeader },
     );
+  }
+
+  private async submission(request: Request) {
+    if (!this.env.GALLERY_MODERATOR_TOKEN)
+      return json({ error: "Gallery submissions are currently closed." }, 503);
+    const source = this.ctx.id.toString();
+    const queue = gallery(this.ctx);
+    if (request.method === "GET") {
+      return json({
+        revision: this.live.getValue("revision"),
+        submission: await queue.latest(source),
+      });
+    }
+    if (request.method !== "POST")
+      return json({ error: "Method not allowed." }, 405, {
+        Allow: "GET, POST",
+      });
+    if (
+      request.headers.get("Content-Type")?.split(";")[0].trim() !==
+      "application/json"
+    )
+      return json({ error: "Expected JSON." }, 415);
+    let input: unknown;
+    try {
+      input = await readBatch(request, 4096);
+    } catch (error) {
+      return json(
+        { error: "Invalid submission." },
+        error instanceof RangeError ? 413 : 400,
+      );
+    }
+    const fields = submissionFields(input);
+    if (!fields)
+      return json({ error: "Check the title, author and description." }, 422);
+    const snapshot = readBoardStore(this.live)!;
+    if ((input as { revision?: number }).revision !== snapshot.revision)
+      return json(
+        {
+          error:
+            "The artboard changed. Reopen the form to submit the latest version.",
+        },
+        409,
+      );
+    if (!snapshot.scene.children.length)
+      return json({ error: "Add some artwork before submitting." }, 422);
+    try {
+      const queued = await queue.submit(source, snapshot, fields);
+      if (!queued)
+        return json(
+          {
+            error:
+              "This board is already in review or this version was submitted before.",
+          },
+          409,
+        );
+      return json({ state: "pending" }, 202);
+    } catch {
+      return json({ error: "Couldn’t save the snapshot. Try again." }, 503);
+    }
   }
 
   private async applyBatch(request: Request): Promise<Response> {
@@ -663,19 +734,36 @@ export default {
       return createBoard(boards);
     if (pathname === schemaUrl && request.method === "GET")
       return json(batchSchema);
+    if (
+      pathname === galleryApi ||
+      pathname === reviewApi ||
+      pathname.startsWith(reviewApi + "/")
+    )
+      return gallery(ctx).fetch(request);
     if (pathname.startsWith(galleryPath)) {
+      const community = communityRoute.exec(pathname);
+      if (community && community[2] && community[2] !== "duplicate")
+        return gallery(ctx).fetch(request);
       const duplicate = pathname.endsWith("/duplicate");
       const path = duplicate
         ? pathname.slice(0, -"/duplicate".length)
         : pathname;
       const item = featuredAt(path);
-      if (!item) return json({ error: "Artboard not found." }, 404);
+      const snapshot = community
+        ? await gallery(ctx).published(community[1])
+        : undefined;
+      if (!item && !snapshot)
+        return json({ error: "Artboard not found." }, 404);
       const method = duplicate ? "POST" : "GET";
       if (request.method !== method)
         return json({ error: "Method not allowed." }, 405, { Allow: method });
-      const scene = featuredScene(item);
       if (duplicate)
-        return createBoard(boards, { scene: decodeBoardScene(scene) });
+        return createBoard(
+          boards,
+          snapshot
+            ? { scene: snapshot.scene as Scene, boardKey: snapshot.boardKey }
+            : { scene: decodeBoardScene(featuredScene(item!)) },
+        );
       if (wantsHtml(request, url)) return boardHtml(env, url);
       return json(
         {
@@ -683,7 +771,13 @@ export default {
           access: "view",
           revision: 0,
           duplicateUrl: path + "/duplicate",
-          scene,
+          ...(snapshot && {
+            community: snapshot.item,
+            assetsUrl: path + "/assets",
+          }),
+          scene: snapshot
+            ? encodeBoardScene(snapshot.scene as Scene)
+            : featuredScene(item!),
         },
         200,
         { Vary: "Accept" },

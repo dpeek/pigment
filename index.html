@@ -94,6 +94,37 @@
         <button type="button" class="clear-boards">Clear history</button>
       </footer>
     </dialog>
+    <dialog id="submission" aria-labelledby="submission-title">
+      <form>
+        <h2 id="submission-title">Submit to gallery</h2>
+        <p class="submission-info">
+          A moderator will review a copy of the saved artboard. If published,
+          anyone can view and remix every layer and referenced image, including
+          hidden layers and alternate fills. Your edit link and later changes
+          stay separate.
+        </p>
+        <fieldset hidden>
+          <label>Title<input name="title" required autocomplete="off" /></label>
+          <label
+            >Author (optional)<input name="author" autocomplete="off"
+          /></label>
+          <label
+            >Description (optional)<textarea
+              name="description"
+              rows="3"
+            ></textarea>
+          </label>
+        </fieldset>
+        <p role="status"></p>
+        <a hidden>Open published artboard</a>
+        <footer>
+          <button type="button">Cancel</button>
+          <button class="gallery-primary" type="submit" hidden>
+            Submit for review
+          </button>
+        </footer>
+      </form>
+    </dialog>
     <nav id="screen-navigation" aria-label="Workspace"></nav>
     <section id="editor-screen" role="tabpanel" aria-labelledby="screen-editor">
       <div

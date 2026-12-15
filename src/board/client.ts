@@ -7,7 +7,8 @@ import {
   applyBoardOperations,
   type BoardOperation,
 } from "./document.ts";
-import { featuredAt, galleryPath, type FeaturedBoard } from "./featured.ts";
+import { galleryId, type CommunityItem } from "./community.ts";
+import { featuredAt, galleryPath, type GalleryItem } from "./featured.ts";
 import { decodeBoardScene, type BoardScene } from "./scene.ts";
 import { readBoardStore, type BoardSnapshot } from "./store.ts";
 import type { Scene } from "../scene.ts";
@@ -23,7 +24,8 @@ export type ViewBoard = BoardResources & { access: "view"; syncUrl: string };
 export type Board = EditableBoard | ViewBoard;
 export type GalleryView = BoardSnapshot & {
   access: "view";
-  featured: FeaturedBoard;
+  featured: GalleryItem;
+  assetsUrl?: string;
 };
 type ConnectionState = "connecting" | "live" | "reconnecting";
 type Batch = { requestId: string; operations: BoardOperation[] };
@@ -64,8 +66,15 @@ export function isBoardHome() {
   );
 }
 
+export function isReviewPage() {
+  return (
+    location.pathname === `${basePath}/` &&
+    new URLSearchParams(location.search).has("review")
+  );
+}
+
 export async function openBoard(): Promise<Board | GalleryView | undefined> {
-  if (isBoardHome()) return;
+  if (isBoardHome() || isReviewPage()) return;
   if (
     location.pathname === `${basePath}/` &&
     !location.hash &&
@@ -79,11 +88,28 @@ export async function openBoard(): Promise<Board | GalleryView | undefined> {
   }
   if (location.pathname.startsWith(galleryPath)) {
     const featured = featuredAt(location.pathname);
-    if (!featured) throw new Error("This featured artboard is unavailable.");
+    const slug = location.pathname.slice(galleryPath.length);
+    if (!featured && !new RegExp("^" + galleryId + "$").test(slug))
+      throw new Error("This featured artboard is unavailable.");
     const snapshot = await (
       await boardRequest(location.pathname + "?view=scene")
     ).json();
-    return { access: "view", featured, ...decodeSnapshot(snapshot) };
+    if (featured)
+      return { access: "view", featured, ...decodeSnapshot(snapshot) };
+    const item: CommunityItem = snapshot.community;
+    if (item?.id !== slug)
+      throw new Error("This gallery entry is unavailable.");
+    return {
+      access: "view",
+      featured: {
+        slug,
+        name: item.title,
+        medium: item.author ? "By " + item.author : "Community",
+        description: item.description,
+      },
+      assetsUrl: location.pathname + "/assets",
+      ...decodeSnapshot(snapshot),
+    };
   }
   if (!location.pathname.startsWith(`${basePath}/b/`)) return;
   const board = await (

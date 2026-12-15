@@ -53,6 +53,34 @@ uses a standalone scene from `gallery/` registered in `worker/gallery.ts`
 and a WebP preview in `public/featured/`. These scenes use native shapes and
 gradients and contain no source links or board-specific image assets.
 
+### Submitting and publishing
+
+Under **Home → Recent**, choose **••• → Submit to gallery** on a board you
+can edit. Enter a title and optionally an author name and description. Anyone
+with an edit link can submit the board. Only submit work you have permission
+to share. Review the entire document, including hidden layers, alternate
+fills and original image files, before submitting.
+
+Pigment saves a snapshot of that revision for moderation. Later edits, unused
+uploads and the original links stay separate. Reopen **Submit to gallery** to
+check the result or open the published link. Each board can have one pending
+submission. After a decision, a new revision can be submitted as a separate
+entry. Approved work appears under **Community** in Home, newest publication
+first. Anyone can open it read-only and choose **Remix**.
+
+Moderators open `/pigment/?review` and enter the moderator key. Select a
+submission to inspect the rendered scene, every referenced image and the
+layer data. **Publish** makes that snapshot and its preview public.
+**Reject** discards the snapshot and its image copies. The queue retains
+the submission details and decision for the original editors. The review
+page keeps the key in memory until sign-out or reload.
+
+Set `GALLERY_MODERATOR_TOKEN` to a private random value in the local,
+Git-ignored `.dev.vars` file and restart the dev server. Configure a separate
+secret with the same name on the Cloudflare Worker for production. With no
+key configured, submissions and moderation are closed. Browsing and remixing
+published artboards remain available.
+
 ### Artboard components
 
 Choose **Insert Select** in the bottom-left toolbar of a shared artboard. If a frame is

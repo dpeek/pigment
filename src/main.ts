@@ -3,6 +3,7 @@ import {
   connectBoard,
   openBoard,
   isBoardHome,
+  isReviewPage,
   requestViewLink,
   subscribeBoardView,
 } from "./board/client";
@@ -204,6 +205,17 @@ async function start(): Promise<void> {
     );
   }
   setDocumentTextFaces(glyphFonts.faces);
+  if (!board && isReviewPage()) {
+    document.body.dataset.screen = "review";
+    applyTheme();
+    const { openReview } = await import("./board/review.ts");
+    openReview(renderer, events.signal);
+    import.meta.hot?.dispose(() => {
+      stop();
+      renderer.destroy();
+    });
+    return;
+  }
   const preference = matchMedia("(prefers-reduced-motion: reduce)");
   motion.setReducedMotion(preference.matches);
   preference.addEventListener(
@@ -221,18 +233,21 @@ async function start(): Promise<void> {
       renderer,
       hasPendingChanges: () => session?.hasPendingChanges ?? false,
     });
-  const boardImages =
-    board && "assetsUrl" in board
-      ? createBoardImages(
-          board,
-          renderer,
-          () => {
-            home?.schedule();
-            clock.invalidate();
-          },
-          events.signal,
-        )
-      : undefined;
+  const boardImages = board?.assetsUrl
+    ? createBoardImages(
+        {
+          access: board.access,
+          scene: board.scene,
+          assetsUrl: board.assetsUrl,
+        },
+        renderer,
+        () => {
+          home?.schedule();
+          clock.invalidate();
+        },
+        events.signal,
+      )
+    : undefined;
   function boardToolbar(focusTarget: () => HTMLElement) {
     const controls = document.querySelector<HTMLElement>("#board-controls")!;
     controls.hidden = false;

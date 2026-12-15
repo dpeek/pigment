@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 .sites-runtime/
 .cloudflare/
+.dev.vars
+.dev.vars.*

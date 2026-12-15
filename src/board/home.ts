@@ -1,9 +1,17 @@
 import "./home.css";
+import "./community.css";
+import { galleryApi, type CommunityPage } from "./community.ts";
+import { openSubmission } from "./submission.ts";
 import { DEFAULT_CAMERA } from "../core/camera.ts";
 import { initialSceneCamera } from "../editor/initial-camera.ts";
 import type { Renderer } from "../renderer.ts";
 import { basePath } from "../base-path.ts";
-import { featuredBoards, galleryPath, type FeaturedBoard } from "./featured.ts";
+import {
+  featuredBoards,
+  galleryPath,
+  type FeaturedBoard,
+  type GalleryItem,
+} from "./featured.ts";
 import { duplicateBoard, type Board, type GalleryView } from "./client.ts";
 import { boardBounds } from "./viewer.ts";
 import {
@@ -70,7 +78,7 @@ export function createBoardHome(
 
   function updateTitle() {
     if (featured) {
-      document.title = featured.name + " · Featured · Pigment";
+      document.title = featured.name + " · Gallery · Pigment";
       return;
     }
     if (!board || !id) {
@@ -130,7 +138,7 @@ export function createBoardHome(
     menu = undefined;
   }
 
-  async function makeCopy(item: RecentBoard | FeaturedBoard) {
+  async function makeCopy(item: RecentBoard | GalleryItem) {
     const remix = "slug" in item;
     const path = await duplicateBoard(
       remix ? galleryPath + item.slug : item.path,
@@ -143,12 +151,24 @@ export function createBoardHome(
     return copy.path;
   }
 
-  function showRemix(item: FeaturedBoard) {
+  function showRemix(item: GalleryItem) {
     const bar = element("div", "remix-bar");
     const caption = element("div", "remix-caption");
     const status = element("span", "remix-status", item.medium);
     status.setAttribute("role", "status");
-    caption.append(element("strong", "", item.name), status);
+    status.title = item.medium;
+    const name = element("strong", "", item.name);
+    name.title = item.name;
+    caption.append(name, status);
+    bar.append(caption);
+    if (item.description) {
+      const details = element("details", "gallery-details");
+      details.append(
+        element("summary", "", "About"),
+        element("p", "", item.description),
+      );
+      bar.append(details);
+    }
     const button = action("Remix", async () => {
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
@@ -166,7 +186,7 @@ export function createBoardHome(
       }
     });
     button.title = "Create your own editable copy";
-    bar.append(caption, button);
+    bar.append(button);
     document.querySelector("#board-header")!.append(bar);
     signal.addEventListener("abort", () => bar.remove(), { once: true });
   }
@@ -287,6 +307,19 @@ export function createBoardHome(
         rename(item, card);
       }),
       action("Duplicate", () => void duplicate(item, toggle)),
+      ...(item.access === "edit"
+        ? [
+            action("Submit to gallery", () => {
+              hideMenu();
+              toggle.focus();
+              void openSubmission(
+                item,
+                () => item.id === id && !!current?.hasPendingChanges(),
+                signal,
+              );
+            }),
+          ]
+        : []),
       action(item.pinned ? "Unpin" : "Pin", () => {
         recents.update(item.id, { pinned: !item.pinned });
         render(item.id);
@@ -307,6 +340,57 @@ export function createBoardHome(
     return card;
   }
 
+  // Keep the public page independent of local history edits and storage events.
+  const community = element("section", "community");
+  let listing: AbortController | undefined;
+  async function loadCommunity(before?: number) {
+    listing?.abort();
+    listing = new AbortController();
+    const request = AbortSignal.any([signal, listing.signal]);
+    const more = community.querySelector("button");
+    if (more) more.disabled = true;
+    try {
+      const response = await fetch(
+        galleryApi + (before ? "?before=" + before : ""),
+        { cache: "no-store", signal: request },
+      );
+      if (!response.ok) throw new Error();
+      const page: CommunityPage = await response.json();
+      if (request.aborted) return;
+      if (!before) community.replaceChildren();
+      more?.remove();
+      if (!page.items.length) return;
+      let grid = community.querySelector<HTMLElement>(".board-grid");
+      if (!grid) {
+        grid = element("div", "board-grid");
+        community.append(element("h2", "", "Community"), grid);
+      }
+      for (const item of page.items) {
+        const path = galleryPath + item.id;
+        const { link } = boardLink(path, item.title, path + "/preview");
+        link.append(
+          element(
+            "span",
+            "board-meta",
+            item.author ? "By " + item.author : "Community",
+          ),
+        );
+        link.title = item.description || item.title;
+        grid.append(link);
+      }
+      if (page.next)
+        community.append(
+          action("Show more", () => void loadCommunity(page.next!)),
+        );
+    } catch {
+      if (request.aborted) return;
+      more?.remove();
+      community.append(
+        action("Gallery unavailable · Retry", () => void loadCommunity(before)),
+      );
+    }
+  }
+
   function render(focus?: string) {
     hideMenu();
     updateTitle();
@@ -318,7 +402,12 @@ export function createBoardHome(
       element("h2", "", "Featured"),
       element("span", "", "Open a study to remix it"),
     );
-    list.replaceChildren(heading, gallery, element("h2", "", "Recent"));
+    list.replaceChildren(
+      heading,
+      gallery,
+      community,
+      element("h2", "", "Recent"),
+    );
     if (items.length) {
       const grid = element("div", "board-grid");
       grid.append(...items.map(tile));
@@ -404,6 +493,7 @@ export function createBoardHome(
     "close",
     () => {
       hideMenu();
+      listing?.abort();
       list.replaceChildren();
     },
     { signal },
@@ -437,6 +527,7 @@ export function createBoardHome(
       if (board) dialog.showModal();
       else dialog.show();
       list.scrollTop = 0;
+      void loadCommunity();
     },
   };
 }

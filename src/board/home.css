@@ -1,4 +1,4 @@
-body[data-screen="home"] > :not(#artboards, #error) {
+body[data-screen="home"] > :not(#artboards, #submission, #error) {
   display: none;
 }
 body[data-screen="home"] #artboards {
@@ -218,7 +218,7 @@ body[data-screen="home"] #artboards {
   box-shadow: 0 4px 20px #0006;
   border: 1px solid var(--line);
   border-radius: 10px;
-  width: 138px;
+  width: 150px;
   padding: 5px;
 }
 #artboards .board-actions button {

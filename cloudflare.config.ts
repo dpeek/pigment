@@ -8,9 +8,13 @@ export default defineConfig({
     name: "pigment",
     compatibilityDate: "2026-12-02",
     entrypoint: "./worker/index.ts",
-    exports: { Artboard: exports.durableObject({ storage: "sqlite" }) },
+    exports: {
+      Artboard: exports.durableObject({ storage: "sqlite" }),
+      Gallery: exports.durableObject({ storage: "sqlite" }),
+    },
     env: {
       ASSETS: bindings.assets(),
+      GALLERY_MODERATOR_TOKEN: bindings.secret(),
       BOARD_IMAGES: bindings.r2({ name: "pigment-board-images" }),
     },
     // The wildcard also matches the bare path with a query string. The Worker

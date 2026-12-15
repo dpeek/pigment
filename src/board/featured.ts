@@ -8,6 +8,12 @@ export const featuredBoards = [
 ] as const;
 
 export type FeaturedBoard = (typeof featuredBoards)[number];
+export type GalleryItem = {
+  slug: string;
+  name: string;
+  medium: string;
+  description?: string;
+};
 export const galleryPath = `${basePath}/gallery/`;
 
 export function featuredAt(path: string) {
