@@ -1,5 +1,15 @@
 export const CHECKBOX_COMPONENT_VERSION = 1;
 export const CHECKBOX_LABEL_LIMIT = 160;
+export const CHECKBOX_HEIGHT = 20;
+
+/** Trim excess height from older checkbox rows while keeping smaller artwork. */
+export function fitCheckboxHeight<
+  T extends { component: "checkbox"; height: number },
+>(node: T): T {
+  return node.height > CHECKBOX_HEIGHT
+    ? { ...node, height: CHECKBOX_HEIGHT }
+    : node;
+}
 
 export type CheckboxComponentProps = {
   label: string;

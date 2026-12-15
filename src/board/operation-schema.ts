@@ -17,6 +17,7 @@ import {
 } from "../select-component.ts";
 import {
   CHECKBOX_COMPONENT_VERSION,
+  CHECKBOX_HEIGHT,
   CHECKBOX_LABEL_LIMIT,
 } from "../checkbox-component.ts";
 import {
@@ -169,7 +170,14 @@ const componentNode = (
                 "Derived from Field props. Use 56 with a visible label or 36 with showLabel set to false.",
             },
           }
-        : {}),
+        : kind === "checkbox"
+          ? {
+              height: {
+                ...size,
+                description: `Use ${CHECKBOX_HEIGHT}. Larger legacy values are trimmed to the checkbox size.`,
+              },
+            }
+          : {}),
       component: values(kind),
       version: { enum: [version] },
       props: componentProps[kind],

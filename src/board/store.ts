@@ -1,5 +1,7 @@
 import type { MergeableStore } from "tinybase/mergeable-store";
 import type { Row, Table } from "tinybase/store";
+import { fitCheckboxHeight } from "../checkbox-component.ts";
+import { reflowScene } from "../frame-layout.ts";
 import type { Scene, SceneNode } from "../scene.ts";
 
 export type BoardSnapshot = { revision: number; scene: Scene };
@@ -44,6 +46,7 @@ export function readBoardStore(
     Scene["background"] | undefined;
   if (typeof revision !== "number" || !background) return;
   const groups = new Map<string | null, { order: number; node: SceneNode }[]>();
+  let resizedCheckbox = false;
   for (const [id, { parent, order, ...fields }] of Object.entries(
     store.getTable("layers"),
   )) {
@@ -53,7 +56,12 @@ export function readBoardStore(
         typeof value === "string" ? value.slice(1) : value,
       ]),
     );
-    const node = { ...properties, id: id.slice(1) } as SceneNode;
+    const stored = { ...properties, id: id.slice(1) } as SceneNode;
+    const node =
+      stored.type === "component" && stored.component === "checkbox"
+        ? fitCheckboxHeight(stored)
+        : stored;
+    resizedCheckbox ||= node !== stored;
     const parentId = typeof parent === "string" ? parent.slice(1) : null;
     const siblings = groups.get(parentId) ?? [];
     siblings.push({ order: Number(order), node });
@@ -69,12 +77,10 @@ export function readBoardStore(
   const backgroundAlternate = store.getValue(
     "backgroundAlternate",
   ) as Scene["backgroundAlternate"];
-  return {
-    revision,
-    scene: {
-      background,
-      ...(backgroundAlternate && { backgroundAlternate }),
-      children: children(null),
-    },
+  const scene = {
+    background,
+    ...(backgroundAlternate && { backgroundAlternate }),
+    children: children(null),
   };
+  return { revision, scene: resizedCheckbox ? reflowScene(scene) : scene };
 }

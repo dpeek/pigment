@@ -404,7 +404,7 @@ test("an agent-authored Select and Checkbox form survives a board restart", asyn
       (await (await fetch(origin + sceneUrl)).json()).scene.children,
     ).toEqual([
       { ...node, width: 200, props: updated },
-      { ...checkbox, props: checked },
+      { ...checkbox, height: 20, props: checked },
     ]);
     const schema = await (
       await fetch(origin + "/pigment/api/boards/schema")

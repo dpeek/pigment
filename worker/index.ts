@@ -7,6 +7,7 @@ import { createCustomPersister, type Persists } from "tinybase/persisters";
 import { WsServerDurableObject } from "tinybase/synchronizers/synchronizer-ws-server-durable-object";
 import { basePath } from "../src/base-path.ts";
 import { BUTTON_COMPONENT_VERSION } from "../src/button-component.ts";
+import { CHECKBOX_HEIGHT } from "../src/checkbox-component.ts";
 import {
   FIELD_COMPONENT_VERSION,
   fieldHeight,
@@ -212,7 +213,7 @@ const batchSchema = {
             x: 120,
             y: 144,
             width: 160,
-            height: 32,
+            height: CHECKBOX_HEIGHT,
             props: { label: "Send notifications", initialChecked: false },
           },
         },
@@ -258,7 +259,7 @@ const batchSchema = {
             x: 0,
             y: 0,
             width: 160,
-            height: 28,
+            height: CHECKBOX_HEIGHT,
             props: { label: "Remember me" },
           },
         },

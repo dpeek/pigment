@@ -603,6 +603,7 @@ test("Checkbox inserts from the toolbar and its inspector edits undo independent
   emit(element("editor-insert-checkbox"), "click");
   const node = () => editor.scene.children[0];
   assert.equal(node().component, "checkbox");
+  assert.equal(node().height, 20);
   assert.equal(
     element("editor-checkbox-panel-trigger").getAttribute("aria-expanded"),
     "true",
@@ -5288,7 +5289,7 @@ test("Stretch in a column owns component widths without changing their heights",
   choose("stretch");
   assert.deepEqual(sizes(), [
     [216, 32],
-    [216, 28],
+    [216, 20],
   ]);
   assert.deepEqual(
     editor.scene.children[0].children.map((child) => getRectCorners(child).nw),
@@ -5309,23 +5310,23 @@ test("Stretch in a column owns component widths without changing their heights",
   emit(width, "keydown", { key: "Enter" });
   assert.deepEqual(sizes(), [
     [276, 32],
-    [276, 28],
+    [276, 20],
   ]);
   key("keydown", "z", { metaKey: true });
   assert.deepEqual(sizes(), [
     [216, 32],
-    [216, 28],
+    [216, 20],
   ]);
   key("keydown", "z", { metaKey: true });
   assert.deepEqual(sizes(), [
     [160, 32],
-    [120, 28],
+    [120, 20],
   ]);
   choose("row");
   choose("stretch");
   assert.deepEqual(sizes(), [
     [160, 32],
-    [120, 28],
+    [120, 20],
   ]);
 });
 

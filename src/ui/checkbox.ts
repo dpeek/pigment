@@ -1,4 +1,5 @@
 import type { Rect } from "../core/geometry.ts";
+import { CHECKBOX_HEIGHT } from "../checkbox-component.ts";
 import { iconCatalog } from "../icons/index.ts";
 import { themeColor } from "../theme.ts";
 import type { UiLayer, UiRect } from "../ui.ts";
@@ -60,7 +61,7 @@ export function renderCheckbox(
   }: CheckboxProps,
   state: CheckboxState,
 ): UiLayer {
-  const size = Math.min(20, bounds.width, bounds.height);
+  const size = Math.min(CHECKBOX_HEIGHT, bounds.width, bounds.height);
   if (size <= 0) return { rectangles: [], icons: [], labels: [] };
   const inset = flush ? 0 : Math.min(4, (bounds.width - size) / 2);
   let x = flush ? bounds.x : bounds.x + (bounds.width - size) / 2;

@@ -7,7 +7,11 @@ import {
   type SceneNode,
 } from "../scene.ts";
 import { validateSelectComponentProps } from "../select-component.ts";
-import { validateCheckboxComponentProps } from "../checkbox-component.ts";
+import {
+  CHECKBOX_HEIGHT,
+  fitCheckboxHeight,
+  validateCheckboxComponentProps,
+} from "../checkbox-component.ts";
 import { validateTextInputComponentProps } from "../text-input-component.ts";
 import { validateButtonComponentProps } from "../button-component.ts";
 import { fieldHeight } from "../field-component.ts";
@@ -71,7 +75,12 @@ function validateComponent(
 }
 
 function materialize(source: BoardNode | NewRect): SceneNode {
-  if (source.type === "component") validateComponent(source);
+  if (source.type === "component") {
+    validateComponent(source);
+    return localizeGeometry(
+      source.component === "checkbox" ? fitCheckboxHeight(source) : source,
+    );
+  }
   if (source.type === "frame")
     return localizeGeometry({ ...source, children: [] });
   if (source.type !== "rect") return localizeGeometry(source);
@@ -127,6 +136,14 @@ export function applyBoardOperations(
     if (op.op === "set") {
       const target = op.id === null ? draft : getLayer(op.id).node;
       validatePatch(target, op.values);
+      if (
+        "type" in target &&
+        target.type === "component" &&
+        target.component === "checkbox" &&
+        typeof op.values.height === "number"
+      ) {
+        op.values.height = Math.min(op.values.height, CHECKBOX_HEIGHT);
+      }
       if (
         "type" in target &&
         target.type === "component" &&

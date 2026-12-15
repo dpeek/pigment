@@ -1,4 +1,5 @@
 import { IDENTITY, transformBounds } from "./core/geometry.ts";
+import { fitCheckboxHeight } from "./checkbox-component.ts";
 import { box, column, layout, measureLayout, row } from "./core/layout.ts";
 import { resizeBoxOrComponent, translateNode } from "./scene-geometry.ts";
 import { frameHugDimension, isBoxNode } from "./scene.ts";
@@ -143,18 +144,21 @@ function layoutFrameChildren(frame: FrameNode): SceneNode[] {
 
 /** Store the arranged geometry so editor operations and snapshots use canvas positions. */
 export function reflowScene(scene: Scene): Scene {
-  function mapFrames(
+  function mapLayers(
     nodes: SceneNode[],
-    visit: (frame: FrameNode) => FrameNode,
+    visit: (node: SceneNode) => SceneNode,
   ): SceneNode[] {
-    const next = nodes.map((node) =>
-      node.type === "frame" ? visit(node) : node,
-    );
+    const next = nodes.map(visit);
     return next.every((node, index) => node === nodes[index]) ? nodes : next;
   }
-  function measure(frame: FrameNode): FrameNode {
-    const children = mapFrames(frame.children, measure);
-    if (children !== frame.children) frame = { ...frame, children };
+  function measure(node: SceneNode): SceneNode {
+    if (node.type !== "frame") {
+      return node.type === "component" && node.component === "checkbox"
+        ? fitCheckboxHeight(node)
+        : node;
+    }
+    const children = mapLayers(node.children, measure);
+    const frame = children === node.children ? node : { ...node, children };
     const dimension = frameHugDimension(frame);
     if (!dimension || !frame.layout) return frame;
     const size = Math.max(
@@ -167,11 +171,12 @@ export function reflowScene(scene: Scene): Scene {
     const height = dimension === "height" ? size : frame.height;
     return resizeBoxOrComponent(frame, width, height);
   }
-  function arrange(frame: FrameNode): FrameNode {
-    const children = mapFrames(layoutFrameChildren(frame), arrange);
+  function arrange(frame: SceneNode): SceneNode {
+    if (frame.type !== "frame") return frame;
+    const children = mapLayers(layoutFrameChildren(frame), arrange);
     return children === frame.children ? frame : { ...frame, children };
   }
   // Measure inside out, then distribute the space of fixed stacks from their roots.
-  const children = mapFrames(mapFrames(scene.children, measure), arrange);
+  const children = mapLayers(mapLayers(scene.children, measure), arrange);
   return children === scene.children ? scene : { ...scene, children };
 }

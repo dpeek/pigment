@@ -408,6 +408,8 @@ test("board playback keeps Checkbox and Select choices local and seeds a new ses
   const checkbox = field("updates");
   assert.equal(checkbox.attributes.get("role"), "checkbox");
   assert.equal(checkbox.attributes.get("aria-checked"), "true");
+  click(220, 184);
+  assert.equal(state().get("updates").appearance.checked, true);
   click(220, 174);
   click(220, 214);
   assert.equal(state().get("updates").appearance.checked, false);

@@ -10,6 +10,7 @@ import {
 } from "../core/geometry.ts";
 import { hitTestNode } from "../editor/geometry.ts";
 import { resolveScene, type ResolvedNode } from "../editor/scene-tree.ts";
+import { reflowScene } from "../frame-layout.ts";
 import type { ComponentPlayback, ComponentPlaybackState } from "../renderer.ts";
 import type { Scene, SelectComponentNode } from "../scene.ts";
 import { isBoxNode } from "../scene.ts";
@@ -216,7 +217,7 @@ export function createBoardComponentPlayback(
     ): { overlay: UiOverlay; playback: ComponentPlayback } {
       if (scene !== source) {
         source = scene;
-        entries = resolveScene(scene);
+        entries = resolveScene(reflowScene(scene));
         const seen = new Set<string>();
         for (const { node } of entries) {
           if (node.type !== "component") continue;

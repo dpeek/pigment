@@ -34,7 +34,7 @@
     "@cloudflare/vite-plugin": "2.0.1",
     "@cloudflare/workers-types": "5.20261208.1",
     "@webgpu/types": "0.1.74",
-    "@orumai/devtools": "0.4.0",
+    "@orumai/devtools": "0.5.0",
     "cf": "1.0.0",
     "miniflare": "5.20261207.1",
     "vite": "8.4.0"

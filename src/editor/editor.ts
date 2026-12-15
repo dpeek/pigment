@@ -10,6 +10,7 @@ import {
 } from "../select-component.ts";
 import {
   CHECKBOX_COMPONENT_VERSION,
+  CHECKBOX_HEIGHT,
   validateCheckboxComponentProps,
   type CheckboxComponentProps,
 } from "../checkbox-component.ts";
@@ -1260,7 +1261,9 @@ export function createEditor(
           ? fieldHeight(fieldProps)
           : component === "button"
             ? 36
-            : 32;
+            : component === "checkbox"
+              ? CHECKBOX_HEIGHT
+              : 32;
     const geometry = {
       type: "component" as const,
       id: allocateId("component"),
