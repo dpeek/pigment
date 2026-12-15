@@ -7,8 +7,7 @@ import {
   applyBoardOperations,
   type BoardOperation,
 } from "./document.ts";
-import { galleryId, type CommunityItem } from "./community.ts";
-import { featuredAt, galleryPath, type GalleryItem } from "./featured.ts";
+import { galleryId, galleryPath, type CommunityItem } from "./community.ts";
 import { decodeBoardScene, type BoardScene } from "./scene.ts";
 import { readBoardStore, type BoardSnapshot } from "./store.ts";
 import type { Scene } from "../scene.ts";
@@ -22,10 +21,9 @@ export type EditableBoard = BoardResources & {
 };
 export type ViewBoard = BoardResources & { access: "view"; syncUrl: string };
 export type Board = EditableBoard | ViewBoard;
-export type GalleryView = BoardSnapshot & {
+export type GalleryView = BoardResources & {
   access: "view";
-  featured: GalleryItem;
-  assetsUrl?: string;
+  community: CommunityItem;
 };
 type ConnectionState = "connecting" | "live" | "reconnecting";
 type Batch = { requestId: string; operations: BoardOperation[] };
@@ -58,55 +56,36 @@ async function boardRequest(
   return response;
 }
 
-export function isBoardHome() {
-  return (
-    location.pathname === `${basePath}/` &&
-    !location.hash &&
-    new URLSearchParams(location.search).has("home")
-  );
-}
-
-export function isReviewPage() {
-  return (
-    location.pathname === `${basePath}/` &&
-    new URLSearchParams(location.search).has("review")
-  );
+export function rootPage() {
+  if (location.pathname !== `${basePath}/`) return;
+  const params = new URLSearchParams(location.search);
+  if (params.has("review")) return "review";
+  if (location.hash || params.has("demo")) return;
+  return params.has("new") ? "new" : "home";
 }
 
 export async function openBoard(): Promise<Board | GalleryView | undefined> {
-  if (isBoardHome() || isReviewPage()) return;
-  if (
-    location.pathname === `${basePath}/` &&
-    !location.hash &&
-    !new URLSearchParams(location.search).has("demo")
-  ) {
+  if (rootPage() === "new") {
+    const params = new URLSearchParams(location.search);
+    params.delete("new");
     const creation = await boardRequest(`${basePath}/api/boards`, {
       method: "POST",
     });
     const { url } = await creation.json();
-    history.replaceState(null, "", url + location.search);
+    history.replaceState(null, "", params.size ? `${url}?${params}` : url);
   }
   if (location.pathname.startsWith(galleryPath)) {
-    const featured = featuredAt(location.pathname);
-    const slug = location.pathname.slice(galleryPath.length);
-    if (!featured && !new RegExp("^" + galleryId + "$").test(slug))
-      throw new Error("This featured artboard is unavailable.");
+    const id = location.pathname.slice(galleryPath.length);
+    if (!new RegExp("^" + galleryId + "$").test(id))
+      throw new Error("This gallery entry is unavailable.");
     const snapshot = await (
       await boardRequest(location.pathname + "?view=scene")
     ).json();
-    if (featured)
-      return { access: "view", featured, ...decodeSnapshot(snapshot) };
-    const item: CommunityItem = snapshot.community;
-    if (item?.id !== slug)
+    if (snapshot.community?.id !== id)
       throw new Error("This gallery entry is unavailable.");
     return {
       access: "view",
-      featured: {
-        slug,
-        name: item.title,
-        medium: item.author ? "By " + item.author : "Community",
-        description: item.description,
-      },
+      community: snapshot.community,
       assetsUrl: location.pathname + "/assets",
       ...decodeSnapshot(snapshot),
     };
@@ -379,6 +358,9 @@ export function connectBoard(
     once: true,
   });
   return {
+    get savedSnapshot() {
+      return pending.length ? undefined : confirmed;
+    },
     get hasPendingChanges() {
       return pending.length > 0;
     },

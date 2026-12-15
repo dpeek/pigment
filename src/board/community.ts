@@ -1,9 +1,10 @@
 import { basePath } from "../base-path.ts";
 
 export const galleryApi = basePath + "/api/gallery";
+export const galleryPath = basePath + "/gallery/";
 export const reviewApi = basePath + "/api/review";
-export const galleryId =
-  "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+// A single path segment covers generated UUIDs and existing gallery slugs.
+export const galleryId = "[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?";
 export const submissionLimits = { title: 100, author: 64, description: 300 };
 
 export type Submission = { title: string; author: string; description: string };

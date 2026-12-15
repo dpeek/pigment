@@ -237,5 +237,12 @@ export function createBoardImages(
     { once: true },
   );
   hydrate(board.scene);
-  return { hydrate, importImage, discardImport: trimInactive };
+  return {
+    hydrate,
+    importImage,
+    discardImport: trimInactive,
+    hasImages(scene: Scene) {
+      return [...boardImageIds(scene)].every((id) => loaded.has(id));
+    },
+  };
 }

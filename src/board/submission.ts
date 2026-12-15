@@ -1,9 +1,9 @@
 import {
+  galleryPath,
   submissionFields,
   submissionLimits,
   type SubmissionStatus,
 } from "./community.ts";
-import { galleryPath } from "./featured.ts";
 import type { RecentBoard } from "./recents.ts";
 
 export async function openSubmission(

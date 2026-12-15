@@ -1,5 +1,7 @@
 import {
   BOARD_IMAGE_TYPES,
+  MAX_PREVIEW_BYTES,
+  SOCIAL_IMAGE_SIZE,
   MAX_BOARD_IMAGE_BYTES,
   MAX_BOARD_IMAGE_STORAGE_BYTES,
 } from "../src/board/image-assets.ts";
@@ -25,7 +27,7 @@ async function readImage(
       413,
       limit === MAX_BOARD_IMAGE_BYTES
         ? "Image exceeds 8 MiB."
-        : "Preview exceeds 512 KiB.",
+        : "Preview exceeds the size limit.",
     );
   if (Number(request.headers.get("Content-Length")) > limit) throw tooLarge();
   if (!request.body)
@@ -202,12 +204,68 @@ export class BoardImageStorage {
   }
 }
 
-export async function readPreview(request: Request) {
-  const bytes = await readImage(request, 512 * 1024);
+function previewImage(bytes: Uint8Array<ArrayBuffer>) {
+  if (bytes.length > MAX_PREVIEW_BYTES)
+    throw new ImageStorageError(413, "Preview exceeds 512 KiB.");
   const type = imageType(bytes);
   if (!type) throw new ImageStorageError(415, "Invalid preview.");
   return { type, bytes };
 }
+
+// Check the frame in a browser-encoded JPEG before advertising its dimensions.
+function socialImage(bytes: Uint8Array<ArrayBuffer>) {
+  const image = previewImage(bytes);
+  if (image.type === "image/jpeg") {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    for (let offset = 2; offset + 9 < bytes.length && bytes[offset] === 0xff;) {
+      const marker = bytes[offset + 1];
+      const size = view.getUint16(offset + 2);
+      if (size < 2 || offset + size + 2 > bytes.length || marker === 0xda)
+        break;
+      if (marker === 0xc0 || marker === 0xc2) {
+        if (
+          size >= 11 &&
+          view.getUint16(offset + 5) === SOCIAL_IMAGE_SIZE.height &&
+          view.getUint16(offset + 7) === SOCIAL_IMAGE_SIZE.width
+        )
+          return image;
+        break;
+      }
+      offset += 2 + size;
+    }
+  }
+  throw new ImageStorageError(415, "Expected a 1200 × 630 JPEG preview.");
+}
+
+export async function readSocialImage(request: Request) {
+  return socialImage(await readImage(request, MAX_PREVIEW_BYTES));
+}
+
+export async function readPublication(request: Request) {
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!type.startsWith("multipart/form-data"))
+    return {
+      thumbnail: previewImage(await readImage(request, MAX_PREVIEW_BYTES)),
+    };
+  const body = await readImage(request, 2 * MAX_PREVIEW_BYTES + 4096);
+  const form = await new Response(body, { headers: { "Content-Type": type } })
+    .formData()
+    .catch(() => undefined);
+  const thumbnail = form?.get("thumbnail");
+  const social = form?.get("social");
+  if (
+    !thumbnail ||
+    typeof thumbnail === "string" ||
+    !social ||
+    typeof social === "string"
+  )
+    throw new ImageStorageError(415, "Expected two previews.");
+  return {
+    thumbnail: previewImage(new Uint8Array(await thumbnail.arrayBuffer())),
+    social: socialImage(new Uint8Array(await social.arrayBuffer())),
+  };
+}
+export type PreviewImage = ReturnType<typeof previewImage>;
 
 export async function copyImages(
   bucket: R2Bucket,

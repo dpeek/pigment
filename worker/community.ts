@@ -2,12 +2,12 @@ import { DurableObject } from "cloudflare:workers";
 import {
   galleryApi,
   galleryId,
+  galleryPath,
   reviewApi,
   type Submission,
   type SubmissionStatus,
   type CommunityItem,
 } from "../src/board/community.ts";
-import { galleryPath } from "../src/board/featured.ts";
 import { boardImageIds } from "../src/board/image-assets.ts";
 import { encodeBoardScene } from "../src/board/scene.ts";
 import type { BoardSnapshot } from "../src/board/store.ts";
@@ -16,14 +16,16 @@ import {
   copyImages,
   discardImages,
   ImageStorageError,
-  readPreview,
+  readPublication,
+  type PreviewImage,
   serveImage,
 } from "./image-storage.ts";
 import { json } from "./json.ts";
+import { appPath, mount } from "./paths.ts";
 
 type GalleryEnv = { BOARD_IMAGES: R2Bucket; GALLERY_MODERATOR_TOKEN?: string };
 export const communityRoute = new RegExp(
-  `^${galleryPath}(${galleryId})(?:/(duplicate|preview|assets/([0-9a-f]{64})))?$`,
+  `^${galleryPath}(${galleryId})(?:/(duplicate|preview|social[.]jpg|assets/([0-9a-f]{64})))?$`,
 );
 const reviewRoute = new RegExp(
   `^${reviewApi}/(${galleryId})(?:/(publish|reject|assets/([0-9a-f]{64})))?$`,
@@ -131,11 +133,12 @@ export class Gallery extends DurableObject<GalleryEnv> {
       item,
       scene: this.kv.get<Scene>("scene:" + id)!,
       boardKey: imageKey(id),
+      hasSocial: this.kv.get("hasSocial:" + id) === true,
     };
   }
 
   private page(review: boolean, url: URL) {
-    const limit = review ? 20 : 4;
+    const limit = review ? 20 : 12;
     const before = Number(
       url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER,
     );
@@ -163,19 +166,26 @@ export class Gallery extends DurableObject<GalleryEnv> {
   }
 
   private async decide(id: string, publish: boolean, request: Request) {
-    const preview = publish ? await readPreview(request) : undefined;
+    const preview = publish ? await readPublication(request) : undefined;
     // Recheck after reading the body so only one moderator wins.
     if (!this.entry(id, "pending")) return missing();
     const scene = this.kv.get<Scene>("scene:" + id)!;
     if (preview) {
       this.ctx.storage.transactionSync(() => {
-        this.kv.put("preview:" + id, preview);
+        this.kv.put("preview:" + id, preview.thumbnail);
+        if (preview.social) {
+          this.kv.put("social:" + id, preview.social);
+          this.kv.put("hasSocial:" + id, true);
+        }
         this.sql.exec(
           "UPDATE submissions SET state='published', published=(SELECT coalesce(max(published),0)+1 FROM submissions) WHERE id=?",
           id,
         );
       });
-      return json({ state: "published", url: galleryPath + id });
+      return json({
+        state: "published",
+        url: mount(new URL(request.url)) + "/gallery/" + id,
+      });
     }
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("UPDATE submissions SET state='rejected' WHERE id=?", id);
@@ -191,7 +201,7 @@ export class Gallery extends DurableObject<GalleryEnv> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const path = url.pathname;
+    const path = appPath(url);
     const review = path === reviewApi || path.startsWith(reviewApi + "/");
     if (review && !authenticated(request, this.env.GALLERY_MODERATOR_TOKEN))
       return json({ error: "Moderator key required." }, 401);
@@ -199,7 +209,13 @@ export class Gallery extends DurableObject<GalleryEnv> {
     const action = match?.[2];
     const decision = review && (action === "publish" || action === "reject");
     const method = decision ? "POST" : "GET";
-    if (request.method !== method)
+    if (
+      request.method !== method &&
+      !(
+        request.method === "HEAD" &&
+        (action === "preview" || action === "social.jpg")
+      )
+    )
       return json({ error: "Method not allowed." }, 405, { Allow: method });
     if (path === galleryApi || path === reviewApi)
       return this.page(review, url);
@@ -209,13 +225,14 @@ export class Gallery extends DurableObject<GalleryEnv> {
     if (!item) return missing();
     try {
       if (decision) return await this.decide(id, action === "publish", request);
-      if (action === "preview") {
-        const preview = this.kv.get<Awaited<ReturnType<typeof readPreview>>>(
-          "preview:" + id,
-        )!;
-        return new Response(preview.bytes, {
+      if (action === "preview" || action === "social.jpg") {
+        const key = action === "preview" ? "preview:" : "social:";
+        const preview = this.kv.get<PreviewImage>(key + id);
+        if (!preview) return missing();
+        return new Response(request.method === "HEAD" ? null : preview.bytes, {
           headers: {
             "Content-Type": preview.type,
+            "Content-Length": String(preview.bytes.byteLength),
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "public, max-age=86400",
           },

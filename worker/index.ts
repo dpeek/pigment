@@ -6,6 +6,13 @@ import {
 import { createCustomPersister, type Persists } from "tinybase/persisters";
 import { WsServerDurableObject } from "tinybase/synchronizers/synchronizer-ws-server-durable-object";
 import { basePath } from "../src/base-path.ts";
+import {
+  appPath,
+  legacyRequest,
+  mount,
+  wantsHtml,
+  isLinkPreview,
+} from "./paths.ts";
 import { BUTTON_COMPONENT_VERSION } from "../src/button-component.ts";
 import { CHECKBOX_HEIGHT } from "../src/checkbox-component.ts";
 import {
@@ -21,18 +28,18 @@ import {
   emptyBoardScene,
 } from "../src/board/document.ts";
 import { boardImageIds } from "../src/board/image-assets.ts";
-import { featuredAt, galleryPath } from "../src/board/featured.ts";
 import {
   galleryApi,
+  galleryPath,
   reviewApi,
   submissionFields,
 } from "../src/board/community.ts";
 import { communityRoute, gallery } from "./community.ts";
 import { json } from "./json.ts";
-import { featuredScene } from "./gallery.ts";
-import { decodeBoardScene, encodeBoardScene } from "../src/board/scene.ts";
+import { encodeBoardScene } from "../src/board/scene.ts";
 import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
 import type { Scene, SceneNode } from "../src/scene.ts";
+import { BoardPreviews, socialTags } from "./preview.ts";
 import { agentGuide } from "./agent-guide.ts";
 import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
@@ -41,10 +48,12 @@ export { Gallery } from "./community.ts";
 const UUID =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const boardRoute = new RegExp(
-  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|submission|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
+  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|preview|submission|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
 );
 const boardsUrl = `${basePath}/api/boards`;
-const schemaUrl = `${boardsUrl}/schema`;
+const previewRoute = new RegExp(
+  `^${boardsUrl}/(${UUID})/previews/(${UUID})[.]jpg$`,
+);
 const maxOperations = 512;
 const maxBodyBytes = 512 * 1024;
 type Receipt = { digest: string; revision: number };
@@ -54,16 +63,12 @@ type Env = {
   GALLERY_MODERATOR_TOKEN?: string;
 };
 
-function wantsHtml(request: Request, url: URL) {
-  const accept = request.headers.get("accept");
-  return (
-    url.searchParams.get("format") !== "json" &&
-    accept?.includes("text/html") &&
-    !accept.includes("application/json")
-  );
-}
-
-async function boardHtml(env: Env, url: URL) {
+async function boardHtml(
+  env: Env,
+  url: URL,
+  tags: string,
+  guide?: { href: string; link: string },
+) {
   const html = await env.ASSETS.fetch(
     new Request(new URL(`${basePath}/`, url), {
       headers: { Accept: "text/html" },
@@ -73,7 +78,28 @@ async function boardHtml(env: Env, url: URL) {
   response.headers.set("Vary", "Accept");
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Referrer-Policy", "no-referrer");
-  return response;
+  const rewriter = new HTMLRewriter().on("meta[charset]", {
+    element(element) {
+      element.after(tags, { html: true });
+    },
+  });
+  if (guide) {
+    response.headers.set("Link", guide.link);
+    rewriter
+      .on("head", {
+        element(element) {
+          element.append(`<link rel="help" href="${guide.href}">`, {
+            html: true,
+          });
+        },
+      })
+      .on("#board-header", {
+        element(element) {
+          element.removeAttribute("hidden");
+        },
+      });
+  }
+  return rewriter.transform(response);
 }
 
 function outline(nodes: SceneNode[]): object[] {
@@ -320,6 +346,11 @@ const batchSchema = {
 export class Artboard extends WsServerDurableObject<Env> {
   // The superclass calls createPersister during construction, before subclass field initializers.
   declare private live: MergeableStore;
+  private readonly previews = new BoardPreviews(
+    this.ctx,
+    this.env.BOARD_IMAGES,
+    () => this.live.getValue("revision") as number,
+  );
   private readonly images = new BoardImageStorage(
     this.ctx.storage,
     this.env.BOARD_IMAGES,
@@ -354,13 +385,13 @@ export class Artboard extends WsServerDurableObject<Env> {
     if (token === this.ctx.storage.kv.get("viewToken")) return "view";
   }
 
-  private viewLink(boardId: string): Response {
+  private viewLink(boardId: string, url: URL): Response {
     let token = this.ctx.storage.kv.get<string>("viewToken");
     if (!token) {
       token = crypto.randomUUID();
       this.ctx.storage.kv.put("viewToken", token);
     }
-    return json({ url: `${basePath}/b/${boardId}/${token}` });
+    return json({ url: `${mount(url)}/b/${boardId}/${token}` });
   }
 
   async initialize(editToken: string, source?: CopySource): Promise<void> {
@@ -392,10 +423,14 @@ export class Artboard extends WsServerDurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const match = boardRoute.exec(url.pathname);
+    const path = appPath(url);
+    const preview = previewRoute.exec(path);
+    if (preview) return this.previews.image(request, preview[2]);
+    const match = boardRoute.exec(path);
     const access = match && this.boardAccess(match[2]);
     if (!access) return json({ error: "Artboard not found." }, 404);
     const route = match[3];
+    const schemaUrl = `${mount(url)}/api/boards/schema`;
     if (route === "sync") {
       // Both capabilities join the same room. Its WebSocket tags contain only the board ID.
       return super.fetch!(new Request(new URL("/" + match[1], url), request));
@@ -423,7 +458,7 @@ export class Artboard extends WsServerDurableObject<Env> {
       // Freeze one committed revision before any asynchronous image transfers.
       const { scene } = readBoardStore(this.live)!;
       try {
-        return await createBoard(boardNamespace(this.ctx), {
+        return await createBoard(boardNamespace(this.ctx), url, {
           scene,
           boardKey: this.ctx.id.toString(),
         });
@@ -434,6 +469,8 @@ export class Artboard extends WsServerDurableObject<Env> {
         );
       }
     }
+    if (route === "preview" && access === "edit")
+      return this.previews.update(request, url);
     if (route === "submission" && access === "edit")
       return this.submission(request);
     if (route) {
@@ -442,8 +479,8 @@ export class Artboard extends WsServerDurableObject<Env> {
       if (request.method !== "POST")
         return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
       return route === "view-link"
-        ? this.viewLink(match[1])
-        : this.applyBatch(request);
+        ? this.viewLink(match[1], url)
+        : this.applyBatch(request, schemaUrl);
     }
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
@@ -455,24 +492,30 @@ export class Artboard extends WsServerDurableObject<Env> {
       access === "edit"
         ? `<${schemaUrl}>; rel="describedby"`
         : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
-    const linkHeader = `${boardLink}, <${agentGuideUrl}>; rel="help"; type="text/html"`;
+    const linkHeader = (guide: string) =>
+      `${boardLink}, <${guide}>; rel="help"; type="text/html"`;
     if (wantsHtml(request, url)) {
-      const response = await boardHtml(this.env, url);
-      response.headers.set("Link", linkHeader);
-      return new HTMLRewriter()
-        .on("head", {
-          element: (element) => {
-            element.append(`<link rel="help" href="${agentGuideUrl}">`, {
-              html: true,
-            });
-          },
-        })
-        .on("#board-header", {
-          element: (element) => {
-            element.removeAttribute("hidden");
-          },
-        })
-        .transform(response);
+      // A relative help link keeps edit tokens out of preview HTML and headers.
+      const guide =
+        isLinkPreview(request) || url.searchParams.has("v")
+          ? "?view=agent"
+          : agentGuideUrl;
+      const current = this.previews.current();
+      const image = current
+        ? `${mount(url)}/api/boards/${match[1]}/previews/${current.id}.jpg`
+        : mount(url) + "/pigment.jpg";
+      const canonical =
+        access === "view"
+          ? url.origin +
+            url.pathname +
+            (current ? "?v=" + current.revision : "")
+          : undefined;
+      return boardHtml(
+        this.env,
+        url,
+        socialTags({ image: url.origin + image, canonical }),
+        { href: guide, link: linkHeader(guide) },
+      );
     }
     const snapshot = readBoardStore(this.live)!;
     return json(
@@ -496,7 +539,11 @@ export class Artboard extends WsServerDurableObject<Env> {
           : { layers: outline(snapshot.scene.children) }),
       },
       200,
-      { ETag: `"${snapshot.revision}"`, Vary: "Accept", Link: linkHeader },
+      {
+        ETag: `"${snapshot.revision}"`,
+        Vary: "Accept",
+        Link: linkHeader(agentGuideUrl),
+      },
     );
   }
 
@@ -559,7 +606,10 @@ export class Artboard extends WsServerDurableObject<Env> {
     }
   }
 
-  private async applyBatch(request: Request): Promise<Response> {
+  private async applyBatch(
+    request: Request,
+    schemaUrl: string,
+  ): Promise<Response> {
     let batch: unknown;
     try {
       batch = await readBatch(request);
@@ -702,12 +752,13 @@ function boardNamespace(ctx: Pick<ExecutionContext, "exports">) {
 
 async function createBoard(
   boards: DurableObjectNamespace<Artboard>,
+  requestUrl: URL,
   source?: CopySource,
 ) {
   const id = crypto.randomUUID(),
     token = crypto.randomUUID();
   await boards.getByName(id).initialize(token, source);
-  const url = `${basePath}/b/${id}/${token}`;
+  const url = `${mount(requestUrl)}/b/${id}/${token}`;
   return json({ url }, 201, { Location: url });
 }
 
@@ -718,21 +769,19 @@ export default {
     ctx: ExecutionContext,
   ): Promise<Response> {
     const url = new URL(request.url);
-    const { pathname } = url;
-    if (pathname === basePath) {
-      url.pathname = `${basePath}/`;
+    const legacy = legacyRequest(request, url, env.ASSETS);
+    if (legacy) return legacy;
+    if (url.pathname === mount(url)) {
+      url.pathname += "/";
       return Response.redirect(url, 308);
     }
-    if (!pathname.startsWith(`${basePath}/`)) {
-      // On the production Route, fetch reaches the site's Custom Domain Worker.
-      return url.hostname === "dpeek.com"
-        ? fetch(request)
-        : new Response("Not found.", { status: 404 });
-    }
+    if (!url.pathname.startsWith(mount(url) + "/"))
+      return new Response("Not found.", { status: 404 });
+    const pathname = appPath(url);
     const boards = boardNamespace(ctx);
     if (pathname === boardsUrl && request.method === "POST")
-      return createBoard(boards);
-    if (pathname === schemaUrl && request.method === "GET")
+      return createBoard(boards, url);
+    if (pathname === boardsUrl + "/schema" && request.method === "GET")
       return json(batchSchema);
     if (
       pathname === galleryApi ||
@@ -742,48 +791,49 @@ export default {
       return gallery(ctx).fetch(request);
     if (pathname.startsWith(galleryPath)) {
       const community = communityRoute.exec(pathname);
-      if (community && community[2] && community[2] !== "duplicate")
-        return gallery(ctx).fetch(request);
-      const duplicate = pathname.endsWith("/duplicate");
-      const path = duplicate
-        ? pathname.slice(0, -"/duplicate".length)
-        : pathname;
-      const item = featuredAt(path);
-      const snapshot = community
-        ? await gallery(ctx).published(community[1])
-        : undefined;
-      if (!item && !snapshot)
-        return json({ error: "Artboard not found." }, 404);
-      const method = duplicate ? "POST" : "GET";
+      if (!community) return json({ error: "Artboard not found." }, 404);
+      const [, id, action] = community;
+      if (action && action !== "duplicate") return gallery(ctx).fetch(request);
+      const snapshot = await gallery(ctx).published(id);
+      if (!snapshot) return json({ error: "Artboard not found." }, 404);
+      const method = action === "duplicate" ? "POST" : "GET";
       if (request.method !== method)
         return json({ error: "Method not allowed." }, 405, { Allow: method });
-      if (duplicate)
-        return createBoard(
-          boards,
-          snapshot
-            ? { scene: snapshot.scene as Scene, boardKey: snapshot.boardKey }
-            : { scene: decodeBoardScene(featuredScene(item!)) },
+      const scene = snapshot.scene as Scene;
+      if (action === "duplicate")
+        return createBoard(boards, url, { scene, boardKey: snapshot.boardKey });
+      if (wantsHtml(request, url)) {
+        const canonical = url.origin + url.pathname;
+        const { title, author, description } = snapshot.item;
+        return boardHtml(
+          env,
+          url,
+          socialTags({
+            canonical,
+            title: author ? title + " by " + author : title,
+            description:
+              description || "Explore this artwork and remix it in Pigment.",
+            image:
+              canonical + (snapshot.hasSocial ? "/social.jpg" : "/preview"),
+            fullSize: snapshot.hasSocial,
+          }),
         );
-      if (wantsHtml(request, url)) return boardHtml(env, url);
+      }
       return json(
         {
           schemaVersion: BOARD_SCHEMA_VERSION,
           access: "view",
           revision: 0,
-          duplicateUrl: path + "/duplicate",
-          ...(snapshot && {
-            community: snapshot.item,
-            assetsUrl: path + "/assets",
-          }),
-          scene: snapshot
-            ? encodeBoardScene(snapshot.scene as Scene)
-            : featuredScene(item!),
+          duplicateUrl: url.pathname + "/duplicate",
+          community: snapshot.item,
+          assetsUrl: url.pathname + "/assets",
+          scene: encodeBoardScene(scene),
         },
         200,
         { Vary: "Accept" },
       );
     }
-    const match = boardRoute.exec(pathname);
+    const match = boardRoute.exec(pathname) ?? previewRoute.exec(pathname);
     if (match) return boards.getByName(match[1]).fetch(request);
     if (
       pathname.startsWith(`${basePath}/api/`) ||

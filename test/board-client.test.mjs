@@ -32,6 +32,7 @@ const {
   duplicateBoard,
   openBoard,
   requestViewLink,
+  rootPage,
   subscribeBoardView,
 } = await import("../src/board/client.ts");
 
@@ -173,8 +174,8 @@ test("duplicating from Home uses the selected link and only opens a same-origin 
   await assert.rejects(duplicateBoard(source), /503/);
 });
 
-test("opening the mounted homepage creates a board and keeps the query string", async (t) => {
-  const location = new URL("https://pigment.test/pigment/?paths=slug");
+test("New artboard creates a board and carries only the remaining options into its URL", async (t) => {
+  const location = new URL("https://pigment.test/pigment/?new&paths=slug");
   const url = "/pigment/b/board/edit-token";
   const scene = emptyBoardScene();
   const snapshot = {
@@ -197,7 +198,9 @@ test("opening the mounted homepage creates a board and keeps the query string", 
     requests.push([endpoint, options.method ?? "GET"]);
     return Response.json(options.method === "POST" ? { url } : snapshot);
   });
+  assert.equal(rootPage(), "new");
   assert.deepEqual(await openBoard(), snapshot);
+  assert.equal(rootPage(), undefined);
   assert.equal(location.pathname + location.search, `${url}?paths=slug`);
   assert.deepEqual(requests, [
     ["/pigment/api/boards", "POST"],
@@ -205,18 +208,35 @@ test("opening the mounted homepage creates a board and keeps the query string", 
   ]);
 });
 
-test("the artboard browser can be bookmarked without allocating a blank board", async (t) => {
-  installGlobal(t, "location", new URL("https://pigment.test/pigment/?home"));
-  installGlobal(t, "fetch", () =>
-    assert.fail("Home should only read browser storage"),
-  );
-  assert.equal(await openBoard(), undefined);
+test("the landing page and existing Home bookmarks show the gallery without creating a board", async (t) => {
+  const location = new URL("https://pigment.test/pigment/");
+  installGlobal(t, "location", location);
+  installGlobal(t, "fetch", () => assert.fail("Unexpected board request"));
+  for (const query of ["", "?home", "?paths=slug", "?ref=example"]) {
+    location.search = query;
+    assert.equal(rootPage(), "home");
+    assert.equal(await openBoard(), undefined);
+  }
 });
 
-test("opening a gallery URL reads a fixed scene without creating a live board", async (t) => {
-  const origin = "https://pigment.test";
-  const path = "/pigment/gallery/blue-hour";
-  const location = new URL(path, origin);
+test("demo and playground links bypass the gallery without creating a board", async (t) => {
+  const location = new URL("https://pigment.test/pigment/");
+  installGlobal(t, "location", location);
+  installGlobal(t, "fetch", () => assert.fail("Unexpected board request"));
+  for (const route of [
+    "?demo=glass",
+    "#editor",
+    "#icons",
+    "#components/button",
+  ]) {
+    location.href = "https://pigment.test/pigment/" + route;
+    assert.equal(rootPage(), undefined);
+    assert.equal(await openBoard(), undefined);
+  }
+});
+
+test("a gallery link must point to a matching published snapshot", async (t) => {
+  const location = new URL("https://pigment.test/pigment/gallery/link/extra");
   installGlobal(t, "location", location);
   const requests = [];
   installGlobal(t, "fetch", async (url, options) => {
@@ -224,48 +244,53 @@ test("opening a gallery URL reads a fixed scene without creating a live board", 
     return Response.json({
       access: "view",
       revision: 0,
+      community: { id: crypto.randomUUID() },
       scene: emptyBoardScene(),
     });
   });
-  const board = await openBoard();
-  assert.equal(board.access, "view");
-  assert.equal(board.featured.name, "Blue hour");
-  assert.equal(board.syncUrl, undefined);
-  assert.equal(board.operationsUrl, undefined);
-  location.pathname = "/pigment/gallery/unknown";
   await assert.rejects(openBoard(), /unavailable/);
-  assert.deepEqual(requests, [[path + "?view=scene", "GET"]]);
+  assert.deepEqual(requests, []);
+  location.pathname = "/pigment/gallery/" + crypto.randomUUID();
+  await assert.rejects(openBoard(), /unavailable/);
+  assert.deepEqual(requests, [[location.pathname + "?view=scene", "GET"]]);
 });
 
 test("opening the moderation queue never allocates a new artboard", async (t) => {
   installGlobal(t, "location", new URL("https://pigment.test/pigment/?review"));
   installGlobal(t, "fetch", () => assert.fail("Unexpected board creation"));
+  assert.equal(rootPage(), "review");
   assert.equal(await openBoard(), undefined);
 });
 
-test("published snapshots use their own asset endpoint and never join a live session", async (t) => {
-  const id = crypto.randomUUID();
-  const path = "/pigment/gallery/" + id;
-  installGlobal(t, "location", new URL(path, "https://pigment.test"));
-  installGlobal(t, "fetch", async () =>
-    Response.json({
-      access: "view",
-      revision: 0,
-      scene: emptyBoardScene(),
-      community: {
-        id,
-        title: "Daybreak",
-        author: "Sky",
-        description: "A morning study",
-      },
-      assetsUrl: "https://elsewhere.test/assets",
-    }),
-  );
-  const gallery = await openBoard();
-  assert.equal(gallery.access, "view");
-  assert.equal(gallery.assetsUrl, path + "/assets");
-  assert.equal(gallery.featured.name, "Daybreak");
-  assert.equal(gallery.featured.medium, "By Sky");
-  assert.equal(gallery.featured.description, "A morning study");
-  assert.equal(gallery.syncUrl, undefined);
-});
+for (const [kind, id] of [
+  ["slug", "blue-hour"],
+  ["UUID", crypto.randomUUID()],
+]) {
+  test(`a gallery ${kind} loads the published scene, metadata and local asset endpoint`, async (t) => {
+    const community = {
+      id,
+      title: "Daybreak",
+      author: "Sky",
+      description: "A morning study",
+    };
+    const path = "/pigment/gallery/" + id;
+    installGlobal(t, "location", new URL(path, "https://pigment.test"));
+    installGlobal(t, "fetch", async (url, options) => {
+      assert.equal(url, path + "?view=scene");
+      assert.equal(options.method ?? "GET", "GET");
+      return Response.json({
+        access: "view",
+        revision: 0,
+        scene: emptyBoardScene(),
+        community,
+        assetsUrl: "https://elsewhere.test/assets",
+      });
+    });
+    const gallery = await openBoard();
+    assert.equal(gallery.access, "view");
+    assert.equal(gallery.assetsUrl, path + "/assets");
+    assert.deepEqual(gallery.community, community);
+    assert.equal(gallery.syncUrl, undefined);
+    assert.equal(gallery.operationsUrl, undefined);
+  });
+}

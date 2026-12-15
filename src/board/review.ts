@@ -1,7 +1,5 @@
 import type { Renderer } from "../renderer.ts";
 import { basePath } from "../base-path.ts";
-import { DEFAULT_CAMERA } from "../core/camera.ts";
-import { initialSceneCamera } from "../editor/initial-camera.ts";
 import {
   reviewApi,
   type CommunityItem,
@@ -10,7 +8,7 @@ import {
 import { boardImageIds } from "./image-assets.ts";
 import { withImageBitmap } from "./image-client.ts";
 import { decodeBoardScene } from "./scene.ts";
-import { boardBounds } from "./viewer.ts";
+import { renderShareImage, renderThumbnail } from "./preview.ts";
 
 function node<T extends keyof HTMLElementTagNameMap>(tag: T, text?: string) {
   const value = document.createElement(tag);
@@ -32,7 +30,7 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
   root.id = "gallery-review";
   const header = node("header");
   const home = node("a", "Artboards");
-  home.href = basePath + "/?home";
+  home.href = basePath + "/";
   header.append(node("h1", "Gallery review"), home);
   const content = node("section");
   const status = node("p");
@@ -54,7 +52,7 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
     { once: true },
   );
 
-  async function request(path: string, post = false, body?: Blob) {
+  async function request(path: string, post = false, body?: Blob | FormData) {
     const response = await fetch(reviewApi + path, {
       method: post ? "POST" : "GET",
       headers: { Authorization: "Bearer " + token },
@@ -88,7 +86,7 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
     const image = node("img");
     image.alt = "Snapshot of " + item.title;
     image.hidden = true;
-    let preview: Blob | undefined;
+    let preview: Blob | FormData | undefined;
     const back = button("Back to queue", () => void queue().catch(failure));
     const publish = button("Publish", () => void decide(true), true);
     const reject = button("Reject", () => void decide(false));
@@ -123,13 +121,20 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
         );
         loaded.push(id);
       }
-      const bounds = boardBounds(scene);
-      const camera = bounds
-        ? initialSceneCamera(bounds, 1024, 640, { allowZoomOutToFit: true })
-        : DEFAULT_CAMERA;
-      image.src = renderer.thumbnail(scene, camera, 1024, 640);
+      image.src = renderThumbnail(renderer, scene);
       image.hidden = false;
-      preview = await (await fetch(image.src)).blob();
+      const thumbnail = await (await fetch(image.src)).blob();
+      preview = thumbnail;
+      // Keep the small 8:5 gallery tile even when the social image cannot be encoded.
+      try {
+        const social = await renderShareImage(renderer, scene);
+        const form = new FormData();
+        form.set("thumbnail", thumbnail, "thumbnail.webp");
+        form.set("social", social, "social.jpg");
+        preview = form;
+      } catch {
+        // The existing publication format also works as a link preview.
+      }
       const details = node("details");
       details.append(
         node("summary", "Inspect all layer data"),

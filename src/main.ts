@@ -2,12 +2,12 @@ import "./style.css";
 import {
   connectBoard,
   openBoard,
-  isBoardHome,
-  isReviewPage,
   requestViewLink,
+  rootPage,
   subscribeBoardView,
 } from "./board/client";
 import { createBoardHome } from "./board/home";
+import { createSharePreview, renderShareImage } from "./board/preview";
 import { createBoardShareToolbar } from "./board/share";
 import { createBoardImages, withImageBitmap } from "./board/image-client";
 import { boardBounds, createBoardViewer } from "./board/viewer";
@@ -110,10 +110,14 @@ async function start(): Promise<void> {
     document.querySelector<HTMLElement>("#board-header")!.hidden = false;
   loadThemeOverrides();
   const events = new AbortController();
-  if (!board && isBoardHome()) {
+  if (rootPage() === "home") {
     document.body.dataset.screen = "home";
     applyTheme();
     createBoardHome(events.signal).open();
+    // The playground uses hash routes on the same pathname as the gallery.
+    window.addEventListener("hashchange", () => location.reload(), {
+      signal: events.signal,
+    });
     import.meta.hot?.dispose(() => events.abort());
     return;
   }
@@ -205,7 +209,7 @@ async function start(): Promise<void> {
     );
   }
   setDocumentTextFaces(glyphFonts.faces);
-  if (!board && isReviewPage()) {
+  if (rootPage() === "review") {
     document.body.dataset.screen = "review";
     applyTheme();
     const { openReview } = await import("./board/review.ts");
@@ -233,13 +237,9 @@ async function start(): Promise<void> {
       renderer,
       hasPendingChanges: () => session?.hasPendingChanges ?? false,
     });
-  const boardImages = board?.assetsUrl
+  const boardImages = board
     ? createBoardImages(
-        {
-          access: board.access,
-          scene: board.scene,
-          assetsUrl: board.assetsUrl,
-        },
+        board,
         renderer,
         () => {
           home?.schedule();
@@ -256,7 +256,16 @@ async function start(): Promise<void> {
       controls,
       home!.open,
       board?.access === "edit"
-        ? () => requestViewLink(board, events.signal)
+        ? {
+            view: () => requestViewLink(board, events.signal),
+            preview: createSharePreview(
+              location.pathname + "/preview",
+              () => session?.savedSnapshot,
+              boardImages!.hasImages,
+              (scene) => renderShareImage(renderer, scene),
+              events.signal,
+            ),
+          }
         : undefined,
       focusTarget,
       clock.invalidate,
@@ -311,7 +320,7 @@ async function start(): Promise<void> {
       {
         initialCamera: camera,
         motion,
-        fitInset: board && "featured" in board ? 64 : 0,
+        fitInset: board && "community" in board ? 64 : 0,
       },
     );
     return {
@@ -718,9 +727,14 @@ async function start(): Promise<void> {
       ).focus({ preventScroll: true });
     }
   }
-  window.addEventListener("hashchange", () => switchScreen(readRoute()), {
-    signal: events.signal,
-  });
+  window.addEventListener(
+    "hashchange",
+    () => {
+      if (rootPage() === "home") location.reload();
+      else switchScreen(readRoute());
+    },
+    { signal: events.signal },
+  );
   drawWorkspace = (timestamp) => {
     editor.updateMotion();
     iconEditor.updateMotion();

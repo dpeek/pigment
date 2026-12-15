@@ -33,7 +33,7 @@ try {
       env: { ORUMAI_SESSION_URL: url },
       browser: {
         engine: "chrome",
-        url,
+        url: url + "?new",
         webgpu: true,
         readySelector: 'body[data-screen="editor"] #canvas[width][height]',
         errorSelector: "#error:not([hidden])",

@@ -1,19 +1,16 @@
 import "./home.css";
 import "./community.css";
-import { galleryApi, type CommunityPage } from "./community.ts";
-import { openSubmission } from "./submission.ts";
-import { DEFAULT_CAMERA } from "../core/camera.ts";
-import { initialSceneCamera } from "../editor/initial-camera.ts";
-import type { Renderer } from "../renderer.ts";
-import { basePath } from "../base-path.ts";
 import {
-  featuredBoards,
+  galleryApi,
   galleryPath,
-  type FeaturedBoard,
-  type GalleryItem,
-} from "./featured.ts";
+  type CommunityItem,
+  type CommunityPage,
+} from "./community.ts";
+import { openSubmission } from "./submission.ts";
+import type { Renderer } from "../renderer.ts";
+import { appHost, legacyHost } from "../base-path.ts";
 import { duplicateBoard, type Board, type GalleryView } from "./client.ts";
-import { boardBounds } from "./viewer.ts";
+import { renderThumbnail } from "./preview.ts";
 import {
   boardName,
   copyName,
@@ -40,6 +37,10 @@ function action(label: string, run: () => void) {
   return node;
 }
 
+function byline(item: CommunityItem) {
+  return item.author ? "By " + item.author : "Community";
+}
+
 function lastOpened(time: number) {
   const minutes = Math.floor((Date.now() - time) / 60000);
   if (minutes < 1) return "Just now";
@@ -62,9 +63,9 @@ export function createBoardHome(
 ) {
   const recents = createRecents();
   const board = current?.board;
-  const featured = board && "featured" in board ? board.featured : undefined;
+  const entry = board && "community" in board ? board.community : undefined;
   const id =
-    board && !featured
+    board && !entry
       ? recents.open(location.pathname, board.access).id
       : undefined;
   const dialog = document.querySelector<HTMLDialogElement>("#artboards")!;
@@ -72,17 +73,30 @@ export function createBoardHome(
   const note = dialog.querySelector<HTMLElement>(".board-note")!;
   const clear = dialog.querySelector<HTMLButtonElement>(".clear-boards")!;
   const close = dialog.querySelector<HTMLButtonElement>(".close-artboards")!;
+  const recovering = location.hostname === legacyHost;
+  if (!board) {
+    dialog.querySelector("h1")!.textContent = recovering
+      ? "Pigment"
+      : "Pigment Gallery";
+    if (recovering) {
+      const gallery = dialog.querySelector<HTMLAnchorElement>(".new-artboard")!;
+      gallery.textContent = "Open gallery";
+      gallery.href = `https://${appHost}/`;
+    }
+  }
   let menu: HTMLElement | undefined;
   let scene = board?.scene;
   let timer: number | undefined;
 
   function updateTitle() {
-    if (featured) {
-      document.title = featured.name + " · Gallery · Pigment";
+    if (entry) {
+      document.title = entry.title + " · Gallery · Pigment";
       return;
     }
     if (!board || !id) {
-      document.title = "Artboards · Pigment";
+      document.title = recovering
+        ? "Recent on dpeek.com · Pigment"
+        : "Pigment Gallery";
       return;
     }
     const name = recents.read(id)?.name;
@@ -102,18 +116,7 @@ export function createBoardHome(
     if (signal.aborted || !id || !scene || !current || !recents.read(id))
       return;
     try {
-      const width = 1024,
-        height = 640;
-      const bounds = boardBounds(scene);
-      const camera = bounds
-        ? initialSceneCamera(bounds, width, height, { allowZoomOutToFit: true })
-        : DEFAULT_CAMERA;
-      const thumbnail = current.renderer.thumbnail(
-        scene,
-        camera,
-        width,
-        height,
-      );
+      const thumbnail = renderThumbnail(current.renderer, scene);
       if (thumbnail.startsWith("data:image/")) {
         recents.update(id, { thumbnail });
         const image =
@@ -138,27 +141,28 @@ export function createBoardHome(
     menu = undefined;
   }
 
-  async function makeCopy(item: RecentBoard | GalleryItem) {
-    const remix = "slug" in item;
-    const path = await duplicateBoard(
-      remix ? galleryPath + item.slug : item.path,
-      signal,
-    );
+  async function makeCopy(
+    source: string,
+    title: string,
+    kind: "Remix" | "Copy",
+  ) {
+    const path = await duplicateBoard(source, signal);
     signal.throwIfAborted();
-    const name = copyName(item, recents.list(), remix ? "Remix" : "Copy");
+    const name = copyName({ name: title }, recents.list(), kind);
     const copy = recents.open(path, "edit");
     recents.update(copy.id, { name });
     return copy.path;
   }
 
-  function showRemix(item: GalleryItem) {
+  function showRemix(item: CommunityItem) {
     const bar = element("div", "remix-bar");
     const caption = element("div", "remix-caption");
-    const status = element("span", "remix-status", item.medium);
+    const author = byline(item);
+    const status = element("span", "remix-status", author);
     status.setAttribute("role", "status");
-    status.title = item.medium;
-    const name = element("strong", "", item.name);
-    name.title = item.name;
+    status.title = author;
+    const name = element("strong", "", item.title);
+    name.title = item.title;
     caption.append(name, status);
     bar.append(caption);
     if (item.description) {
@@ -173,9 +177,9 @@ export function createBoardHome(
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
       button.textContent = "Remixing…";
-      status.textContent = item.medium;
+      status.textContent = author;
       try {
-        const path = await makeCopy(item);
+        const path = await makeCopy(galleryPath + item.id, item.title, "Remix");
         location.assign(path);
       } catch {
         status.textContent = "Couldn’t remix. Try again.";
@@ -204,7 +208,7 @@ export function createBoardHome(
     clear.disabled = true;
     note.textContent = "Duplicating artboard and images…";
     try {
-      const path = await makeCopy(item);
+      const path = await makeCopy(item.path, item.name, "Copy");
       if (dialog.open) location.assign(path);
     } catch {
       note.textContent = "Couldn’t duplicate this artboard. Try again.";
@@ -263,16 +267,6 @@ export function createBoardHome(
     name.title = title;
     link.append(art, name);
     return { link, art };
-  }
-
-  function featuredTile(item: FeaturedBoard) {
-    const { link } = boardLink(
-      galleryPath + item.slug,
-      item.name,
-      `${basePath}/featured/${item.slug}.webp`,
-    );
-    link.append(element("span", "board-meta", item.medium));
-    return link;
   }
 
   function tile(item: RecentBoard) {
@@ -342,6 +336,10 @@ export function createBoardHome(
 
   // Keep the public page independent of local history edits and storage events.
   const community = element("section", "community");
+  const gallery = element("div", "board-grid");
+  const message = element("div", "no-boards");
+  message.setAttribute("role", "status");
+  community.append(element("h2", "", "Community"), gallery, message);
   let listing: AbortController | undefined;
   async function loadCommunity(before?: number) {
     listing?.abort();
@@ -349,6 +347,7 @@ export function createBoardHome(
     const request = AbortSignal.any([signal, listing.signal]);
     const more = community.querySelector("button");
     if (more) more.disabled = true;
+    if (!gallery.childElementCount) message.textContent = "Loading gallery…";
     try {
       const response = await fetch(
         galleryApi + (before ? "?before=" + before : ""),
@@ -357,33 +356,25 @@ export function createBoardHome(
       if (!response.ok) throw new Error();
       const page: CommunityPage = await response.json();
       if (request.aborted) return;
-      if (!before) community.replaceChildren();
+      if (!before) gallery.replaceChildren();
       more?.remove();
-      if (!page.items.length) return;
-      let grid = community.querySelector<HTMLElement>(".board-grid");
-      if (!grid) {
-        grid = element("div", "board-grid");
-        community.append(element("h2", "", "Community"), grid);
-      }
       for (const item of page.items) {
         const path = galleryPath + item.id;
         const { link } = boardLink(path, item.title, path + "/preview");
-        link.append(
-          element(
-            "span",
-            "board-meta",
-            item.author ? "By " + item.author : "Community",
-          ),
-        );
+        link.append(element("span", "board-meta", byline(item)));
         link.title = item.description || item.title;
-        grid.append(link);
+        gallery.append(link);
       }
+      message.textContent = gallery.childElementCount
+        ? ""
+        : "No artboards have been published yet.";
       if (page.next)
         community.append(
           action("Show more", () => void loadCommunity(page.next!)),
         );
     } catch {
       if (request.aborted) return;
+      message.textContent = "";
       more?.remove();
       community.append(
         action("Gallery unavailable · Retry", () => void loadCommunity(before)),
@@ -395,26 +386,18 @@ export function createBoardHome(
     hideMenu();
     updateTitle();
     const items = recents.list();
-    const gallery = element("div", "board-grid featured-boards");
-    gallery.append(...featuredBoards.map(featuredTile));
-    const heading = element("div", "featured-heading");
-    heading.append(
-      element("h2", "", "Featured"),
-      element("span", "", "Open a study to remix it"),
-    );
-    list.replaceChildren(
-      heading,
-      gallery,
-      community,
-      element("h2", "", "Recent"),
-    );
+    list.replaceChildren(...(recovering ? [] : [community]));
+    if (items.length || recovering || id)
+      list.append(
+        element("h2", "", recovering ? "Recent on dpeek.com" : "Recent"),
+      );
     if (items.length) {
       const grid = element("div", "board-grid");
       grid.append(...items.map(tile));
       list.append(grid);
-    } else {
+    } else if (recovering || id) {
       const empty = element("div", "no-boards");
-      if (board && !featured) {
+      if (board && !entry) {
         empty.append(
           action("Remember this artboard", () => {
             recents.open(location.pathname, board.access);
@@ -425,15 +408,17 @@ export function createBoardHome(
         );
       } else {
         empty.textContent =
-          "Artboards you create or open in this browser will appear here.";
+          "This browser has no recent artboards from dpeek.com.";
       }
       list.append(empty);
     }
     clear.hidden = !items.length;
     if (!list.inert)
-      note.textContent = recents.persistent
-        ? "Your recent artboards are listed only in this browser."
-        : "Browser storage unavailable. Keep a copy of your links.";
+      note.textContent = !recents.persistent
+        ? "Browser storage unavailable. Keep a copy of your links."
+        : recovering
+          ? "Open an artboard to add it to Recent on gpui.app."
+          : "";
     if (focus) list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
   }
 
@@ -517,7 +502,7 @@ export function createBoardHome(
     { once: true },
   );
   updateTitle();
-  if (featured) showRemix(featured);
+  if (entry) showRemix(entry);
   if (id) schedule();
   return {
     schedule,
@@ -525,9 +510,9 @@ export function createBoardHome(
       capture();
       render();
       if (board) dialog.showModal();
-      else dialog.show();
+      else dialog.open = true;
       list.scrollTop = 0;
-      void loadCommunity();
+      if (!recovering) void loadCommunity();
     },
   };
 }

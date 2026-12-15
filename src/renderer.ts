@@ -471,6 +471,12 @@ export type Renderer = {
     width: number,
     height: number,
   ): string;
+  previewImage(
+    scene: Scene,
+    camera: Camera,
+    width: number,
+    height: number,
+  ): Promise<Blob>;
   /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
   /** Release the texture. Layers referencing this ID draw a transparent fill. */
@@ -983,24 +989,51 @@ export async function createRenderer(
 
   let preview:
     { canvas: HTMLCanvasElement; context: GPUCanvasContext } | undefined;
+  function renderPreview(
+    scene: Scene,
+    camera: Camera,
+    width: number,
+    height: number,
+    pixelRatio: number,
+  ) {
+    if (destroyed) throw new Error("Renderer unavailable.");
+    if (!preview) {
+      const target = document.createElement("canvas");
+      const gpu = target.getContext("webgpu");
+      if (!gpu) throw new Error("Unable to create a thumbnail canvas.");
+      gpu.configure(configuration);
+      preview = { canvas: target, context: gpu };
+    }
+    renderer.render(scene, undefined, camera, undefined, undefined, {
+      ...preview,
+      width,
+      height,
+      pixelRatio,
+    });
+    return preview.canvas;
+  }
   const renderer = {
     maxTextureDimension2D: device.limits.maxTextureDimension2D,
     registerImage: imageAssets.register,
     removeImage: imageAssets.remove,
     thumbnail(scene, camera, width, height) {
-      if (!preview) {
-        const target = document.createElement("canvas");
-        const gpu = target.getContext("webgpu");
-        if (!gpu) throw new Error("Unable to create a thumbnail canvas.");
-        gpu.configure(configuration);
-        preview = { canvas: target, context: gpu };
-      }
-      renderer.render(scene, undefined, camera, undefined, undefined, {
-        ...preview,
-        width,
-        height,
+      return renderPreview(scene, camera, width, height, 448 / width).toDataURL(
+        "image/webp",
+        0.82,
+      );
+    },
+    async previewImage(scene, camera, width, height) {
+      const target = renderPreview(scene, camera, width, height, 1);
+      return new Promise<Blob>((resolve, reject) => {
+        target.toBlob(
+          (blob) =>
+            blob
+              ? resolve(blob)
+              : reject(new Error("Could not encode preview.")),
+          "image/jpeg",
+          0.88,
+        );
       });
-      return preview.canvas.toDataURL("image/webp", 0.82);
     },
     render(
       scene,
@@ -1013,6 +1046,7 @@ export async function createRenderer(
         context: GPUCanvasContext;
         width: number;
         height: number;
+        pixelRatio: number;
       },
     ) {
       if (destroyed) return;
@@ -1022,9 +1056,8 @@ export async function createRenderer(
       if (width === 0 || height === 0) return;
 
       const limit = device.limits.maxTextureDimension2D;
-      const pixelRatio = output
-        ? 448 / width
-        : (options.pixelRatio ?? devicePixelRatio);
+      const pixelRatio =
+        output?.pixelRatio ?? options.pixelRatio ?? devicePixelRatio;
       const pixelWidth = Math.max(
         1,
         Math.min(limit, Math.round(width * pixelRatio)),

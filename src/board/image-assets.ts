@@ -7,6 +7,8 @@ export const BOARD_IMAGE_TYPES = [
 ] as const;
 export const MAX_BOARD_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_BOARD_IMAGE_STORAGE_BYTES = 64 * 1024 * 1024;
+export const MAX_PREVIEW_BYTES = 512 * 1024;
+export const SOCIAL_IMAGE_SIZE = { width: 1200, height: 630 } as const;
 export const BOARD_IMAGE_ID_PATTERN = "^[0-9a-f]{64}$";
 
 /** A message the fill picker can show for a failed board upload. */

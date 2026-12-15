@@ -66,13 +66,18 @@ export function createBoardShareToolbar(
   canvas: HTMLCanvasElement,
   container: HTMLElement,
   openHome: () => void,
-  getViewLink: (() => Promise<string>) | undefined,
+  links:
+    | {
+        view: () => Promise<string>;
+        preview: () => Promise<number | undefined>;
+      }
+    | undefined,
   focusTarget: () => HTMLElement,
   invalidate: () => void,
   signal: AbortSignal,
   motion?: Motion,
 ) {
-  const available = getViewLink ? items : navigation;
+  const available = links ? items : navigation;
   const group = container.querySelector<HTMLElement>("#board-share")!;
   const buttons = new Map(
     available.map(({ action, id }) => [
@@ -97,11 +102,7 @@ export function createBoardShareToolbar(
       toolbar: current,
       toolbarFrame,
       right: statusEnd,
-    } = layoutBoardToolbar(
-      canvas.clientWidth,
-      canvas.clientHeight,
-      !!getViewLink,
-    );
+    } = layoutBoardToolbar(canvas.clientWidth, canvas.clientHeight, !!links);
     const { panel } = current;
     const statusLeft = panel.x + panel.width + EDITOR_PANEL_GAP;
     Object.assign(status.style, {
@@ -129,7 +130,7 @@ export function createBoardShareToolbar(
       if (kind === "home") {
         dismissFallback();
         openHome();
-      } else if (kind === "new") location.assign(`${basePath}/`);
+      } else if (kind === "new") location.assign(`${basePath}/?new`);
       else void copy(kind);
     },
   });
@@ -168,13 +169,19 @@ export function createBoardShareToolbar(
   }
 
   function copyText(kind: CopyAction): Promise<string> {
-    if (kind === "view")
-      return (viewLink ??= getViewLink!().catch((error) => {
-        viewLink = undefined;
-        throw error;
-      }));
     const editUrl = location.origin + location.pathname;
-    if (kind === "edit") return Promise.resolve(editUrl);
+    if (kind !== "agent") {
+      const url =
+        kind === "view"
+          ? (viewLink ??= links!.view().catch((error) => {
+              viewLink = undefined;
+              throw error;
+            }))
+          : editUrl;
+      return Promise.all([url, links!.preview()]).then(([link, revision]) =>
+        revision === undefined ? link : link + "?v=" + revision,
+      );
+    }
     const guide = new URL("?view=agent", editUrl);
     return Promise.resolve(
       [

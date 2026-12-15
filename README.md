@@ -1,9 +1,19 @@
 # Pigment
 
-Open `/pigment/` to create an empty shared artboard. Use **Copy edit link** in the
+Open [Pigment](https://gpui.app/) to browse the full-screen gallery.
+Choose **New artboard** to create an empty shared artboard, or bookmark
+[gpui.app/?new](https://gpui.app/?new) to start one directly.
+Use **Copy edit link** in the
 top-left toolbar to invite someone to edit in Pigment or through the HTTP API.
 Use **Copy share link** to share a read-only view of the live canvas. The button
 briefly shows a check mark when the copy succeeds. Both links work without accounts.
+
+Both copy buttons generate a 1200 × 630 JPEG of the saved artwork in your
+browser. Pigment uploads it to R2 once per shared revision. The image has
+its own random URL. Anyone with that URL can see the preview without access
+to the board. Editing alone never uploads a preview. Copy again after changes
+to refresh the image and the `?v=` hint for chat apps. The link still opens
+the live board. Empty boards and unavailable previews use a Pigment card.
 
 A view link opens the artwork fitted to the screen. Drag to pan, pinch to zoom,
 or use the top-right zoom toolbar. Click the percentage or press **Home** on the canvas
@@ -24,13 +34,13 @@ Replacing a fill retains its previous image for duplicates and undo.
 
 Click **Home** at the top left of an editor or live view to open **Artboards**.
 Click **+** beside Home to create a blank shared canvas directly in the same tab.
-Bookmark `/pigment/?home` to browse without creating a board.
+The gallery at `/` and the older `/?home` bookmark both open without creating a board.
 
-**Featured** opens four public gradient studies in the read-only viewer. Try
-`/pigment/gallery/blue-hour` for the radial gradient study. Choose **Remix**
-to open a new editable board with the study’s layers and independent sharing
-links. Anyone can browse these fixed snapshots without an account. Only the
-remix enters your browser history in **Recent**.
+**Community** shows published artboards, newest first. Open any preview to
+view the artwork without an account. Try [Afterglow](https://gpui.app/gallery/afterglow)
+for the music app or [Blue hour](https://gpui.app/gallery/blue-hour) for a radial
+gradient study. Choose **Remix** to create an editable board with its own layers,
+images and sharing links. Only the remix appears in **Recent**.
 
 Under **Recent**, choose a preview to reopen a board, or use **•••** to rename,
 duplicate, pin, unpin or forget it. Pinned boards appear first, followed by up
@@ -48,10 +58,14 @@ Home keeps the edit link. Anyone using this browser profile can reopen it.
 Save important links separately, especially before using **Clear history** on
 a shared device. Forgetting a link leaves the shared artboard intact.
 
-The featured collection is curated in `src/board/featured.ts`. Each entry
-uses a standalone scene from `gallery/` registered in `worker/gallery.ts`
-and a WebP preview in `public/featured/`. These scenes use native shapes and
-gradients and contain no source links or board-specific image assets.
+For boards you opened on dpeek.com, use [Recent on dpeek.com](https://dpeek.com/pigment/?recent)
+in the same browser profile. Open each board you want in your gpui.app history.
+Names, previews and pins belong to each site's local storage.
+
+The Gallery Durable Object stores each published scene and preview. R2 stores
+copies of referenced images. Gallery links use a single path segment under
+`/gallery/`, so existing slugs and generated UUIDs open the same way.
+New local databases start with an empty gallery.
 
 ### Submitting and publishing
 
@@ -68,9 +82,10 @@ submission. After a decision, a new revision can be submitted as a separate
 entry. Approved work appears under **Community** in Home, newest publication
 first. Anyone can open it read-only and choose **Remix**.
 
-Moderators open `/pigment/?review` and enter the moderator key. Select a
+Moderators open [gallery review](https://gpui.app/?review) and enter the moderator key. Select a
 submission to inspect the rendered scene, every referenced image and the
-layer data. **Publish** makes that snapshot and its preview public.
+layer data. **Publish** makes that snapshot, its thumbnail and a separate social
+preview public. Older publications use their existing thumbnail for link previews.
 **Reject** discards the snapshot and its image copies. The queue retains
 the submission details and decision for the original editors. The review
 page keeps the key in memory until sign-out or reload.
@@ -182,7 +197,7 @@ storage allowance even after a layer is deleted.
 
 ### Renderer playground
 
-Open `/pigment/playground` for **Afterglow**, an editable album page for Pigment. The title, artist, release details, and Play button sit over the
+Open [the playground](https://gpui.app/playground) for **Afterglow**, an editable album page for Pigment. The title, artist, release details, and Play button sit over the
 full-bleed cover, with glass Back, Share, and More controls in the upper corners.
 Below the artwork, a two-line album note introduces eight tracks, with the last row
 partly visible at the bottom edge. Three dots mark the playing track in the number column. Circular Home and
@@ -199,7 +214,7 @@ The editor supports frames, rectangles, text, and icons from the shared catalogu
 
 See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
 
-Open `/pigment/?demo=glass` for the editable **Liquid glass** material study. Drag the rounded
+Open [Liquid glass](https://gpui.app/?demo=glass) for the editable material study. Drag the rounded
 card, pill, or orb across the colorful artwork to see the background bend through it.
 To apply the effect to your own rectangle or frame, choose **Glass** in its
 Fill or Stroke picker. The shader adapts [Glissé](https://glisse.kelvinzhang.com/)'s
@@ -228,7 +243,7 @@ The flat interior keeps fine detail. A curved rim that compresses lettering
 averages the pixels along that bend. The material's blur radius controls
 additional frost in local pixels, so the appearance follows the artwork when zooming.
 Reloading restores the demo, and **Reset** restores its initial scene through the usual
-undo history. Open `/pigment/playground` to return to Afterglow. Reset restores the original album
+undo history. Open [the playground](https://gpui.app/playground) to return to Afterglow. Reset restores the original album
 document and opening camera; the zoom percentage button still returns to 100%.
 
 Use the **Editor / Icons / Components / Text** icon buttons in the floating top-left glass toolbar to switch screens; hover
@@ -241,7 +256,7 @@ All icons are stored as editable path data. Each card shows one icon and its
 lower-kebab-case ID, such as `corner-radius` or `align-center-x`. Components and
 layouts reference these same IDs, checked by the `IconId` type and resolved through
 the shared `iconCatalog` in `src/icons/index.ts`.
-Open `/pigment/#text` to edit a resizable, zoomable paragraph. Drag its blue right edge
+Open [the text specimen](https://gpui.app/#text) to edit a resizable, zoomable paragraph. Drag its blue right edge
 to change the width. The focused handle also accepts arrow keys, with Shift for
 ten-pixel increments. The Text properties panel controls Katagami family, weight,
 size, line height, and guides. Pigment uses the bundled face to measure and shape
@@ -465,11 +480,12 @@ state and value format. Each cell holds its state so the examples can be compare
 Requires Bun 1.4.4 or later, a Node.js version supported by the Cloudflare CLI (22.23+, 24.22+, or 26.12+ within those major versions), and a browser with WebGPU support.
 
 ```sh
-bun install --frozen-lockfile
+bun run orumai:setup
 bun run dev
 ```
 
-Open the local URL printed by Vite to create an artboard. For the playground at `/pigment/playground`, edit `src/example-scene.ts` to change the
+The Vite development server mounts the gallery at `/pigment/`. Choose **New artboard**
+or open `/pigment/?new` to create an artboard. For the playground at `/pigment/playground`, edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
 
@@ -1101,15 +1117,16 @@ Orumai runner. Use `bun run oru format` to apply formatting. The standalone
 `bun run check` covers both the app and Worker, `bun run test` isolates test
 files, and `bun run build` checks types before building to `.cloudflare/output/`.
 
-Use `bun run deploy` to build and publish Pigment at [dpeek.com/pigment](https://dpeek.com/pigment/). Run
+Use `bun run deploy` to build and publish Pigment at [gpui.app](https://gpui.app/). Run
 `bun run deploy:check` to build and check the deployment without uploading it.
 The Cloudflare CLI needs Node.js to load `cloudflare.config.ts` and Cloudflare
 credentials for the configured account. The Worker uses the `BOARD_IMAGES`
 binding for the private `pigment-board-images` R2 bucket. The local dev server
 uses emulated R2 and Durable Object storage.
-The deployment disables `workers.dev` and its preview URLs. To open an existing
-board after deployment, copy the `/b/…` path and its query string from the old URL
-to `https://dpeek.com/pigment`, keeping the same board ID and access token.
+The deployment disables `workers.dev` and its preview URLs. The same Worker
+redirects browser visits under `dpeek.com/pigment` to gpui.app, preserving
+board IDs, access tokens and query strings. Existing API clients and open
+editors can continue using the old HTTP and WebSocket endpoints.
 
 With the dev server running, open `/pigment/test/gpu.html` to compare actual GPU transform,
 paint, rounded-shape, and stroke calculations against the CPU references. This page reports failures when WebGPU is
@@ -1123,8 +1140,8 @@ Icons use **Slug direct rendering** by default, preparing paths in TypeScript an
 evaluating coverage with WGSL in the final WebGPU render target. Open `/pigment/#icons`
 for the catalogue. Compound icons combine coverage before applying tint and
 opacity once, avoiding per-icon mask textures and their resolution cap, including
-under rotation and shear. For comparison, `/pigment/?paths=canvas` selects Canvas2D masks,
-`/pigment/?paths=slug` selects Slug masks, and `/pigment/?paths=slug-direct` explicitly selects the
+under rotation and shear. For comparison, `/pigment/?new&paths=canvas` selects Canvas2D masks,
+`/pigment/?new&paths=slug` selects Slug masks, and `/pigment/?new&paths=slug-direct` explicitly selects the
 default. Ordinary editor/UI text still uses browser layout and rasterization in
 all three modes.
 

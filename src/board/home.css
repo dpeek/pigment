@@ -2,9 +2,29 @@ body[data-screen="home"] > :not(#artboards, #submission, #error) {
   display: none;
 }
 body[data-screen="home"] #artboards {
+  --inset: max(16px, 4vw, (100% - 1600px) / 2);
   position: fixed;
   inset: 0;
-  margin: auto;
+  width: 100%;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--theme-canvas-background);
+}
+body[data-screen="home"] #artboards .board-list {
+  flex: 1;
+  padding-bottom: clamp(24px, 4vw, 64px);
+}
+body[data-screen="home"] #artboards h2 {
+  font-size: clamp(16px, 1.4vw, 19px);
+  margin-block: clamp(24px, 3vw, 44px) 18px;
+}
+body[data-screen="home"] #artboards .board-name {
+  font-size: clamp(14px, 1.2vw, 16px);
+  margin-top: 12px;
 }
 #artboards {
   --inset: 24px;
@@ -101,16 +121,6 @@ body[data-screen="home"] #artboards {
   font-weight: 550;
   margin: 24px 0 16px;
 }
-#artboards .featured-heading {
-  display: flex;
-  align-items: baseline;
-}
-#artboards .featured-heading span {
-  margin-left: 12px;
-  color: var(--theme-text-muted);
-  font-size: 12px;
-  font-weight: 400;
-}
 #artboards .board-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -145,14 +155,8 @@ body[data-screen="home"] #artboards {
 #artboards .board-preview img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
-}
-#artboards .featured-boards .board-preview {
-  aspect-ratio: 364 / 246;
-}
-#artboards .featured-boards :is(.board-name, .board-meta) {
-  margin-right: 0;
 }
 #artboards .pinned-board {
   position: absolute;
@@ -254,6 +258,9 @@ body[data-screen="home"] #artboards {
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--theme-text-muted);
+}
+#artboards footer:has(.board-note:empty):has(.clear-boards[hidden]) {
+  display: none;
 }
 #artboards .clear-boards {
   margin-left: auto;

@@ -17,7 +17,7 @@ import { refreshTextBounds } from "../text-layout.ts";
 import { onFontMetricsChange } from "../text-metrics.ts";
 import { createPinchZoom } from "../ui/pinch-zoom.ts";
 
-function layoutScene(scene: Scene): Scene {
+export function layoutBoardScene(scene: Scene): Scene {
   const children = mapNodes(scene.children, (node) =>
     node.type === "text" ? refreshTextBounds(node) : node,
   );
@@ -48,7 +48,7 @@ export function createBoardViewer(
   }: { initialCamera?: Camera; motion?: Motion; fitInset?: number } = {},
 ) {
   let source = initialScene;
-  let scene = layoutScene(source);
+  let scene = layoutBoardScene(source);
   let bounds = boardBounds(scene);
   let camera = initialCamera ?? fittedCamera();
   let pan: { id: number; start: Point; camera: Camera } | undefined;
@@ -277,7 +277,7 @@ export function createBoardViewer(
   );
   function applyBoardScene(next: Scene): void {
     source = next;
-    scene = layoutScene(source);
+    scene = layoutBoardScene(source);
     bounds = boardBounds(scene);
     invalidate();
   }
