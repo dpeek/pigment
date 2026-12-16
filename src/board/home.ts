@@ -37,6 +37,8 @@ import {
 } from "./client.ts";
 import { renderThumbnail } from "./preview.ts";
 import { openIdentity, type Identity } from "./identity.ts";
+import { profileControl } from "./profile.ts";
+import { createLibrary, forgetCreation, uploadThumbnail } from "./library.ts";
 import { copyName, createRecents, recentPrefix } from "./recents.ts";
 
 function element<T extends keyof HTMLElementTagNameMap>(
@@ -103,11 +105,11 @@ export function trackBoard(
   board: Board,
   renderer: Renderer,
   signal: AbortSignal,
+  confirmedRevision: () => number | undefined,
 ) {
   const recents = createRecents();
-  const { id } = recents.open(location.pathname, board.access);
+  const { id } = recents.open(location.pathname, board.access, board);
   recents.update(id, {
-    ...(board.creatorId && { creatorId: board.creatorId }),
     ...(board.scene.title && { name: board.scene.title }),
     ...(board.creator && { creator: board.creator }),
     description: board.scene.description,
@@ -133,8 +135,19 @@ export function trackBoard(
     if (signal.aborted || !recents.read(id)) return;
     try {
       const snapshot = renderThumbnail(renderer, scene);
-      if (snapshot.thumbnail.startsWith("data:image/"))
-        recents.update(id, snapshot);
+      if (snapshot.thumbnail.startsWith("data:image/")) {
+        const revision = confirmedRevision();
+        // Unconfirmed previews are local only. Older recents have no revision.
+        recents.update(id, { ...snapshot, thumbnailRevision: revision ?? -1 });
+        if (board.creatorId && revision !== undefined)
+          void uploadThumbnail(
+            board.creatorId,
+            id,
+            revision,
+            snapshot.thumbnail,
+            snapshot.preview,
+          ).catch(() => {});
+      }
     } catch {
       // Thumbnail encoding is optional. A failed preview must never block editing.
     }
@@ -185,13 +198,25 @@ export function trackBoard(
     }
   }
 
-  function forget() {
+  async function forget() {
     if (
       !window.confirm(
-        "Forget this artboard in this browser? You’ll need its link to reopen it. The shared artboard won’t be deleted.",
+        board.creatorId
+          ? "Forget this artboard on all your devices? Keep its link to reopen it. The shared artboard won’t be deleted."
+          : "Forget this artboard in this browser? You’ll need its link to reopen it. The shared artboard won’t be deleted.",
       )
     )
       return;
+    if (board.creatorId) {
+      try {
+        await forgetCreation(board.creatorId, id);
+      } catch {
+        window.alert(
+          "Couldn’t forget this artboard. Check your connection and try again.",
+        );
+        return;
+      }
+    }
     recents.forget(id);
     location.replace(basePath + "/");
   }
@@ -217,6 +242,8 @@ export function showBoardHome(
     newBoard.href = `https://${appHost}/`;
   }
   const likes = createPublicLikes();
+  let library: ReturnType<typeof createLibrary> | undefined;
+  let libraryScope: AbortController | undefined;
   const filters = home.querySelector<HTMLElement>(".gallery-tags")!;
   const gallery = element("div", "gallery-mosaic");
   const message = element("div", "no-boards");
@@ -260,6 +287,7 @@ export function showBoardHome(
     galleryTags.map((tag) => [tag, tagButton(tag)]),
   );
   filters.hidden = recovering;
+  const setProfile = profileControl(tags.get("me")!, signal);
   const badge = element("span", "pending-count");
   badge.hidden = true;
   tags.get(publicTag)!.append(badge);
@@ -299,9 +327,10 @@ export function showBoardHome(
   }
 
   function storageNote() {
-    note.textContent =
-      !recents.persistent || !likes.persistent
-        ? "Browser storage unavailable. Keep a copy of your links. Likes may not persist."
+    note.textContent = library?.failed
+      ? "Library sync unavailable. Changes will retry when you reconnect."
+      : !recents.persistent || !likes.persistent
+        ? "Browser storage unavailable. Keep a copy of shared links."
         : recovering
           ? "Open an artboard to add it to the gallery on gpui.app."
           : !identifying && !identity
@@ -353,7 +382,9 @@ export function showBoardHome(
     }
     const like = action("", () => {
       const liked = like.getAttribute("aria-pressed") !== "true";
-      if (item.source === "board") recents.update(item.id, { liked });
+      if (library && (item.source === "gallery" || item.owned))
+        library.set({ source: item.source, id: item.id, liked });
+      else if (item.source === "board") recents.update(item.id, { liked });
       else likes.set(item.id, liked);
       mark(liked);
       storageNote();
@@ -474,10 +505,11 @@ export function showBoardHome(
     const likedOnly =
       !recovering && !active.includes(publicTag) && active.includes("liked");
     const items = [...published];
+    const hearts = library?.publicLikes() ?? new Set(likes.ids());
     const missing: string[] = [];
     if (likedOnly) {
       const loaded = new Set(published.map((item) => item.id));
-      for (const id of likes.ids()) {
+      for (const id of hearts) {
         if (loaded.has(id)) continue;
         const item = likedItems.get(id);
         if (item) items.push(item);
@@ -493,7 +525,7 @@ export function showBoardHome(
       (nextPage ||
         (morePublished && cursor === undefined) ||
         (missing.length > 0 &&
-          items.filter((item) => likes.has(item.id)).length < 12))
+          items.filter((item) => hearts.has(item.id)).length < 12))
     )
       void loadCommunity(
         morePublished && (cursor === undefined || nextPage)
@@ -502,10 +534,13 @@ export function showBoardHome(
       );
     const waiting = identifying && active.includes("me");
     const cards = galleryCards(
-      waiting ? [] : recents.list(),
+      waiting
+        ? []
+        : (library?.list() ??
+            recents.list().filter((item) => recovering || !item.creatorId)),
       items,
       active,
-      likes.has,
+      (id) => hearts.has(id),
       identity?.id,
       identity?.profileId,
     );
@@ -543,6 +578,20 @@ export function showBoardHome(
     identity = await pending;
     if (signal.aborted) return;
     identifying = false;
+    libraryScope?.abort();
+    library = undefined;
+    if (identity && !recovering) {
+      libraryScope = new AbortController();
+      library = createLibrary(
+        identity,
+        recents,
+        likes,
+        libraryScope.signal,
+        render,
+      );
+      void library.sync();
+    }
+    setProfile(identity);
     const mine = tags.get("me")!;
     mine.textContent = identity?.username ?? "me";
     if (identity?.profileId) {
@@ -583,6 +632,7 @@ export function showBoardHome(
   async function refreshCreators() {
     const saved = recents
       .list()
+      .filter((board) => !board.creatorId || board.creatorId === identity?.id)
       .flatMap((board) => (board.creator ? [board.creator.id] : []));
     const ids = [...new Set(saved)];
     try {
@@ -603,14 +653,24 @@ export function showBoardHome(
   void identify(session);
   const timer = window.setInterval(() => {
     if (ownsPublic) void checkTag();
+    if (!document.hidden && library?.failed) void library.sync();
   }, 30000);
-  document.addEventListener("visibilitychange", () => void checkTag(), {
-    signal,
-  });
+  window.addEventListener("online", () => void library?.sync(), { signal });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (!document.hidden) void library?.sync();
+      void checkTag();
+    },
+    {
+      signal,
+    },
+  );
   window.addEventListener(
     "pagehide",
     () => {
       tagRequest++;
+      libraryScope?.abort();
       setPending(0);
       stopReview();
       gallery
@@ -643,6 +703,7 @@ export function showBoardHome(
     "abort",
     () => {
       clearInterval(timer);
+      libraryScope?.abort();
       stopReview();
       resize.disconnect();
       home.hidden = true;

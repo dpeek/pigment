@@ -93,10 +93,10 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
       node(
         "p",
         tag.owned
-          ? "This browser can review submissions from the public gallery, even after you sign out of this page."
+          ? "This identity can review public submissions on any device where you restore it, even after you sign out of this page."
           : tag.claimed
-            ? "Another browser owns this tag."
-            : "No browser owns this tag yet.",
+            ? "Another identity owns this tag."
+            : "This tag has no owner yet.",
       ),
     );
     const controls = node("footer");
@@ -105,7 +105,7 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
         !window.confirm(
           remove
             ? "Remove the current owner’s review access? The moderator key will still work."
-            : "Allow anyone using this browser profile to review and publish public submissions without the moderator key? This replaces the previous owner.",
+            : "Allow anyone signed in to this identity to review and publish public submissions without the moderator key? This replaces the previous owner.",
         )
       )
         return;
@@ -121,7 +121,7 @@ export function openReview(renderer: Renderer, signal: AbortSignal) {
     if (!tag.owned)
       controls.append(
         button(
-          tag.claimed ? "Transfer to this browser" : "Assign to this browser",
+          tag.claimed ? "Transfer to this identity" : "Assign to this identity",
           () => void change(false),
         ),
       );

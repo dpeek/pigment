@@ -38,8 +38,9 @@ import {
 } from "../src/board/community.ts";
 import { communityRoute, gallery } from "./community.ts";
 import { currentIdentity, openSession } from "./session.ts";
+import { account, libraryRequest } from "./account.ts";
 import type { Identity } from "../src/board/identity.ts";
-import { json } from "./json.ts";
+import { json, readJson } from "./json.ts";
 import { artworkOnly, encodeBoardScene } from "../src/board/scene.ts";
 import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
 import type { Scene, SceneNode } from "../src/scene.ts";
@@ -49,6 +50,7 @@ import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
 export { Gallery } from "./community.ts";
 export { BrowserSession } from "./session.ts";
+export { Account } from "./account.ts";
 
 const UUID =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
@@ -118,27 +120,6 @@ function outline(nodes: SceneNode[]): object[] {
     }),
     ...(node.type === "frame" && { children: outline(node.children) }),
   }));
-}
-
-async function readBatch(
-  request: Request,
-  limit = maxBodyBytes,
-): Promise<unknown> {
-  if (!request.body) throw new Error("Expected a JSON operation batch.");
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "",
-    size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return JSON.parse(text + decoder.decode());
-    size += value.byteLength;
-    if (size > limit) {
-      void reader.cancel();
-      throw new RangeError("Operation batch exceeds the 512 KiB limit.");
-    }
-    text += decoder.decode(value, { stream: true });
-  }
 }
 
 const loginSurface = {
@@ -390,6 +371,17 @@ export class Artboard extends WsServerDurableObject<Env> {
     if (token === this.ctx.storage.kv.get("viewToken")) return "view";
   }
 
+  ownerToken(owner: string) {
+    if (this.ctx.storage.kv.get("creatorId") === owner)
+      return this.ctx.storage.kv.get<string>("editToken");
+  }
+
+  ownedMetadata(owner: string) {
+    if (!this.ownerToken(owner)) return;
+    const { scene, revision } = readBoardStore(this.live)!;
+    return { title: scene.title, description: scene.description, revision };
+  }
+
   private viewLink(boardId: string, url: URL): Response {
     let token = this.ctx.storage.kv.get<string>("viewToken");
     if (!token) {
@@ -490,7 +482,7 @@ export class Artboard extends WsServerDurableObject<Env> {
         return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
       return route === "view-link"
         ? this.viewLink(match[1], url)
-        : this.applyBatch(request, schemaUrl);
+        : this.applyBatch(request, schemaUrl, match[1]);
     }
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
@@ -542,6 +534,19 @@ export class Artboard extends WsServerDurableObject<Env> {
       view === "scene" &&
       (await currentIdentity(this.ctx, request))?.id === creatorId;
     const snapshot = readBoardStore(this.live)!;
+    if (mine) {
+      await account(this.ctx, creatorId)
+        .record(
+          match[1],
+          {
+            revision: snapshot.revision,
+            title: snapshot.scene.title,
+            description: snapshot.scene.description,
+          },
+          true,
+        )
+        .catch(() => undefined);
+    }
     return json(
       {
         schemaVersion: BOARD_SCHEMA_VERSION,
@@ -607,7 +612,7 @@ export class Artboard extends WsServerDurableObject<Env> {
       return json({ error: "Expected JSON." }, 415);
     let input: unknown;
     try {
-      input = await readBatch(request, 4096);
+      input = await readJson(request, 4096);
     } catch (error) {
       return json(
         { error: "Invalid submission." },
@@ -655,16 +660,17 @@ export class Artboard extends WsServerDurableObject<Env> {
   private async applyBatch(
     request: Request,
     schemaUrl: string,
+    id: string,
   ): Promise<Response> {
     let batch: unknown;
     try {
-      batch = await readBatch(request);
+      batch = await readJson(request, maxBodyBytes);
     } catch (error) {
       return json(
         {
           error:
             error instanceof RangeError
-              ? error.message
+              ? "Operation batch exceeds the 512 KiB limit."
               : "Expected a JSON operation batch.",
         },
         error instanceof RangeError ? 413 : 400,
@@ -781,6 +787,20 @@ export class Artboard extends WsServerDurableObject<Env> {
       throw error;
     }
     this.live.applyMergeableChanges(content);
+    const creator = this.ctx.storage.kv.get<string>("creatorId");
+    if (
+      creator &&
+      (scene.title !== snapshot.scene.title ||
+        scene.description !== snapshot.scene.description)
+    ) {
+      this.ctx.waitUntil(
+        account(this.ctx, creator).record(id, {
+          revision,
+          title: scene.title,
+          description: scene.description,
+        }),
+      );
+    }
     return json({
       revision,
       ...(!minimal && { scene: encodeBoardScene(scene) }),
@@ -805,6 +825,12 @@ async function createBoard(
   const id = crypto.randomUUID(),
     token = crypto.randomUUID();
   await boardNamespace(ctx).getByName(id).initialize(token, creator, source);
+  // An index outage must not orphan an initialized board. Owner visits and
+  // verified local imports repair a missed registration.
+  if (creator)
+    await account(ctx, creator.id)
+      .record(id, { revision: 0 })
+      .catch(() => undefined);
   const url = `${mount(new URL(request.url))}/b/${id}/${token}`;
   return json({ url }, 201, { Location: url });
 }
@@ -837,11 +863,16 @@ export default {
         };
       });
     const boards = boardNamespace(ctx);
+    if (pathname === "/api/library" || pathname.startsWith("/api/library/"))
+      return libraryRequest(ctx, request, boards, (ids) =>
+        gallery(ctx).publishedIds(ids),
+      );
     if (pathname === boardsUrl && request.method === "POST")
       return createBoard(ctx, request);
     if (pathname === boardsUrl + "/schema" && request.method === "GET")
       return json(batchSchema);
     if (
+      pathname.startsWith("/api/identity/") ||
       pathname === galleryApi ||
       pathname === publicTagApi ||
       pathname === reviewApi ||

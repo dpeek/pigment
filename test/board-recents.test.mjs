@@ -50,6 +50,19 @@ test("recent artboards remember local names and likes without losing edit access
   });
 });
 
+test("a shared view cannot inherit a previous identity's personal edit link", () => {
+  const recent = createRecents(localStore());
+  const item = recent.open(path(), "edit", { creatorId: "owner" });
+  assert.equal(
+    recent.open(path(item.id), "view", { creatorId: "owner" }).path,
+    item.path,
+  );
+  const view = recent.open(path(item.id), "view", {});
+  assert.equal(view.access, "view");
+  assert.notEqual(view.path, item.path);
+  assert.equal(view.creatorId, undefined);
+});
+
 test("old local recents migrate pins to likes and keep edit access, names and thumbnails at the root", () => {
   const storage = localStore();
   const recent = createRecents(storage);

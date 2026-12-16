@@ -46,6 +46,13 @@ export function generateUsername() {
 }
 
 type Session = { identity: Identity; expires: number };
+type Challenge = {
+  action: "save" | "restore";
+  origin: string;
+  challenge: string;
+  userHandle?: string;
+  expires: number;
+};
 
 // Only a server-generated secret names this object. The public-facing ID is
 // independent so it can later be associated with other sign-in methods.
@@ -60,10 +67,32 @@ export class BrowserSession extends DurableObject {
     return { identity: session.identity, refreshed };
   }
 
-  async start(): Promise<Identity> {
-    const identity = { id: crypto.randomUUID(), username: generateUsername() };
+  async start(
+    identity: Identity = {
+      id: crypto.randomUUID(),
+      username: generateUsername(),
+    },
+  ): Promise<Identity> {
     await this.save(identity);
     return identity;
+  }
+
+  begin(challenge: Challenge) {
+    this.ctx.storage.kv.put("challenge", challenge);
+  }
+
+  // Consume even failed attempts. Synchronous storage prevents parallel reuse.
+  consume() {
+    const kv = this.ctx.storage.kv;
+    const challenge = kv.get<Challenge>("challenge");
+    kv.delete("challenge");
+    if (challenge && challenge.expires > Date.now()) return challenge;
+  }
+
+  end() {
+    const kv = this.ctx.storage.kv;
+    kv.delete("challenge");
+    return kv.delete("session");
   }
 
   private async save(identity: Identity) {
@@ -108,12 +137,15 @@ function sessionToken(request: Request) {
   return token;
 }
 
-export async function currentIdentity(ctx: Context, request: Request) {
+export function browserSession(ctx: Context, request: Request) {
   const token = sessionToken(request);
-  if (!token) return;
+  if (token) return sessions(ctx).getByName(token);
+}
+
+export async function currentIdentity(ctx: Context, request: Request) {
   // Link access must continue to work during a session service outage.
   try {
-    return (await sessions(ctx).getByName(token).resume(false))?.identity;
+    return (await browserSession(ctx, request)?.resume(false))?.identity;
   } catch {
     return;
   }
@@ -139,14 +171,31 @@ export async function openSession(
   const token = existing ? presented! : crypto.randomUUID();
   const identity =
     existing?.identity ?? (await sessions(ctx).getByName(token).start());
+  return json(await resolve(identity), 200, sessionHeaders(request, token));
+}
+
+export async function replaceSession(
+  ctx: Context,
+  request: Request,
+  previous: DurableObjectStub<BrowserSession>,
+  identity?: Identity,
+) {
+  const token = identity ? crypto.randomUUID() : "";
+  if (identity) await sessions(ctx).getByName(token).start(identity);
+  if (!(await previous.end()))
+    return json({ error: "Session changed. Reload and try again." }, 409);
+  return json({ ok: true }, 200, sessionHeaders(request, token));
+}
+
+function sessionHeaders(request: Request, token: string) {
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  return json(await resolve(identity), 200, {
+  return {
     "Set-Cookie":
       cookieName(request) +
       "=" +
       token +
       "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" +
-      lifetime +
+      (token ? lifetime : 0) +
       secure,
-  });
+  };
 }

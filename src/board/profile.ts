@@ -1,0 +1,205 @@
+import {
+  browserSupportsWebAuthn,
+  startAuthentication,
+  startRegistration,
+  WebAuthnAbortService,
+} from "@simplewebauthn/browser";
+import type { Identity } from "./identity.ts";
+
+class ProfileError extends Error {}
+
+export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
+  const group = document.createElement("div");
+  group.className = "identity-tag";
+  const trigger = document.createElement("button");
+  trigger.className = "identity-trigger";
+  trigger.title = "Your identity";
+  trigger.setAttribute("aria-label", "Your identity");
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.innerHTML =
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
+  trigger.hidden = true;
+  tag.replaceWith(group);
+  group.append(tag, trigger);
+  const panel = document.querySelector<HTMLDialogElement>("#identity")!;
+  const name = panel.querySelector("h2")!;
+  const state = panel.querySelector<HTMLElement>(".identity-state")!;
+  const counts = panel.querySelector<HTMLElement>(".identity-counts")!;
+  const info = panel.querySelector<HTMLElement>(".identity-info")!;
+  const status = panel.querySelector<HTMLElement>('[role="status"]')!;
+  const close = panel.querySelector<HTMLButtonElement>(".identity-close")!;
+  const save = panel.querySelector<HTMLButtonElement>(".identity-save")!;
+  const restore = panel.querySelector<HTMLButtonElement>(".identity-restore")!;
+  const signOut = panel.querySelector<HTMLButtonElement>(".identity-signout")!;
+  const channel =
+    typeof BroadcastChannel === "function"
+      ? new BroadcastChannel("gpui-identity")
+      : undefined;
+  if (channel) channel.onmessage = () => location.reload();
+  let identity: Identity | undefined;
+  let scope: AbortController | undefined;
+
+  function cancel() {
+    scope?.abort();
+    WebAuthnAbortService.cancelCeremony();
+  }
+  close.onclick = () => panel.close();
+  panel.oncancel = (event) => {
+    if (close.disabled) event.preventDefault();
+  };
+  panel.onclose = cancel;
+  signal.addEventListener(
+    "abort",
+    () => {
+      channel?.close();
+      cancel();
+      panel.close();
+    },
+    { once: true },
+  );
+
+  async function show(user: Identity) {
+    scope = new AbortController();
+    const { signal } = scope;
+    name.textContent = user.username;
+    state.textContent = "Your identity";
+    counts.textContent = info.textContent = "";
+    status.textContent = "Loading…";
+    save.hidden = restore.hidden = signOut.hidden = true;
+    close.disabled = false;
+    panel.showModal();
+
+    async function request(action: string, body?: unknown) {
+      const response = await fetch("/api/identity/" + action, {
+        method: "POST",
+        headers: {
+          "X-GPUI-Profile": user.profileId!,
+          "Content-Type": "application/json",
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new ProfileError(result.error);
+      return result;
+    }
+
+    function describe(saved: boolean) {
+      const loopback = location.hostname === "127.0.0.1";
+      const supported =
+        !loopback && window.isSecureContext && browserSupportsWebAuthn();
+      state.textContent = saved ? "Saved with a passkey" : "This browser only";
+      info.textContent =
+        (saved
+          ? "Use your passkey to restore this identity on another device."
+          : "Keep your username and credit for published work across devices with a passkey.") +
+        " Your creations and likes follow you. Shared private links stay in this browser.";
+      save.hidden = restore.hidden = saved || !supported;
+      signOut.hidden = !saved;
+      status.textContent = supported
+        ? ""
+        : "Passkeys are unavailable here. Try a supported browser on a secure connection.";
+      if (loopback) {
+        const local = new URL("/", location.href);
+        local.hostname = "localhost";
+        const link = document.createElement("a");
+        link.href = local.href;
+        link.textContent = "open GPUI on localhost";
+        status.replaceChildren(
+          "To test passkeys, ",
+          link,
+          ". It has a separate browser identity.",
+        );
+      }
+    }
+
+    async function run(action: "save" | "restore" | "sign-out") {
+      if (
+        action === "restore" &&
+        !window.confirm(
+          "Restore a saved identity? This replaces " +
+            user.username +
+            " in this browser. Save your current identity first if you want to keep its username or tag ownership. Artboards won’t be transferred.",
+        )
+      )
+        return;
+      if (
+        action === "sign-out" &&
+        !window.confirm(
+          "Sign out of " +
+            user.username +
+            " on this browser? Your passkey can restore it later. Anyone using this browser can still open its saved artboard links.",
+        )
+      )
+        return;
+      save.disabled = restore.disabled = signOut.disabled = true;
+      try {
+        if (action === "sign-out") {
+          close.disabled = true;
+          status.textContent = "Signing out…";
+          await request(action);
+        } else {
+          status.textContent = "Follow your device’s passkey prompt…";
+          const optionsJSON = await request(action);
+          signal.throwIfAborted();
+          const response =
+            action === "save"
+              ? await startRegistration({ optionsJSON })
+              : await startAuthentication({ optionsJSON });
+          signal.throwIfAborted();
+          close.disabled = true;
+          status.textContent = "Verifying…";
+          await request(action + "/verify", response);
+        }
+        channel?.postMessage("changed");
+        if (action === "save") describe(true);
+        else location.reload();
+      } catch (error) {
+        if (signal.aborted) return;
+        status.textContent =
+          error instanceof ProfileError
+            ? error.message
+            : error instanceof Error && error.name === "NotAllowedError"
+              ? "Passkey cancelled or unavailable. Try again."
+              : error instanceof Error && error.name === "SecurityError"
+                ? "Passkeys need a supported domain. For local testing use localhost."
+                : "Couldn’t finish. Check your connection and try again.";
+      } finally {
+        if (!signal.aborted) {
+          close.disabled = false;
+          save.disabled = restore.disabled = signOut.disabled = false;
+        }
+      }
+    }
+    try {
+      const { saved, published, creations } = await request("status");
+      if (signal.aborted) return;
+      counts.textContent =
+        creations +
+        (creations === 1 ? " creation" : " creations") +
+        " · " +
+        published +
+        " published";
+      describe(saved);
+      save.onclick = () => void run("save");
+      restore.onclick = () => void run("restore");
+      signOut.onclick = () => void run("sign-out");
+    } catch (error) {
+      if (!signal.aborted)
+        status.textContent =
+          error instanceof ProfileError
+            ? error.message
+            : "Couldn’t load this identity. Reopen to try again.";
+    }
+  }
+  trigger.onclick = () => {
+    if (identity?.profileId) void show(identity);
+  };
+  return (next: Identity | undefined) => {
+    if (panel.open) panel.close();
+    identity = next;
+    trigger.hidden = !identity?.profileId;
+  };
+}

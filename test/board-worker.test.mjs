@@ -41,6 +41,7 @@ async function workerConfig() {
       },
     },
     exports: {
+      Account: { type: "durable-object", storage: "sqlite" },
       Artboard: { type: "durable-object", storage: "sqlite" },
       BrowserSession: { type: "durable-object", storage: "sqlite" },
       Gallery: { type: "durable-object", storage: "sqlite" },
@@ -1703,6 +1704,24 @@ test("a stable creator tag follows the original user even when a collaborator ed
     const { submission } = await (await fetch(origin + submit)).json();
     expect(submission.creator).toEqual(creator);
     await publishStudy(origin, submission.id);
+    for (const [user, published] of [
+      [a, 1],
+      [b, 0],
+    ]) {
+      const status = await fetch(origin + "/api/identity/status", {
+        method: "POST",
+        headers: {
+          origin,
+          cookie: user.cookie,
+          "X-GPUI-Profile": user.profileId,
+        },
+      });
+      expect(await status.json()).toEqual({
+        saved: false,
+        published,
+        creations: published,
+      });
+    }
     const other = await submitStudy(origin, "B");
     await publishStudy(origin, other);
     const { items, creators } = await (
@@ -1902,6 +1921,7 @@ test("an existing gallery migrates to gpui once and a renamed profile keeps its 
           contents: `
       import { DurableObject } from "cloudflare:workers";
       export class BrowserSession extends DurableObject {}
+      export class Account extends DurableObject {}
       export class Artboard extends DurableObject {}
       export class Gallery extends DurableObject {
         fetch(request) {
@@ -1970,5 +1990,352 @@ test("an existing gallery migrates to gpui once and a renamed profile keeps its 
   } finally {
     await runtime?.dispose();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a passkey restores the same creator and curator on another browser, rotating only that session", async () => {
+  const { generateKeyPairSync, sign, createHash, randomBytes } =
+    await import("node:crypto");
+  const { isoCBOR } = await import("@simplewebauthn/server/helpers");
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin, hostname } = await runtime.ready;
+
+    const send = (path, browser = {}, body, method = "POST", headers = {}) =>
+      fetch(origin + path, {
+        method,
+        headers: {
+          origin,
+          cookie: browser.cookie ?? "",
+          "X-GPUI-Profile": browser.profileId ?? "",
+          "Content-Type": "application/json",
+          ...headers,
+        },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+    const open = async (previous) => {
+      const response = await send("/api/session", previous);
+      if (!response.ok) throw new Error(await response.text());
+      return {
+        ...(await response.json()),
+        cookie:
+          response.headers.get("set-cookie")?.split(";")[0] ?? previous.cookie,
+      };
+    };
+    const account = (browser, action, body) =>
+      send("/api/identity/" + action, browser, body);
+    const a = await open(),
+      b = await open();
+    expect((await account({}, "save")).status).toBe(401);
+    expect(
+      (
+        await send("/api/identity/save", a, undefined, "POST", {
+          origin: "https://example.com",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await account({ ...a, profileId: b.profileId }, "save")).status,
+    ).toBe(409);
+    expect(await (await account(a, "status")).json()).toEqual({
+      saved: false,
+      creations: 0,
+      published: 0,
+    });
+    const { url } = await (await send("/api/boards", a)).json();
+    const created = url.split("/")[2];
+    const library = (browser, action = "", body) =>
+      send("/api/library" + action, browser, body, "POST", {
+        "X-GPUI-Account": browser.id,
+      });
+    expect(
+      (await library(a, "/like", { source: "board", id: created, liked: true }))
+        .ok,
+    ).toBe(true);
+    const owner = await send("/api/tags/public", a, undefined, "PUT", {
+      Authorization: "Bearer test-only-moderator",
+    });
+    expect((await owner.json()).owned).toBe(true);
+    const options = await (await account(a, "save")).json();
+    expect(options.user.name).toBe(a.username);
+    expect(options.rp.id).toBe(hostname);
+    expect(options.authenticatorSelection).toMatchObject({
+      residentKey: "required",
+      userVerification: "required",
+    });
+
+    // A test-only discoverable ES256 credential and its WebAuthn responses.
+    const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = pair.publicKey.export({ format: "jwk" });
+    const hash = (data) => createHash("sha256").update(data).digest();
+    const encode = (bytes) => Buffer.from(bytes).toString("base64url");
+    const client = (type, challenge) =>
+      Buffer.from(JSON.stringify({ type, challenge, origin }));
+    const cose = isoCBOR.encode(
+      new Map([
+        [1, 2],
+        [3, -7],
+        [-1, 1],
+        [-2, new Uint8Array(Buffer.from(jwk.x, "base64url"))],
+        [-3, new Uint8Array(Buffer.from(jwk.y, "base64url"))],
+      ]),
+    );
+    const keyId = randomBytes(32);
+    const credential = {
+      id: encode(keyId),
+      rawId: encode(keyId),
+      type: "public-key",
+      clientExtensionResults: {},
+    };
+    const authData = Buffer.concat([
+      hash(options.rp.id),
+      Buffer.from([0x45, 0, 0, 0, 0]),
+      Buffer.alloc(16),
+      Buffer.from([0, keyId.length]),
+      keyId,
+      cose,
+    ]);
+    const registration = {
+      ...credential,
+      response: {
+        clientDataJSON: encode(client("webauthn.create", options.challenge)),
+        attestationObject: encode(
+          isoCBOR.encode(
+            new Map([
+              ["fmt", "none"],
+              ["attStmt", new Map()],
+              ["authData", new Uint8Array(authData)],
+            ]),
+          ),
+        ),
+      },
+    };
+    expect((await account(b, "save/verify", registration)).status).toBe(409);
+    const saved = await account(a, "save/verify", registration);
+    expect(saved.status).toBe(200);
+    const original = await open({
+      cookie: saved.headers.get("set-cookie").split(";")[0],
+    });
+    expect(original.id).toBe(a.id);
+    expect(original.cookie).not.toBe(a.cookie);
+    expect((await account(a, "status")).status).toBe(401);
+    expect((await account(original, "save")).status).toBe(409);
+    expect((await (await account(original, "status")).json()).saved).toBe(true);
+
+    const assertion = async (counter, flags = 5, browser = b) => {
+      const { challenge, rpId, userVerification } = await (
+        await account(browser, "restore")
+      ).json();
+      expect(userVerification).toBe("required");
+      const data = client("webauthn.get", challenge);
+      const auth = Buffer.concat([
+        hash(rpId),
+        Buffer.from([flags, 0, 0, 0, counter]),
+      ]);
+      return {
+        ...credential,
+        response: {
+          userHandle: options.user.id,
+          clientDataJSON: encode(data),
+          authenticatorData: encode(auth),
+          signature: encode(
+            sign("sha256", Buffer.concat([auth, hash(data)]), pair.privateKey),
+          ),
+        },
+      };
+    };
+    const verify = (body) => account(b, "restore/verify", body);
+    const noUV = await assertion(1, 1);
+    expect((await verify(noUV)).status).toBe(400);
+    expect((await verify(noUV)).status).toBe(409);
+    const bad = await assertion(1);
+    bad.response.signature = encode(randomBytes(64));
+    expect((await verify(bad)).status).toBe(400);
+    const wrongHandle = await assertion(1);
+    wrongHandle.response.userHandle = "unknown";
+    expect((await verify(wrongHandle)).status).toBe(400);
+    const auth = await verify(await assertion(1));
+    expect(auth.status).toBe(200);
+    const restored = await open({
+      cookie: auth.headers.get("set-cookie").split(";")[0],
+    });
+    expect(restored).toMatchObject({
+      id: a.id,
+      username: a.username,
+      profileId: a.profileId,
+    });
+    expect(restored.cookie).not.toBe(original.cookie);
+    expect((await (await library(restored)).json()).boards).toMatchObject([
+      { id: created, liked: true },
+    ]);
+    expect((await account(b, "status")).status).toBe(401);
+    expect(
+      (
+        await (
+          await send("/api/tags/public", restored, undefined, "GET")
+        ).json()
+      ).owned,
+    ).toBe(true);
+    expect(
+      (
+        await (
+          await send(url + "?view=scene", restored, undefined, "GET")
+        ).json()
+      ).creatorId,
+    ).toBe(a.id);
+    const logout = await account(restored, "sign-out");
+    expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect((await account(restored, "status")).status).toBe(401);
+    expect((await account(original, "status")).status).toBe(200);
+    const another = await open();
+    const stale = await assertion(1, 5, another);
+    expect((await account(another, "restore/verify", stale)).status).toBe(400);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("anonymous libraries index each creation, sync likes and guard links, thumbnails and migration by creator", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const open = async () => {
+      const res = await fetch(origin + "/api/session", { method: "POST" });
+      return {
+        ...(await res.json()),
+        cookie: res.headers.get("set-cookie").split(";")[0],
+      };
+    };
+    const a = await open(),
+      b = await open();
+    const post = (who, path, body, headers = {}) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: {
+          origin,
+          cookie: who.cookie,
+          "X-GPUI-Account": who.id,
+          "Content-Type": "application/json",
+          ...headers,
+        },
+        body: body instanceof Uint8Array ? body : JSON.stringify(body),
+      });
+    const list = async (who) => (await post(who, "/api/library")).json();
+    const create = async (who, path = "/api/boards") =>
+      (await (await post(who, path)).json()).url;
+    const url = await create(a),
+      id = url.split("/")[2];
+    const path = "/api/library/" + id;
+    const get = (who, action) =>
+      fetch(origin + path + "/" + action, {
+        headers: { cookie: who.cookie },
+        redirect: "manual",
+      });
+    expect((await fetch(origin + path + "/open")).status).toBe(401);
+    expect(
+      (await post(a, "/api/library", undefined, { "X-GPUI-Account": b.id }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await post(a, "/api/library", undefined, {
+          origin: "https://example.com",
+        })
+      ).status,
+    ).toBe(403);
+    const published = await submitStudy(origin, "Study");
+    await publishStudy(origin, published);
+    const pending = await submitStudy(origin, "Unpublished");
+    const copy = await create(a, url + "/duplicate");
+    const remix = await create(a, "/gallery/" + published + "/duplicate");
+    const outsider = await create(b);
+    const first = await list(a);
+    expect(first.boards.map((r) => r.id).sort()).toEqual(
+      [url, copy, remix].map((path) => path.split("/")[2]).sort(),
+    );
+    expect(JSON.stringify(first)).not.toContain(url.split("/")[3]);
+    const redirect = await get(a, "open");
+    expect(redirect.status).toBe(303);
+    expect(redirect.headers.get("location")).toBe(url);
+    expect(redirect.headers.get("cache-control")).toContain("no-store");
+    expect((await get(b, "open")).status).toBe(404);
+    const edit = await post(b, url + "/operations", {
+      requestId: crypto.randomUUID(),
+      operations: [
+        {
+          op: "set",
+          id: null,
+          values: { title: "Night", description: "A study" },
+        },
+      ],
+    });
+    expect(edit.status).toBe(200);
+    const image = path + "/preview?width=448&height=280&revision=";
+    expect((await post(b, image + "1", webp)).status).toBe(404);
+    expect(await (await post(a, image + "1", webp)).json()).toEqual({
+      updated: true,
+    });
+    expect(await (await post(a, image + "0", png)).json()).toEqual({
+      updated: false,
+    });
+    expect((await get(b, "preview")).status).toBe(404);
+    const preview = await get(a, "preview");
+    expect(preview.headers.get("cache-control")).toContain("no-store");
+    expect(Buffer.from(await preview.arrayBuffer())).toEqual(webp);
+    const migration = {
+      boards: [
+        { id, liked: true },
+        { id: outsider.split("/")[2], liked: true },
+      ],
+      likes: [published, pending],
+    };
+    expect((await post(a, "/api/library/import", migration)).ok).toBe(true);
+    const data = await list(a);
+    expect(data.likes).toEqual([published]);
+    expect(data.boards).toHaveLength(3);
+    expect(data.boards.find((item) => item.id === id)).toMatchObject({
+      liked: true,
+      title: "Night",
+      description: "A study",
+      thumbnail: 1,
+      preview: { width: 448, height: 280 },
+    });
+    expect((await list(b)).boards).toHaveLength(1);
+    expect((await list(b)).likes).toEqual([]);
+    const like = (who, source, id, liked) =>
+      post(who, "/api/library/like", { source, id, liked });
+    expect((await like(b, "board", id, true)).status).toBe(404);
+    expect((await like(a, "gallery", pending, true)).status).toBe(404);
+    await like(a, "gallery", published, false);
+    await like(a, "board", id, false);
+    await post(a, "/api/library/import", migration);
+    expect((await list(a)).likes).toEqual([]);
+    expect((await list(a)).boards.find((item) => item.id === id).liked).toBe(
+      false,
+    );
+    await post(a, "/api/library/forget", { id });
+    await post(a, "/api/library/import", migration);
+    expect((await list(a)).boards).toHaveLength(2);
+    expect((await get(a, "preview")).status).toBe(404);
+    expect(
+      (
+        await fetch(origin + url + "?view=scene", {
+          headers: { cookie: b.cookie },
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await list(a)).boards).toHaveLength(2);
+    expect(
+      (
+        await fetch(origin + url + "?view=scene", {
+          headers: { cookie: a.cookie },
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await list(a)).boards).toHaveLength(3);
+  } finally {
+    await runtime.dispose();
   }
 });

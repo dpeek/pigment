@@ -246,7 +246,11 @@ async function start(): Promise<void> {
       : undefined;
   const recent =
     board && !("community" in board)
-      ? trackBoard(board, renderer, events.signal)
+      ? trackBoard(board, renderer, events.signal, () => {
+          const snapshot = session?.savedSnapshot;
+          if (!snapshot || !boardImages?.hasImages(snapshot.scene)) return;
+          return snapshot.revision;
+        })
       : undefined;
   const boardImages = board
     ? createBoardImages(

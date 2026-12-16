@@ -54,6 +54,7 @@ export type GalleryCard = {
   image?: string;
   preview?: PreviewSize;
   liked: boolean;
+  owned?: boolean;
 };
 
 export function galleryCards(
@@ -76,6 +77,7 @@ export function galleryCards(
       continue;
     cards.push({
       source: "board",
+      owned: !!mine,
       id: board.id,
       path: board.path,
       title: boardName(board),

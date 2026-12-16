@@ -13,7 +13,7 @@ export class ReviewError extends Error {
   ) {
     super(
       owner && (status === 401 || status === 403)
-        ? "This browser doesn’t own the public tag."
+        ? "This identity doesn’t own the public tag."
         : status === 401
           ? "Check your moderator key."
           : status === 404

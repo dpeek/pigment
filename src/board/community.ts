@@ -64,3 +64,15 @@ export function submissionFields(input: unknown): Submission | undefined {
     description: description.trim(),
   };
 }
+
+export type Creation = {
+  id: string;
+  title?: string;
+  description?: string;
+  revision: number;
+  modified: number;
+  liked: boolean;
+  thumbnail?: number;
+  preview?: PreviewSize;
+};
+export type Library = { boards: Creation[]; likes: string[] };

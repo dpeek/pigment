@@ -35,6 +35,7 @@ import {
 import { json } from "./json.ts";
 import { appPath, mount } from "./paths.ts";
 import { currentIdentity, generateUsername } from "./session.ts";
+import { identityRequest, initializePasskeys } from "./passkeys.ts";
 
 type GalleryEnv = { BOARD_IMAGES: R2Bucket; GALLERY_MODERATOR_TOKEN?: string };
 export const communityRoute = new RegExp(
@@ -93,6 +94,7 @@ export class Gallery extends DurableObject<GalleryEnv> {
       tag TEXT NOT NULL DEFAULT 'public',
       state TEXT NOT NULL, published INTEGER, UNIQUE(source, revision)
     )`);
+    initializePasskeys(this.sql);
     // Preserve identifiers, R2 references, queue order and existing gallery URLs.
     const columns = this.sql
       .exec("PRAGMA table_info(submissions)")
@@ -231,6 +233,16 @@ export class Gallery extends DurableObject<GalleryEnv> {
   private storeSocial(id: string, image: PreviewImage) {
     this.kv.put("social:" + id, image);
     this.kv.put("socialVersion:" + id, SOCIAL_IMAGE_VERSION);
+  }
+
+  publishedIds(ids: string[]) {
+    return this.sql
+      .exec<{ id: string }>(
+        `SELECT id FROM submissions WHERE state='published' AND id IN (${ids.map(() => "?").join(",")})`,
+        ...ids,
+      )
+      .toArray()
+      .map((row) => row.id);
   }
 
   published(id: string) {
@@ -386,6 +398,10 @@ export class Gallery extends DurableObject<GalleryEnv> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = appPath(url);
+    if (path.startsWith("/api/identity/"))
+      return identityRequest(request, this.ctx, this.sql, (id, username) =>
+        this.profileFor(id, username),
+      );
     const review = path === reviewApi || path.startsWith(reviewApi + "/");
     const admin =
       (review || path === publicTagApi) &&

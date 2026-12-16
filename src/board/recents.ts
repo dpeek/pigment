@@ -14,6 +14,7 @@ export type RecentBoard = {
   preview?: PreviewSize;
   opened: number;
   thumbnail?: string;
+  thumbnailRevision?: number;
 };
 
 export const recentPrefix = "pigment.recent.v1.";
@@ -88,6 +89,9 @@ function decode(id: string, raw: string | null): RecentBoard | undefined {
         typeof item.thumbnail === "string" && validPreview.test(item.thumbnail)
           ? item.thumbnail
           : undefined,
+      ...(Number.isSafeInteger(item.thumbnailRevision) && {
+        thumbnailRevision: item.thumbnailRevision,
+      }),
     };
   } catch {
     return;
@@ -173,16 +177,27 @@ export function createRecents(storage = browserStorage()) {
     list,
     read,
     forget,
-    open(path: string, access: Board["access"]) {
+    open(
+      path: string,
+      access: Board["access"],
+      attribution?: Pick<Board, "creatorId">,
+    ) {
       const id = boardPath.exec(path)?.[1];
       if (!id) throw new Error("Invalid artboard path");
-      const existing = read(id);
+      const cached = read(id);
+      const creatorId = attribution ? attribution.creatorId : cached?.creatorId;
+      // A view visit after switching identities must never inherit the
+      // previous owner's cached edit capability.
+      const existing =
+        cached?.creatorId && cached.creatorId !== creatorId
+          ? undefined
+          : cached;
       const keepEdit = existing?.access === "edit" && access === "view";
       const item: RecentBoard = {
         id,
         path: keepEdit ? existing.path : path,
         access: keepEdit ? "edit" : access,
-        creatorId: existing?.creatorId,
+        creatorId,
         opened: Date.now(),
         liked: existing?.liked ?? false,
         creator: existing?.creator,
@@ -190,6 +205,9 @@ export function createRecents(storage = browserStorage()) {
         preview: existing?.preview,
         name: existing?.name ?? "",
         thumbnail: existing?.thumbnail,
+        ...(existing?.thumbnailRevision !== undefined && {
+          thumbnailRevision: existing.thumbnailRevision,
+        }),
       };
       write(item);
       trim();
@@ -203,6 +221,7 @@ export function createRecents(storage = browserStorage()) {
           | "name"
           | "liked"
           | "thumbnail"
+          | "thumbnailRevision"
           | "preview"
           | "creator"
           | "description"

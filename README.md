@@ -45,9 +45,9 @@ under **Tags**. Select a username in Properties, the viewer or a gallery card to
 filter the gallery by that creator. Anyone with a link can see the creator tag.
 Collaborators can edit the artwork and submit it without changing its credit.
 
-Home shows recently opened boards and published artwork in a single gallery.
+Home shows your creations, recently opened boards and published artwork in a single gallery.
 Select your username to see your saved creations and published snapshots.
-Use **liked** for local favorites and **public** for approved snapshots. Combining filters
+Use **liked** for favorites and **public** for approved snapshots. Combining filters
 includes matches from any of them. Clear the filters to see everything, including
 older and shared links. Opening an edit link never claims the board. The URL
 records the filters (for example, `/?tags=public,liked`). Old `me` links select
@@ -57,13 +57,29 @@ Creator tags use a permanent public profile ID so a name change keeps the same
 links. Existing gallery snapshots belong to the reserved [gpui](https://gpui.app/?tags=gpui)
 system profile. It has no login or moderation privileges.
 
-A browser cookie keeps your identity for up to a year and renews on visits
-after 30 days. Clearing the cookie or switching browser profiles starts a new
-identity. There is no account recovery yet. Keep your edit links to retain access.
+A cookie keeps your identity for up to a year and renews on visits after 30 days.
+Open the arrow beside your username to see how many artboards are in your
+library and how many snapshots you've published. Select **Save identity**
+to create a passkey. Creation and sharing still work without one.
 
-Click the heart on any preview to like or unlike it. Likes are private to this
-browser. Previously pinned boards count as liked. Home keeps liked board links
-and up to 24 other recent links, ordered by last visit.
+Choose **Restore identity** on another browser with access to that passkey.
+Your editable creations, previews, likes, username, public credit and any tag
+ownership follow you. You can start creating before you set up a passkey.
+Restoring replaces the current identity in that browser. Save it first if
+you want to switch back. **Sign out** ends the current browser session only.
+Private links shared with you and likes on those shared boards stay on that
+device. Keep copies of important links. Signing out leaves local history and
+already opened links accessible to people using this browser.
+
+Each identity currently supports one passkey. Without access to the passkey
+or an active session, there is no recovery option. For local passkey testing
+open [localhost](http://localhost:5173/) from the start. The numeric loopback
+address and localhost have separate cookies and local storage.
+
+Click the heart on any preview to like or unlike it. Likes on public artwork
+and your own creations are private to your identity. GPUI imports older public
+likes and verifies ownership of earlier creations in your browser history.
+Older boards without a recorded creator remain accessible by link.
 
 Open any preview to view the artwork without an account.
 Try [Afterglow](https://gpui.app/gallery/afterglow)
@@ -82,14 +98,18 @@ With no layers selected, edit **Title** and **Description** under
 left on view links. Home shows the title and preview from your last visit.
 Copies and remixes start with an empty title and description.
 
-This browser stores previews, likes, links, creator IDs for your own boards
-and cached board details in local storage.
+The Account Durable Object stores a private index of your creations and likes,
+including thumbnails rendered by the editor. The Artboard object holds the
+original scene and checks the creator before returning an edit link. Home
+caches library details locally and retries pending likes after reconnecting.
+The browser keeps up to 24 ordinary recent links plus local favorites.
+That limit does not apply to your account library.
 Older local names and generated copy names stay private to the browser.
 If you open both links for the same board,
 Home keeps the edit link. Anyone using this browser profile can reopen it.
-Save important links separately. On a shared device, choose **Forget** in the
-top-left toolbar and confirm to remove the saved link from this browser.
-The shared artboard stays intact.
+Choose **Forget** in the top-left toolbar to hide your own creation across
+devices or remove someone else's shared link from this browser. The shared
+artboard stays intact. Reopening your creation by link adds it back.
 
 For boards you opened on dpeek.com, use [Recent on dpeek.com](https://dpeek.com/pigment/?recent)
 in the same browser profile. Open each board you want in your gpui.app history.
@@ -119,10 +139,10 @@ first. Anyone can open it read-only and choose **Remix**.
 ### Managing the public tag
 
 Open [gallery review](https://gpui.app/?review) and enter the moderator key.
-Under **Public tag owner**, choose **Assign to this browser** on a trusted
-browser profile. Anyone using that profile can then see the pending count on
-**public** and select it to review submissions at the top of the gallery. Signing out
-of the moderator page clears the key and leaves this assignment in place.
+Under **Public tag owner**, choose **Assign to this identity**. Anyone signed
+in to that identity can then see the pending count on **public** and select it
+to review submissions at the top of the gallery. Signing out of the moderator
+page clears the key and leaves this assignment in place.
 Use the key to remove or transfer ownership, including after a lost session.
 Only the key can manage ownership and refresh previews.
 

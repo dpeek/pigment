@@ -260,6 +260,10 @@ export async function readGalleryImage(request: Request) {
   return galleryImage(await readImage(request, MAX_PREVIEW_BYTES));
 }
 
+export async function readThumbnail(request: Request) {
+  return previewImage(await readImage(request, MAX_PREVIEW_BYTES));
+}
+
 export async function readSocialImage(request: Request) {
   return socialImage(await readImage(request, MAX_PREVIEW_BYTES));
 }

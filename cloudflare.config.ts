@@ -9,6 +9,7 @@ export default defineConfig({
     compatibilityDate: "2026-12-02",
     entrypoint: "./worker/index.ts",
     exports: {
+      Account: exports.durableObject({ storage: "sqlite" }),
       Artboard: exports.durableObject({ storage: "sqlite" }),
       BrowserSession: exports.durableObject({ storage: "sqlite" }),
       Gallery: exports.durableObject({ storage: "sqlite" }),
