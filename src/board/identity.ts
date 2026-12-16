@@ -6,7 +6,8 @@ async function loadIdentity(): Promise<Identity | undefined> {
   const response = await fetch(basePath + "/api/session", {
     method: "POST",
     cache: "no-store",
-    referrerPolicy: "no-referrer",
+    referrerPolicy: "origin",
+    redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) return;
@@ -15,14 +16,18 @@ async function loadIdentity(): Promise<Identity | undefined> {
     return { id, username, profileId };
 }
 
-// Serialize first visits across tabs so they all pick up the same HttpOnly cookie.
+// Don't let another tab open an anonymous session during a cookie change.
+export function withSessionLock<T>(action: () => Promise<T>) {
+  return navigator.locks
+    ? navigator.locks.request("gpui-session", action)
+    : action();
+}
+
 export async function openIdentity() {
   if (location.hostname === legacyHost || navigator.cookieEnabled === false)
     return;
   try {
-    return await (navigator.locks
-      ? navigator.locks.request("gpui-session", loadIdentity)
-      : loadIdentity());
+    return await withSessionLock(loadIdentity);
   } catch {
     // Link-based editing and browsing also work when sessions are unavailable.
     return;

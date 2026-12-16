@@ -2114,9 +2114,20 @@ test("a passkey restores the same creator and curator on another browser, rotati
     expect((await account(b, "save/verify", registration)).status).toBe(409);
     const saved = await account(a, "save/verify", registration);
     expect(saved.status).toBe(200);
-    const original = await open({
+    // A browser can miss Set-Cookie even though verification succeeded.
+    // Reload with the cookie it still has before accepting the replacement.
+    const retained = await open(a);
+    expect(retained.id).toBe(a.id);
+    expect((await (await account(retained, "status")).json()).saved).toBe(true);
+    const replacement = {
+      ...a,
       cookie: saved.headers.get("set-cookie").split(";")[0],
-    });
+    };
+    const [original, confirmation] = await Promise.all([
+      open(replacement),
+      account(replacement, "status"),
+    ]);
+    expect((await confirmation.json()).saved).toBe(true);
     expect(original.id).toBe(a.id);
     expect(original.cookie).not.toBe(a.cookie);
     expect((await account(a, "status")).status).toBe(401);

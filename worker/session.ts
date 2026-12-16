@@ -58,13 +58,40 @@ type Challenge = {
 // independent so it can later be associated with other sign-in methods.
 export class BrowserSession extends DurableObject {
   async resume(renew: boolean) {
-    const session = this.ctx.storage.kv.get<Session>("session");
+    const kv = this.ctx.storage.kv;
+    let session = kv.get<Session>("session");
+    // Only a request carrying the replacement cookie can complete a rotation.
+    // Serialize the first requests so they all see the same result.
+    if (!session) {
+      const previous = kv.get<string>("previous");
+      if (!previous) return;
+      await this.ctx.blockConcurrencyWhile(async () => {
+        const namespace = sessions(this.ctx);
+        const identity = await namespace
+          .get(namespace.idFromString(previous))
+          .take();
+        kv.delete("previous");
+        if (identity) await this.save(identity);
+      });
+      session = kv.get<Session>("session");
+    }
     if (!session || session.expires <= Date.now()) return;
     // Refresh active browsers about once a month, avoiding a write on each visit.
     const refreshed =
       renew && session.expires < Date.now() + (lifetime - 30 * 86400) * 1000;
     if (refreshed) await this.save(session.identity);
     return { identity: session.identity, refreshed };
+  }
+
+  async prepareRotation(previous: string) {
+    this.ctx.storage.kv.put("previous", previous);
+    await this.ctx.storage.setAlarm(Date.now() + lifetime * 1000);
+  }
+
+  take() {
+    const session = this.ctx.storage.kv.get<Session>("session");
+    this.end();
+    if (session && session.expires > Date.now()) return session.identity;
   }
 
   async start(
@@ -172,6 +199,19 @@ export async function openSession(
   const identity =
     existing?.identity ?? (await sessions(ctx).getByName(token).start());
   return json(await resolve(identity), 200, sessionHeaders(request, token));
+}
+
+// Adding a passkey keeps the same account. If the browser drops Set-Cookie,
+// its existing session must still work. Switching accounts and signing out
+// continue to revoke the previous session immediately.
+export async function rotateSession(
+  ctx: Context,
+  request: Request,
+  previous: DurableObjectStub<BrowserSession>,
+) {
+  const token = crypto.randomUUID();
+  await sessions(ctx).getByName(token).prepareRotation(previous.id.toString());
+  return json({ ok: true }, 200, sessionHeaders(request, token));
 }
 
 export async function replaceSession(

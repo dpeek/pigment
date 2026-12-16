@@ -9,7 +9,7 @@ import {
 import { appHost } from "../src/base-path.ts";
 import type { Profile } from "../src/board/community.ts";
 import { json, readJson } from "./json.ts";
-import { browserSession, replaceSession } from "./session.ts";
+import { browserSession, replaceSession, rotateSession } from "./session.ts";
 import { account } from "./account.ts";
 
 // Store only public credentials. A single passkey can be synced by its provider.
@@ -135,7 +135,7 @@ export async function identityRequest(
       counter,
     );
     if (!inserted.rowsWritten) return invalid();
-    return replaceSession(ctx, request, session, current);
+    return rotateSession(ctx, request, session);
   }
 
   const response = body as AuthenticationResponseJSON;

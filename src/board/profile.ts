@@ -1,10 +1,10 @@
 import {
   browserSupportsWebAuthn,
   startAuthentication,
-  startRegistration,
   WebAuthnAbortService,
 } from "@simplewebauthn/browser";
-import type { Identity } from "./identity.ts";
+import { withSessionLock, type Identity } from "./identity.ts";
+import { passkeyError, registerPasskey } from "./passkey.ts";
 
 class ProfileError extends Error {}
 
@@ -139,19 +139,42 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
         if (action === "sign-out") {
           close.disabled = true;
           status.textContent = "Signing out…";
-          await request(action);
+          await withSessionLock(() => request(action));
         } else {
           status.textContent = "Follow your device’s passkey prompt…";
           const optionsJSON = await request(action);
           signal.throwIfAborted();
-          const response =
+          const response = await (
             action === "save"
-              ? await startRegistration({ optionsJSON })
-              : await startAuthentication({ optionsJSON });
+              ? registerPasskey(optionsJSON, signal)
+              : startAuthentication({ optionsJSON })
+          ).catch((error) => {
+            throw new ProfileError(passkeyError(error));
+          });
           signal.throwIfAborted();
           close.disabled = true;
           status.textContent = "Verifying…";
-          await request(action + "/verify", response);
+          await withSessionLock(async () => {
+            await request(action + "/verify", response).catch((error) => {
+              if (error instanceof ProfileError) throw error;
+              throw new ProfileError(
+                "Your provider responded, but GPUI couldn’t confirm verification. Reopen this dialog to check your identity.",
+              );
+            });
+            if (action !== "save") return;
+            // This request must still authenticate as the original profile
+            // using whichever HttpOnly cookie the browser actually kept.
+            status.textContent = "Checking this browser…";
+            const confirmed = await request("status").catch(() => undefined);
+            if (confirmed?.saved !== true) {
+              save.hidden = restore.hidden = true;
+              state.textContent = "Session unconfirmed";
+              info.textContent = "";
+              throw new ProfileError(
+                "Passkey created, but we couldn’t confirm this session. Reload and choose Restore identity if your username has changed.",
+              );
+            }
+          });
         }
         channel?.postMessage("changed");
         if (action === "save") describe(true);
@@ -161,11 +184,7 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
         status.textContent =
           error instanceof ProfileError
             ? error.message
-            : error instanceof Error && error.name === "NotAllowedError"
-              ? "Passkey cancelled or unavailable. Try again."
-              : error instanceof Error && error.name === "SecurityError"
-                ? "Passkeys need a supported domain. For local testing use localhost."
-                : "Couldn’t finish. Check your connection and try again.";
+            : "Couldn’t finish. Check your connection and try again.";
       } finally {
         if (!signal.aborted) {
           close.disabled = false;
