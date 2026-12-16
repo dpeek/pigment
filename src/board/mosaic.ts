@@ -6,7 +6,7 @@ export function layoutMosaic(sizes: readonly PreviewSize[], width: number) {
   const target = Math.max(200, width / 4.5);
   const count = sizes.length;
   if (width <= 0) return { gap, tiles: [] };
-  // Extreme strips need enough space for a caption. Contain the image inside that tile.
+  // Cap extreme strips so captions fit. The tile crops the image around its center.
   const ratios = sizes.map(({ width, height }) =>
     Math.max(0.4, Math.min(3.5, width / height)),
   );

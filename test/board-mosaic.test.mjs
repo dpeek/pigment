@@ -1,6 +1,39 @@
 import { test, expect } from "bun:test";
 import { layoutMosaic } from "../src/board/mosaic.ts";
 import { galleryLayout } from "../src/board/preview.ts";
+import { legacyCrop } from "../src/board/legacy-thumbnail.ts";
+
+test("old gallery thumbnails lose their centered padding in either orientation", () => {
+  for (const [height, x, y] of [
+    [280, 116, 10],
+    [303, 16, 11],
+    [280, 12, 90],
+  ]) {
+    const width = 448;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let row = 0; row < height; row++) {
+      for (let col = 0; col < width; col++) {
+        const art = col >= x && col < width - x && row >= y && row < height - y;
+        // Mild compression noise in the background and one isolated bright pixel.
+        data[(row * width + col) * 4] = art ? 210 : (col + row) % 8;
+      }
+    }
+    data[8 * width + 8] = 255;
+    expect(legacyCrop({ width, height, data })).toEqual({
+      width: width - 2 * (x + 1),
+      height: height - 2 * (y + 1),
+    });
+  }
+});
+
+test("blank or already edge-to-edge legacy thumbnails retain their dimensions", () => {
+  const size = { width: 448, height: 280 };
+  const data = new Uint8ClampedArray(size.width * size.height * 4);
+  expect(legacyCrop({ ...size, data })).toEqual(size);
+  for (let i = 0; i < data.length; i += 4)
+    data[i] = (i / 4 + Math.floor(i / 4 / size.width)) % 2 ? 255 : 0;
+  expect(legacyCrop({ ...size, data })).toEqual(size);
+});
 
 test("gallery previews fit the artwork edge to edge in either orientation", () => {
   for (const [width, height, w, h] of [

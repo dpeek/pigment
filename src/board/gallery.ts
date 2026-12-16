@@ -52,11 +52,9 @@ export type GalleryCard = {
   description?: string;
   path: string;
   image?: string;
-  preview: PreviewSize;
+  preview?: PreviewSize;
   liked: boolean;
 };
-
-const legacySize = { width: 448, height: 280 };
 
 export function galleryCards(
   boards: RecentBoard[],
@@ -84,7 +82,7 @@ export function galleryCards(
       creator: board.creator,
       description: board.description,
       image: board.thumbnail,
-      preview: board.preview ?? legacySize,
+      preview: board.preview,
       liked: board.liked,
     });
   }
@@ -107,7 +105,7 @@ export function galleryCards(
         creator: item.creator,
         description: item.description,
         image: path + (item.preview ? "/preview?gallery=1" : "/preview"),
-        preview: item.preview ?? legacySize,
+        preview: item.preview,
         liked: heart,
       });
     }

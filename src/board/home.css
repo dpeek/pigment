@@ -137,9 +137,13 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   background: var(--theme-field-background);
 }
 .board-preview img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
 }
 .board-preview::after {

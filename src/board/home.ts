@@ -24,6 +24,7 @@ import {
   type GalleryCard,
 } from "./gallery.ts";
 import { layoutMosaic } from "./mosaic.ts";
+import { measureLegacyThumbnail } from "./legacy-thumbnail.ts";
 import { createGalleryCaption } from "./gallery-caption.ts";
 import { createInlineReview } from "./inline-review.ts";
 import type { Renderer } from "../renderer.ts";
@@ -235,6 +236,7 @@ export function showBoardHome(
   let scope = "";
   const likedItems = new Map<string, CommunityPage["items"][number] | null>();
   let previews: PreviewSize[] = [];
+  const legacySizes = new Map<string, PreviewSize>();
   let cursor: number | null | undefined;
   let loading = false;
   let failed = false;
@@ -307,19 +309,33 @@ export function showBoardHome(
             : "";
   }
 
-  function tile(item: GalleryCard) {
+  function tile(item: GalleryCard, index: number) {
     const card = element("article", "gallery-card");
     const link = element("a", "board-link");
     link.href = item.path;
     link.title = item.description || item.title;
     const art = element("div", "board-preview");
-    if (item.image) {
+    const src = item.image;
+    if (src) {
       const image = element("img", "");
       image.alt = "";
       image.loading = "lazy";
-      image.width = item.preview.width;
-      image.height = item.preview.height;
-      image.src = item.image;
+      image.width = previews[index].width;
+      image.height = previews[index].height;
+      if (!item.preview) {
+        image.onload = () => {
+          if (!image.isConnected) return;
+          const size = legacySizes.get(src) ?? measureLegacyThumbnail(image);
+          legacySizes.set(src, size);
+          image.style.width = (100 * image.naturalWidth) / size.width + "%";
+          image.style.height = (100 * image.naturalHeight) / size.height + "%";
+          if (previews[index] !== size) {
+            previews[index] = size;
+            arrangeGallery();
+          }
+        };
+      }
+      image.src = src;
       art.append(image);
     }
     link.append(art, element("strong", "board-name", item.title));
@@ -493,7 +509,11 @@ export function showBoardHome(
       identity?.id,
       identity?.profileId,
     );
-    previews = cards.map((card) => card.preview);
+    previews = cards.map(
+      (card) =>
+        card.preview ??
+        legacySizes.get(card.image ?? "") ?? { width: 448, height: 280 },
+    );
     gallery.replaceChildren(
       ...(review?.cards ?? []).map((card) => card.element),
       ...cards.map(tile),
