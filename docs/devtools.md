@@ -1,4 +1,4 @@
-# Pigment DevTools
+# GPUI DevTools
 
 The published `@orumai/devtools` dependency provides `oru`, Oxlint, Agent Browser
 and Agent Desktop. Use `bun run oru` from the project root to run the pinned
@@ -19,7 +19,7 @@ Run `bun run orumai:setup` to install from the frozen lockfile. Run
 
 `oru verify` runs these in order. Use `oru format` to apply formatting.
 The standalone `bun run build` includes the type checks. Use `bun run preview`
-to view a local Vite build. Pigment deploys directly to Cloudflare through
+to view a local Vite build. GPUI deploys directly to Cloudflare through
 `bun run deploy`. The verification commands do not publish.
 
 ## Browser checks

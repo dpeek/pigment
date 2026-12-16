@@ -1,3 +1,4 @@
+import { renderGalleryImage, renderShareImage } from "../src/board/preview";
 import { createRenderer } from "../src/renderer";
 import type { Color } from "../src/core/color";
 import { samplePaint } from "../src/core/paint";
@@ -355,6 +356,64 @@ export async function verifyGradientRendering(): Promise<void> {
       ctx.getImageData(52, 3, 1, 1).data[0] > 10
     )
       throw new Error("Thumbnail did not retain its own camera and scene");
+    // A tall board must retain both ends and color the spare space on each side.
+    const portrait = {
+      background: solid(gray(0)),
+      children: [
+        {
+          ...rect,
+          x: 400,
+          y: 10,
+          width: 100,
+          height: 100,
+          fill: solid({ r: 1, g: 0, b: 0, a: 1 }),
+        },
+        {
+          ...rect,
+          id: "bottom",
+          x: 400,
+          y: 110,
+          width: 100,
+          height: 100,
+          fill: solid({ r: 0, g: 0, b: 1, a: 1 }),
+        },
+      ],
+    };
+    const gallery = await createImageBitmap(
+      await renderGalleryImage(renderer, portrait),
+    );
+    try {
+      if (gallery.width !== 600 || gallery.height !== 1200)
+        throw new Error("Gallery preview lost its portrait proportions");
+      const corners = new OffscreenCanvas(600, 1200).getContext("2d")!;
+      corners.drawImage(gallery, 0, 0);
+      if (
+        corners.getImageData(1, 1, 1, 1).data[0] < 235 ||
+        corners.getImageData(598, 1198, 1, 1).data[2] < 235
+      )
+        throw new Error("Gallery preview cropped or padded the artwork");
+    } finally {
+      gallery.close();
+    }
+    const card = await createImageBitmap(
+      await renderShareImage(renderer, portrait),
+    );
+    try {
+      if (card.width !== 1200 || card.height !== 630)
+        throw new Error("Social preview size changed");
+      const pixels = new OffscreenCanvas(card.width, card.height).getContext(
+        "2d",
+      )!;
+      pixels.drawImage(card, 0, 0);
+      const sample = (x: number, y: number) =>
+        pixels.getImageData(x, y, 1, 1).data;
+      if (sample(600, 3)[0] < 235 || sample(600, 626)[2] < 235)
+        throw new Error("Social preview cropped or padded the portrait");
+      if (sample(120, 100)[0] < 65 || sample(1080, 530)[2] < 65)
+        throw new Error("Social preview did not extend the artwork colors");
+    } finally {
+      card.close();
+    }
     if (errors.length) throw new Error(errors.join("\n"));
   } finally {
     renderer.destroy();

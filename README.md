@@ -1,19 +1,21 @@
-# Pigment
+# GPUI
 
-Open [Pigment](https://gpui.app/) to browse the full-screen gallery.
-Choose **New artboard** to create an empty shared artboard, or bookmark
+Open [GPUI](https://gpui.app/) to browse the full-screen gallery.
+Choose **Create** to start an empty shared artboard, or bookmark
 [gpui.app/?new](https://gpui.app/?new) to start one directly.
 Use **Copy edit link** in the
-top-left toolbar to invite someone to edit in Pigment or through the HTTP API.
+top-left toolbar to invite someone to edit in GPUI or through the HTTP API.
 Use **Copy share link** to share a read-only view of the live canvas. The button
 briefly shows a check mark when the copy succeeds. Both links work without accounts.
 
 Both copy buttons generate a 1200 × 630 JPEG of the saved artwork in your
-browser. Pigment uploads it to R2 once per shared revision. The image has
+browser. The artwork reaches the edges along one axis. A soft background
+drawn from its colors fills any remaining space. GPUI uploads the result
+to R2 once per shared revision and preview format. The image has
 its own random URL. Anyone with that URL can see the preview without access
 to the board. Editing alone never uploads a preview. Copy again after changes
 to refresh the image and the `?v=` hint for chat apps. The link still opens
-the live board. Empty boards and unavailable previews use a Pigment card.
+the live board. Empty boards and unavailable previews use a GPUI card.
 
 A view link opens the artwork fitted to the screen. Drag to pan, pinch to zoom,
 or use the top-right zoom toolbar. Click the percentage or press **Home** on the canvas
@@ -37,31 +39,61 @@ Use your browser’s Back button to return to the artboard.
 Click **+** beside Home to create a blank shared canvas directly in the same tab.
 The gallery at `/` and the older `/?home` bookmark both open without creating a board.
 
-**Community** shows published artboards, newest first. Open any preview to
-view the artwork without an account. Try [Afterglow](https://gpui.app/gallery/afterglow)
+GPUI automatically gives this browser a random ID and a generated name such as
+`quiet-orchid`. New boards, duplicates and remixes show the creator's username
+under **Tags**. Select a username in Properties, the viewer or a gallery card to
+filter the gallery by that creator. Anyone with a link can see the creator tag.
+Collaborators can edit the artwork and submit it without changing its credit.
+
+Home shows recently opened boards and published artwork in a single gallery.
+Select your username to see your saved creations and published snapshots.
+Use **liked** for local favorites and **public** for approved snapshots. Combining filters
+includes matches from any of them. Clear the filters to see everything, including
+older and shared links. Opening an edit link never claims the board. The URL
+records the filters (for example, `/?tags=public,liked`). Old `me` links select
+your current username and old `others` links open **public**.
+Sharing that URL shares the filter only. Each browser uses its own saved links.
+Creator tags use a permanent public profile ID so a name change keeps the same
+links. Existing gallery snapshots belong to the reserved [gpui](https://gpui.app/?tags=gpui)
+system profile. It has no login or moderation privileges.
+
+A browser cookie keeps your identity for up to a year and renews on visits
+after 30 days. Clearing the cookie or switching browser profiles starts a new
+identity. There is no account recovery yet. Keep your edit links to retain access.
+
+Click the heart on any preview to like or unlike it. Likes are private to this
+browser. Previously pinned boards count as liked. Home keeps liked board links
+and up to 24 other recent links, ordered by last visit.
+
+Open any preview to view the artwork without an account.
+Try [Afterglow](https://gpui.app/gallery/afterglow)
 for the music app or [Blue hour](https://gpui.app/gallery/blue-hour) for a radial
-gradient study. Choose **Remix** to create an editable board with its own layers,
-images and sharing links. Only the remix appears in **Recent**.
+gradient study. Choose **Remix** in the top-left toolbar to create an editable board with its own layers,
+images and sharing links. The remix appears under your username.
 
-Under **Recent**, choose a preview to reopen a board, or use **•••** to rename,
-duplicate, pin, unpin or forget it. Pinned boards appear first, followed by up
-to 24 recent boards. A preview shows the content at the last visit.
-
-Choose **••• → Duplicate** on an editable or view-only board to open an
+Choose **Duplicate** in the top-left toolbar of an editable or view-only board to open an
 editable copy in the same tab. It starts with the latest saved scene and its
 own copies of the images used by active and alternate fills. Unused uploads
 and edit history stay with the original. Share the new board’s links to
 collaborate on the copy.
 
-This browser stores names, previews, pins and links in local storage. These
-names are private to the browser. If you open both links for the same board,
+With no layers selected, edit **Title** and **Description** under
+**Properties**. These details sync with collaborators and appear in the lower
+left on view links. Home shows the title and preview from your last visit.
+Copies and remixes start with an empty title and description.
+
+This browser stores previews, likes, links, creator IDs for your own boards
+and cached board details in local storage.
+Older local names and generated copy names stay private to the browser.
+If you open both links for the same board,
 Home keeps the edit link. Anyone using this browser profile can reopen it.
-Save important links separately, especially before using **Clear history** on
-a shared device. Forgetting a link leaves the shared artboard intact.
+Save important links separately. On a shared device, choose **Forget** in the
+top-left toolbar and confirm to remove the saved link from this browser.
+The shared artboard stays intact.
 
 For boards you opened on dpeek.com, use [Recent on dpeek.com](https://dpeek.com/pigment/?recent)
 in the same browser profile. Open each board you want in your gpui.app history.
-Names, previews and pins belong to each site's local storage.
+Names, previews and likes belong to each site's local storage.
 
 The Gallery Durable Object stores each published scene and preview. R2 stores
 copies of referenced images. Gallery links use a single path segment under
@@ -70,23 +102,39 @@ New local databases start with an empty gallery.
 
 ### Submitting and publishing
 
-Under **Home → Recent**, choose **••• → Submit to gallery** on a board you
-can edit. Enter a title and optionally an author name and description. Anyone
+Open an editable board and clear the selection. Enter a title and an optional
+description in **Properties**. Under **Tags**, choose **+ public**,
+check the saved details and confirm **Submit for review**. Anyone
 with an edit link can submit the board. Only submit work you have permission
 to share. Review the entire document, including hidden layers, alternate
 fills and original image files, before submitting.
 
-Pigment saves a snapshot of that revision for moderation. Later edits, unused
-uploads and the original links stay separate. Reopen **Submit to gallery** to
-check the result or open the published link. Each board can have one pending
+GPUI saves a snapshot of that revision for moderation. Later edits, unused
+uploads and the original links stay separate. The **public** chip shows the latest
+decision. Select it to check the status or open the published link. Each board can have one pending
 submission. After a decision, a new revision can be submitted as a separate
-entry. Approved work appears under **Community** in Home, newest publication
+entry. Approved work appears in the gallery under **public**, newest publication
 first. Anyone can open it read-only and choose **Remix**.
 
-Moderators open [gallery review](https://gpui.app/?review) and enter the moderator key. Select a
-submission to inspect the rendered scene, every referenced image and the
-layer data. **Publish** makes that snapshot, its thumbnail and a separate social
-preview public. Older publications use their existing thumbnail for link previews.
+### Managing the public tag
+
+Open [gallery review](https://gpui.app/?review) and enter the moderator key.
+Under **Public tag owner**, choose **Assign to this browser** on a trusted
+browser profile. Anyone using that profile can then see the pending count on
+**public** and select it to review submissions at the top of the gallery. Signing out
+of the moderator page clears the key and leaves this assignment in place.
+Use the key to remove or transfer ownership, including after a lost session.
+Only the key can manage ownership and refresh previews.
+
+Choose **Approve** or **Reject** on a pending card, or select the artwork
+to inspect the rendered scene, every referenced image and the layer data.
+Approval makes that snapshot, its gallery preview and a separate
+social preview public. The renderer fits the visible artwork into a JPEG up to
+1200 pixels on its longest side. The gallery uses the saved dimensions to lay
+out each row before the images load. Choose **Update gallery previews** to
+replace older fixed-size thumbnails. **Update link previews** regenerates
+missing or outdated 1200 × 630 social cards independently. Both actions use
+the published snapshots and preserve the artwork and publication order.
 **Reject** discards the snapshot and its image copies. The queue retains
 the submission details and decision for the original editors. The review
 page keeps the key in memory until sign-out or reload.
@@ -100,7 +148,7 @@ published artboards remain available.
 ### Artboard components
 
 Choose **Insert Select** in the bottom-left toolbar of a shared artboard. If a frame is
-selected, Pigment inserts the component inside it. Drag either side handle to resize its width. Select the layer to open its
+selected, GPUI inserts the component inside it. Drag either side handle to resize its width. Select the layer to open its
 **Select** panel above Properties. Set its **Label**, **Placeholder**, **Selection**,
 icon visibility, and disabled state there. Each **Items** row
 has an icon picker, an editable label, and a delete button. The closed picker shows
@@ -129,6 +177,15 @@ Choices made in playback belong to that viewing session. The authored defaults c
 back when you start another preview.
 
 ### Editing from an agent
+
+Clients can optionally POST to `/api/session` and retain the returned HttpOnly
+cookie across requests. The response contains the current `id`, `username`
+and public `profileId`. Use the public ID in gallery tag links.
+GPUI records the creator when creating, duplicating or remixing with a session.
+Only that session sees `creatorId` in the `?view=scene` response. The separate
+`creator` object contains the public profile ID and username. Boards without
+a recorded creator get a stable guest profile per board. These profiles never
+grant access to the board.
 
 Use **Copy agent instructions** in the top-left toolbar, paste the prompt into
 your agent’s chat, and add what you’d like to build or change. The prompt links
@@ -198,7 +255,7 @@ storage allowance even after a layer is deleted.
 
 ### Renderer playground
 
-Open [the playground](https://gpui.app/playground) for **Afterglow**, an editable album page for Pigment. The title, artist, release details, and Play button sit over the
+Open [the playground](https://gpui.app/playground) for **Afterglow**, an editable album page for GPUI. The title, artist, release details, and Play button sit over the
 full-bleed cover, with glass Back, Share, and More controls in the upper corners.
 Below the artwork, a two-line album note introduces eight tracks, with the last row
 partly visible at the bottom edge. Three dots mark the playing track in the number column. Circular Home and
@@ -213,7 +270,7 @@ Double-click a frame to edit its contents, or expand it in Layers. Select **Albu
 artwork** and open its Fill picker to replace or reposition the cover.
 The editor supports frames, rectangles, text, and icons from the shared catalogue.
 
-See the [Pigment UI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
+See the [GPUI roadmap](docs/roadmap/README.md) for the proposed direction of the runtime and editor.
 
 Open [Liquid glass](https://gpui.app/?demo=glass) for the editable material study. Drag the rounded
 card, pill, or orb across the colorful artwork to see the background bend through it.
@@ -260,7 +317,7 @@ the shared `iconCatalog` in `src/icons/index.ts`.
 Open [the text specimen](https://gpui.app/#text) to edit a resizable, zoomable paragraph. Drag its blue right edge
 to change the width. The focused handle also accepts arrow keys, with Shift for
 ten-pixel increments. The Text properties panel controls Katagami family, weight,
-size, line height, and guides. Pigment uses the bundled face to measure and shape
+size, line height, and guides. GPUI uses the bundled face to measure and shape
 each line and paints it through the active path backend (direct Slug by default).
 
 The outline layout preserves hard breaks and blank lines. It can wrap at spaces or after
@@ -279,7 +336,7 @@ any movement. Word navigation and deletion use the platform shortcuts, including
 Option+Arrow on macOS and Ctrl+Arrow on Windows and Linux.
 
 The preview uses a hidden textarea for typing, composition, clipboard events,
-and accessibility. Pigment owns editing and undo history and draws the glyphs,
+and accessibility. GPUI owns editing and undo history and draws the glyphs,
 caret, and selection. Graphemes outside the supported face appear as missing-glyph
 boxes. The editor uses the same outline layout for text layers.
 
@@ -408,7 +465,7 @@ between icon and label (0.5em). Toolbar padding and gaps between controls use pi
 
 The panel automatically saves committed color, typography, and spacing edits in
 this browser's local storage. It stores only values that differ from the built-in
-theme. On reload, Pigment applies valid overrides to the current defaults and skips
+theme. On reload, GPUI applies valid overrides to the current defaults and skips
 retired settings. Choose Done or click outside to commit a color edit. Escape cancels
 the active edit. The glass toolbar at the bottom right shows available Undo, Redo, and Reset
 actions and disappears when none are available. Undo and Redo update the saved overrides. Reset clears them and
@@ -485,8 +542,8 @@ bun run orumai:setup
 bun run dev
 ```
 
-The Vite development server mounts the gallery at `/pigment/`. Choose **New artboard**
-or open `/pigment/?new` to create an artboard. For the playground at `/pigment/playground`, edit `src/example-scene.ts` to change the
+The Vite development server serves the gallery at `/`. Choose **Create**
+or open `/?new` to create an artboard. For the playground at `/playground`, edit `src/example-scene.ts` to change the
 background, rectangle geometry, corner radii, strokes, transforms, colors, or order. The scene is plain data, with
 no GPU resources embedded in its nodes.
 
@@ -809,7 +866,7 @@ Accordion and its 2px inset around the header and content. Layers keeps constant
 draws visible rows, so offscreen items do not create layout nodes.
 
 The editor owns a cloned scene, while the active tool, selection, pointer gestures, and history
-stay outside scene nodes. Pigment draws selection bounds, handles, the marquee, and snap guides
+stay outside scene nodes. GPUI draws selection bounds, handles, the marquee, and snap guides
 in screen pixels. The toolbar uses the same rectangle pipeline for its panel and button states.
 All toolbars share the glass material, subtle shadow, and light hover treatment.
 The theme defaults to pill-shaped toolbars with circular tool buttons.
@@ -954,8 +1011,8 @@ take priority over document picking. Captured presses stay with the control wher
 they started, even when dragged across other panels. Visually hidden semantic buttons
 supply keyboard focus and accessibility. WebGPU renders their focus indicators.
 Panel, popup, and tooltip footprints mask the editor overlay. Glass samples the
-backdrop before Pigment composites the editor marks. A transparent textarea receives
-keyboard, clipboard, and IME input while Pigment paints the text caret, selection,
+backdrop before GPUI composites the editor marks. A transparent textarea receives
+keyboard, clipboard, and IME input while GPUI paints the text caret, selection,
 and composition underline with the document's rounded frame clips. Hit testing
 and transform calculations in `src/editor/geometry.ts` share the renderer's core
 affine, shape, and paint functions.
@@ -1118,7 +1175,7 @@ Orumai runner. Use `bun run oru format` to apply formatting. The standalone
 `bun run check` covers both the app and Worker, `bun run test` isolates test
 files, and `bun run build` checks types before building to `.cloudflare/output/`.
 
-Use `bun run deploy` to build and publish Pigment at [gpui.app](https://gpui.app/). Run
+Use `bun run deploy` to build and publish GPUI at [gpui.app](https://gpui.app/). Run
 `bun run deploy:check` to build and check the deployment without uploading it.
 The Cloudflare CLI needs Node.js to load `cloudflare.config.ts` and Cloudflare
 credentials for the configured account. The Worker uses the `BOARD_IMAGES`
@@ -1129,7 +1186,7 @@ redirects browser visits under `dpeek.com/pigment` to gpui.app, preserving
 board IDs, access tokens and query strings. Existing API clients and open
 editors can continue using the old HTTP and WebSocket endpoints.
 
-With the dev server running, open `/pigment/test/gpu.html` to compare actual GPU transform,
+With the dev server running, open `/test/gpu.html` to compare actual GPU transform,
 paint, rounded-shape, and stroke calculations against the CPU references. This page reports failures when WebGPU is
 unavailable and reads results back from the GPU; it does not emulate the shader.
 It checks representative finite inputs, not universal equivalence. Shape comparisons
@@ -1138,15 +1195,15 @@ The same page also checks rendered gradient and shadow pixels, their local avera
 color, and consistency across frames.
 
 Icons use **Slug direct rendering** by default, preparing paths in TypeScript and
-evaluating coverage with WGSL in the final WebGPU render target. Open `/pigment/#icons`
+evaluating coverage with WGSL in the final WebGPU render target. Open `/#icons`
 for the catalogue. Compound icons combine coverage before applying tint and
 opacity once, avoiding per-icon mask textures and their resolution cap, including
-under rotation and shear. For comparison, `/pigment/?new&paths=canvas` selects Canvas2D masks,
-`/pigment/?new&paths=slug` selects Slug masks, and `/pigment/?new&paths=slug-direct` explicitly selects the
+under rotation and shear. For comparison, `/?new&paths=canvas` selects Canvas2D masks,
+`/?new&paths=slug` selects Slug masks, and `/?new&paths=slug-direct` explicitly selects the
 default. Ordinary editor/UI text still uses browser layout and rasterization in
 all three modes.
 
-Open `/pigment/test/slug.html` for the three-way fixture deck, zoom/rotation/opacity controls,
+Open `/test/slug.html` for the three-way fixture deck, zoom/rotation/opacity controls,
 magnified edges, shaped Inter glyphs, correctness checks and bounded CPU/GPU benchmarks.
 GPU timings use optional asynchronous timestamp queries and explicitly report
 unavailability; they sum render-pass execution, excluding transfers and presentation.

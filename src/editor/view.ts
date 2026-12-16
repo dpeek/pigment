@@ -1,3 +1,4 @@
+import type { Profile, Submission } from "../board/community.ts";
 import type { Point, Rect } from "../core/geometry";
 import { compose, IDENTITY, translation } from "../core/geometry";
 import { cameraTransform, worldToScreen } from "../core/camera";
@@ -32,6 +33,7 @@ import { createZoomToolbar } from "./zoom-toolbar";
 import type { EditorOptions } from "./editor";
 import type { EditorTool } from "./toolbar-layout";
 import { createLayersPanel } from "./layers-panel";
+import type { createPublicTag } from "../board/submission.ts";
 import { createPropertiesInspector } from "./properties-inspector";
 import { createSelectInspector } from "./select-inspector.ts";
 import {
@@ -57,6 +59,11 @@ import type { ButtonComponentProps } from "../button-component.ts";
 import type { FieldComponentProps } from "../field-component.ts";
 
 export type EditorActions = {
+  boardDetails?: {
+    change(field: keyof Submission, value: string): void;
+    creator?: Profile;
+    publicTag: ReturnType<typeof createPublicTag>;
+  };
   select(id: string, toggle?: boolean): void;
   selectLayers(ids: readonly string[]): void;
   renameLayer(id: string, name: string): boolean;

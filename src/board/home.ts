@@ -3,26 +3,40 @@ import "./community.css";
 import {
   galleryApi,
   galleryPath,
+  publicTag,
+  publicTagApi,
+  type TagInfo,
+  profilePath,
+  isCreatorTag,
+  type Profile,
   type CommunityItem,
   type CommunityPage,
+  type PreviewSize,
 } from "./community.ts";
-import { openSubmission } from "./submission.ts";
+import {
+  createPublicLikes,
+  galleryCards,
+  galleryTags,
+  likePrefix,
+  readGalleryTags,
+  resolveTag,
+  toggleGalleryTag,
+  type GalleryCard,
+} from "./gallery.ts";
+import { layoutMosaic } from "./mosaic.ts";
+import { createGalleryCaption } from "./gallery-caption.ts";
+import { createInlineReview } from "./inline-review.ts";
 import type { Renderer } from "../renderer.ts";
-import { appHost, legacyHost } from "../base-path.ts";
+import { appHost, basePath, legacyHost } from "../base-path.ts";
 import {
   duplicateBoard,
   hasQueuedEdits,
   type Board,
-  type GalleryView,
+  type connectBoard,
 } from "./client.ts";
 import { renderThumbnail } from "./preview.ts";
-import {
-  boardName,
-  copyName,
-  createRecents,
-  recentPrefix,
-  type RecentBoard,
-} from "./recents.ts";
+import { openIdentity, type Identity } from "./identity.ts";
+import { copyName, createRecents, recentPrefix } from "./recents.ts";
 
 function element<T extends keyof HTMLElementTagNameMap>(
   tag: T,
@@ -42,22 +56,6 @@ function action(label: string, run: () => void) {
   return node;
 }
 
-function byline(item: CommunityItem) {
-  return item.author ? "By " + item.author : "Community";
-}
-
-function lastOpened(time: number) {
-  const minutes = Math.floor((Date.now() - time) / 60000);
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return minutes + " min ago";
-  if (minutes < 1440) return Math.floor(minutes / 60) + " hr ago";
-  return new Date(time).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
 async function makeCopy(
   recents: ReturnType<typeof createRecents>,
   signal: AbortSignal,
@@ -73,37 +71,20 @@ async function makeCopy(
   return copy.path;
 }
 
-function showRemix(
+export function showGalleryItem(
+  canvas: HTMLCanvasElement,
   item: CommunityItem,
-  recents: ReturnType<typeof createRecents>,
+  invalidate: () => void,
   signal: AbortSignal,
 ) {
-  const bar = element("div", "remix-bar");
-  const caption = element("div", "remix-caption");
-  const author = byline(item);
-  const status = element("span", "remix-status", author);
-  status.setAttribute("role", "status");
-  status.title = author;
-  const name = element("strong", "", item.title);
-  name.title = item.title;
-  caption.append(name, status);
-  bar.append(caption);
-  if (item.description) {
-    const details = element("details", "gallery-details");
-    details.append(
-      element("summary", "", "About"),
-      element("p", "", item.description),
-    );
-    bar.append(details);
-  }
-  const button = action("Remix", async () => {
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
-    button.textContent = "Remixing…";
-    status.textContent = author;
+  document.title = item.title + " · Gallery · GPUI";
+  const caption = createGalleryCaption(canvas, invalidate, signal);
+
+  async function remix() {
+    caption.setStatus("Remixing…");
     try {
       const path = await makeCopy(
-        recents,
+        createRecents(),
         signal,
         galleryPath + item.id,
         item.title,
@@ -111,31 +92,25 @@ function showRemix(
       );
       location.assign(path);
     } catch {
-      status.textContent = "Couldn’t remix. Try again.";
-    } finally {
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
-      button.textContent = "Remix";
+      if (!signal.aborted) caption.setStatus("Couldn’t remix. Try again.");
     }
-  });
-  button.title = "Create your own editable copy";
-  bar.append(button);
-  document.querySelector("#board-header")!.append(bar);
-  signal.addEventListener("abort", () => bar.remove(), { once: true });
+  }
+  return { layers: () => caption.layers(item), remix };
 }
 
 export function trackBoard(
-  board: Board | GalleryView,
+  board: Board,
   renderer: Renderer,
   signal: AbortSignal,
 ) {
   const recents = createRecents();
-  if ("community" in board) {
-    document.title = board.community.title + " · Gallery · Pigment";
-    showRemix(board.community, recents, signal);
-    return;
-  }
   const { id } = recents.open(location.pathname, board.access);
+  recents.update(id, {
+    ...(board.creatorId && { creatorId: board.creatorId }),
+    ...(board.scene.title && { name: board.scene.title }),
+    ...(board.creator && { creator: board.creator }),
+    description: board.scene.description,
+  });
   let scene = board.scene;
   let timer: number | undefined;
 
@@ -144,7 +119,7 @@ export function trackBoard(
     document.title = [
       name,
       board.access === "view" ? "Live view" : name ? undefined : "Artboard",
-      "Pigment",
+      "GPUI",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -156,15 +131,22 @@ export function trackBoard(
     timer = undefined;
     if (signal.aborted || !recents.read(id)) return;
     try {
-      const thumbnail = renderThumbnail(renderer, scene);
-      if (thumbnail.startsWith("data:image/"))
-        recents.update(id, { thumbnail });
+      const snapshot = renderThumbnail(renderer, scene);
+      if (snapshot.thumbnail.startsWith("data:image/"))
+        recents.update(id, snapshot);
     } catch {
       // Thumbnail encoding is optional. A failed preview must never block editing.
     }
   }
 
   function schedule(next = scene) {
+    if (scene.title !== next.title || scene.description !== next.description) {
+      recents.update(id, {
+        ...(scene.title !== next.title && { name: next.title ?? "" }),
+        description: next.description,
+      });
+      updateTitle();
+    }
     scene = next;
     clearTimeout(timer);
     timer = window.setTimeout(capture, 500);
@@ -180,306 +162,474 @@ export function trackBoard(
   signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   updateTitle();
   schedule();
-  return { schedule, capture };
+  async function duplicate(session?: ReturnType<typeof connectBoard>) {
+    await session?.saving;
+    signal.throwIfAborted();
+    if ((session && !session.savedSnapshot) || hasQueuedEdits(id))
+      throw new Error(
+        "Finish saving your changes before duplicating this artboard.",
+      );
+    try {
+      capture();
+      const path = await makeCopy(
+        recents,
+        signal,
+        location.pathname,
+        recents.read(id)?.name ?? scene.title ?? "",
+        "Copy",
+      );
+      location.assign(path);
+    } catch {
+      throw new Error("Couldn’t duplicate this artboard. Try again.");
+    }
+  }
+
+  function forget() {
+    if (
+      !window.confirm(
+        "Forget this artboard in this browser? You’ll need its link to reopen it. The shared artboard won’t be deleted.",
+      )
+    )
+      return;
+    recents.forget(id);
+    location.replace(basePath + "/");
+  }
+  return { schedule, capture, duplicate, forget };
 }
 
-export function showBoardHome(signal: AbortSignal) {
+export function showBoardHome(
+  signal: AbortSignal,
+  session: Promise<Identity | undefined>,
+) {
+  let identity: Identity | undefined;
+  let identifying = true;
   const recents = createRecents();
   const home = document.querySelector<HTMLElement>("#artboards")!;
   home.hidden = false;
   const list = home.querySelector<HTMLElement>(".board-list")!;
   const note = home.querySelector<HTMLElement>(".board-note")!;
-  const clear = home.querySelector<HTMLButtonElement>(".clear-boards")!;
   const newBoard = home.querySelector<HTMLAnchorElement>(".new-artboard")!;
   const recovering = location.hostname === legacyHost;
-  document.title = recovering
-    ? "Recent on dpeek.com · Pigment"
-    : "Pigment Gallery";
+  document.title = recovering ? "Recent on dpeek.com · GPUI" : "GPUI";
   if (recovering) {
-    home.querySelector("h1")!.textContent = "Pigment";
     newBoard.textContent = "Open gallery";
     newBoard.href = `https://${appHost}/`;
   }
-  let menu: HTMLElement | undefined;
+  const likes = createPublicLikes();
+  const filters = home.querySelector<HTMLElement>(".gallery-tags")!;
+  const gallery = element("div", "gallery-mosaic");
+  const message = element("div", "no-boards");
+  message.setAttribute("role", "status");
+  const more = action("Show more", () => {
+    failed = false;
+    render(true);
+  });
+  more.className = "gallery-more";
+  list.append(gallery, message, more);
+  let pendingCount = 0;
+  let ownsPublic = false;
+  let review: ReturnType<typeof createInlineReview> | undefined;
+  let reviewScope: AbortController | undefined;
+  const published: CommunityPage["items"] = [];
+  const profiles = new Map<string, Profile>();
+  let scope = "";
+  const likedItems = new Map<string, CommunityPage["items"][number] | null>();
+  let previews: PreviewSize[] = [];
+  let cursor: number | null | undefined;
+  let loading = false;
+  let failed = false;
 
-  function hideMenu() {
-    if (!menu) return;
-    menu.hidden = true;
-    menu.previousElementSibling?.setAttribute("aria-expanded", "false");
-    menu = undefined;
+  function tagButton(tag: string) {
+    const button = action(tag === "me" ? "…" : tag, () => {
+      history.pushState(
+        null,
+        "",
+        toggleGalleryTag(new URL(location.href), tag, identity?.profileId),
+      );
+      list.scrollTop = 0;
+      render();
+      if (tag === publicTag && button.getAttribute("aria-pressed") === "true")
+        void checkTag();
+    });
+    filters.append(button);
+    return button;
+  }
+  const tags = new Map<string, HTMLButtonElement>(
+    galleryTags.map((tag) => [tag, tagButton(tag)]),
+  );
+  filters.hidden = recovering;
+  const badge = element("span", "pending-count");
+  badge.hidden = true;
+  tags.get(publicTag)!.append(badge);
+  function setPending(count: number) {
+    pendingCount = count;
+    badge.textContent = count ? String(count) : "";
+    badge.hidden = !count;
+    badge.setAttribute("aria-label", count + " pending");
   }
 
-  async function duplicate(item: RecentBoard, toggle: HTMLButtonElement) {
-    if (list.inert) return;
-    hideMenu();
-    if (hasQueuedEdits(item.id)) {
-      note.textContent =
-        "Reopen this artboard to finish saving before duplicating it.";
-      toggle.focus();
+  function stopReview() {
+    reviewScope?.abort();
+    reviewScope = undefined;
+    review = undefined;
+  }
+  function syncReview(selected: boolean) {
+    if (!selected || !pendingCount) {
+      stopReview();
       return;
     }
-    list.inert = true;
-    list.setAttribute("aria-busy", "true");
-    clear.disabled = true;
-    note.textContent = "Duplicating artboard and images…";
-    try {
-      const path = await makeCopy(
-        recents,
-        signal,
-        item.path,
-        item.name,
-        "Copy",
-      );
-      location.assign(path);
-    } catch {
-      note.textContent = "Couldn’t duplicate this artboard. Try again.";
-      toggle.focus();
-    } finally {
-      list.inert = false;
-      list.removeAttribute("aria-busy");
-      clear.disabled = false;
-    }
-  }
-
-  function rename(item: RecentBoard, card: HTMLElement) {
-    const form = element("form", "board-rename");
-    const input = element("input", "");
-    input.setAttribute("aria-label", "Artboard name");
-    input.maxLength = 100;
-    input.value = item.name;
-    input.placeholder = "Untitled artboard";
-    const save = element("button", "", "Save");
-    form.append(input, save);
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      recents.update(item.id, { name: input.value });
-      render(item.id);
-    };
-    form.onkeydown = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        render(item.id);
-      }
-    };
-    const preview = card.querySelector(".board-preview")!;
-    card.replaceChildren(preview, form);
-    input.focus();
-    input.select();
-  }
-
-  function boardLink(path: string, title: string, thumbnail?: string) {
-    const link = element("a", "board-link");
-    link.href = path;
-    const art = element("div", "board-preview");
-    const image = element("img", "");
-    image.alt = "";
-    if (thumbnail) image.src = thumbnail;
-    art.append(image);
-    const name = element("strong", "board-name", title);
-    name.title = title;
-    link.append(art, name);
-    return { link, art };
-  }
-
-  function tile(item: RecentBoard) {
-    const card = element("article", "recent-board");
-    const title = boardName(item);
-    const { link, art } = boardLink(item.path, title, item.thumbnail);
-    link.dataset.id = item.id;
-    if (item.pinned) art.append(element("span", "pinned-board", "Pinned"));
-    const access = item.access === "edit" ? "Can edit" : "View only";
-    const when = lastOpened(item.opened);
-    link.append(element("span", "board-meta", access + " · " + when));
-    const toggle = action("•••", () => {
-      if (!options.hidden) {
-        hideMenu();
-        return;
-      }
-      hideMenu();
-      menu = options;
-      options.hidden = false;
-      toggle.setAttribute("aria-expanded", "true");
-      options.querySelector("button")?.focus();
-    });
-    toggle.className = "board-options";
-    toggle.setAttribute("aria-label", "Options for " + title);
-    toggle.setAttribute("aria-expanded", "false");
-    const options = element("div", "board-actions");
-    options.hidden = true;
-    options.append(
-      action("Rename", () => {
-        hideMenu();
-        rename(item, card);
-      }),
-      action("Duplicate", () => void duplicate(item, toggle)),
-      ...(item.access === "edit"
-        ? [
-            action("Submit to gallery", () => {
-              hideMenu();
-              toggle.focus();
-              void openSubmission(item, () => hasQueuedEdits(item.id), signal);
-            }),
-          ]
-        : []),
-      action(item.pinned ? "Unpin" : "Pin", () => {
-        recents.update(item.id, { pinned: !item.pinned });
-        render(item.id);
-      }),
-      action("Forget", () => {
-        if (
-          !window.confirm(
-            "Forget this link in this browser? You’ll need the link to reopen the artboard.",
-          )
-        )
-          return;
-        recents.forget(item.id);
+    if (review) return;
+    reviewScope = new AbortController();
+    review = createInlineReview(reviewScope.signal, {
+      count: setPending,
+      render,
+      resize: arrangeGallery,
+      published(item) {
+        published.unshift(item);
+        likedItems.delete(item.id);
+      },
+      lostAccess() {
+        setPending(0);
         render();
-        newBoard.focus();
-      }),
-    );
-    card.append(link, toggle, options);
+      },
+    });
+    gallery.before(review.bar);
+  }
+
+  function storageNote() {
+    note.textContent =
+      !recents.persistent || !likes.persistent
+        ? "Browser storage unavailable. Keep a copy of your links. Likes may not persist."
+        : recovering
+          ? "Open an artboard to add it to the gallery on gpui.app."
+          : !identifying && !identity
+            ? "Browser identity unavailable. You can still use artboard links."
+            : "";
+  }
+
+  function tile(item: GalleryCard) {
+    const card = element("article", "gallery-card");
+    const link = element("a", "board-link");
+    link.href = item.path;
+    link.title = item.description || item.title;
+    const art = element("div", "board-preview");
+    if (item.image) {
+      const image = element("img", "");
+      image.alt = "";
+      image.loading = "lazy";
+      image.width = item.preview.width;
+      image.height = item.preview.height;
+      image.src = item.image;
+      art.append(image);
+    }
+    link.append(art, element("strong", "board-name", item.title));
+    card.append(link);
+    if (item.creator) {
+      const profile = profiles.get(item.creator.id) ?? item.creator;
+      const creator = element("a", "board-meta", profile.username);
+      creator.href = profilePath(profile);
+      card.append(creator);
+    }
+
+    function mark(liked: boolean) {
+      like.setAttribute("aria-pressed", String(liked));
+      like.title = liked ? "Unlike" : "Like";
+    }
+    const like = action("", () => {
+      const liked = like.getAttribute("aria-pressed") !== "true";
+      if (item.source === "board") recents.update(item.id, { liked });
+      else likes.set(item.id, liked);
+      mark(liked);
+      storageNote();
+      if (!liked && readGalleryTags(new URL(location.href)).includes("liked"))
+        render();
+    });
+    like.className = "board-like";
+    like.setAttribute("aria-label", "Like " + item.title);
+    like.innerHTML =
+      '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21 4 13C-2 7 6 0 11 5l1 1 1-1C18 0 26 7 20 13Z"/></svg>';
+    mark(item.liked);
+    card.append(like);
     return card;
   }
 
-  // Keep the public page independent of local history edits and storage events.
-  const community = element("section", "community");
-  const gallery = element("div", "board-grid");
-  const message = element("div", "no-boards");
-  message.setAttribute("role", "status");
-  community.append(element("h2", "", "Community"), gallery, message);
-  let listing: AbortController | undefined;
-  async function loadCommunity(before?: number) {
-    listing?.abort();
-    listing = new AbortController();
-    const request = AbortSignal.any([signal, listing.signal]);
-    const more = community.querySelector("button");
-    if (more) more.disabled = true;
-    if (!gallery.childElementCount) message.textContent = "Loading gallery…";
+  function arrangeGallery() {
+    const width = Math.floor(gallery.getBoundingClientRect().width);
+    if (!width) return;
+    const { gap, tiles } = layoutMosaic(
+      [...(review?.cards ?? []).map((card) => card.preview), ...previews],
+      width,
+    );
+    gallery.style.gap = gap + "px";
+    tiles.forEach(({ width, height }, index) => {
+      const card = gallery.children[index] as HTMLElement;
+      card.style.width = width + "px";
+      card.style.height = height + "px";
+    });
+  }
+  const resize = new ResizeObserver(arrangeGallery);
+  resize.observe(gallery);
+
+  async function loadCommunity(likedIds?: string[]) {
+    if (loading) return;
+    const requestedScope = scope;
+    loading = true;
+    failed = false;
+    more.disabled = true;
+    more.textContent = "Loading…";
     try {
+      if (likedIds) {
+        // Look up only published metadata for liked IDs beyond the loaded pages.
+        const items = await Promise.all(
+          likedIds.slice(0, 12).map(async (id) => {
+            const response = await fetch(galleryPath + id + "/metadata", {
+              signal,
+              cache: "no-store",
+            });
+            if (response.status === 404) return null;
+            if (!response.ok) throw new Error();
+            return response.json();
+          }),
+        );
+        items.forEach((item, index) => likedItems.set(likedIds[index], item));
+        return;
+      }
       const response = await fetch(
-        galleryApi + (before ? "?before=" + before : ""),
-        { cache: "no-store", signal: request },
+        galleryApi +
+          "?tag=" +
+          publicTag +
+          (scope ? "&tags=" + encodeURIComponent(scope) : "") +
+          (cursor == null ? "" : "&before=" + cursor),
+        { cache: "no-store", signal },
       );
       if (!response.ok) throw new Error();
       const page: CommunityPage = await response.json();
-      if (request.aborted) return;
-      if (!before) gallery.replaceChildren();
-      more?.remove();
-      for (const item of page.items) {
-        const path = galleryPath + item.id;
-        const { link } = boardLink(path, item.title, path + "/preview");
-        link.append(element("span", "board-meta", byline(item)));
-        link.title = item.description || item.title;
-        gallery.append(link);
-      }
-      message.textContent = gallery.childElementCount
-        ? ""
-        : "No artboards have been published yet.";
-      if (page.next)
-        community.append(
-          action("Show more", () => void loadCommunity(page.next!)),
-        );
+      if (requestedScope !== scope) return;
+      for (const profile of page.creators ?? [])
+        profiles.set(profile.id, profile);
+      for (const item of page.items)
+        profiles.set(item.creator.id, item.creator);
+      const existing = new Set(published.map((item) => item.id));
+      published.push(...page.items.filter((item) => !existing.has(item.id)));
+      cursor = page.next;
     } catch {
-      if (request.aborted) return;
-      message.textContent = "";
-      more?.remove();
-      community.append(
-        action("Gallery unavailable · Retry", () => void loadCommunity(before)),
-      );
+      failed = requestedScope === scope;
+    } finally {
+      loading = false;
+      if (!signal.aborted) render();
     }
   }
 
-  function render(focus?: string) {
-    hideMenu();
-    const items = recents.list();
-    list.replaceChildren(...(recovering ? [] : [community]));
-    if (items.length || recovering)
-      list.append(
-        element("h2", "", recovering ? "Recent on dpeek.com" : "Recent"),
-      );
-    if (items.length) {
-      const grid = element("div", "board-grid");
-      grid.append(...items.map(tile));
-      list.append(grid);
-    } else if (recovering) {
-      list.append(
-        element(
-          "div",
-          "no-boards",
-          "This browser has no recent artboards from dpeek.com.",
-        ),
-      );
+  function render(nextPage = false) {
+    const active = recovering
+      ? []
+      : readGalleryTags(new URL(location.href), identity?.profileId);
+    const creatorTags = active.filter(isCreatorTag);
+    const nextScope = creatorTags.length
+      ? [
+          ...creatorTags,
+          ...(active.includes(publicTag) ? [publicTag] : []),
+        ].join(",")
+      : "";
+    if (scope !== nextScope) {
+      scope = nextScope;
+      published.length = 0;
+      cursor = undefined;
+      failed = false;
     }
-    clear.hidden = !items.length;
-    if (!list.inert)
-      note.textContent = !recents.persistent
-        ? "Browser storage unavailable. Keep a copy of your links."
-        : recovering
-          ? "Open an artboard to add it to Recent on gpui.app."
-          : "";
-    if (focus) list.querySelector<HTMLElement>(`[data-id="${focus}"]`)?.focus();
-  }
-
-  clear.onclick = () => {
-    if (
-      !window.confirm(
-        "Forget all artboard links and pins in this browser? Keep a copy of any links you need. The artboards will still exist.",
-      )
-    )
-      return;
-    recents.clear();
-    render();
-    newBoard.focus();
-  };
-  home.addEventListener(
-    "click",
-    (e) => {
-      if (
-        menu &&
-        e.target instanceof Element &&
-        !e.target.closest(".board-options,.board-actions")
-      )
-        hideMenu();
-    },
-    { signal },
-  );
-  home.addEventListener(
-    "keydown",
-    (e) => {
-      e.stopPropagation();
-      if (menu && e.key === "Escape") {
-        e.preventDefault();
-        const toggle = menu.previousElementSibling as HTMLElement;
-        hideMenu();
-        toggle.focus();
+    for (const id of creatorTags)
+      if (id !== identity?.profileId && !tags.has(id))
+        tags.set(id, tagButton(id));
+    for (const [tag, button] of tags) {
+      if (isCreatorTag(tag)) {
+        button.hidden = !active.includes(tag) && !profiles.has(tag);
+        button.textContent =
+          profiles.get(tag)?.username ??
+          (cursor === undefined ? "…" : "Unknown user");
       }
+      button.setAttribute(
+        "aria-pressed",
+        String(active.includes(resolveTag(tag, identity?.profileId))),
+      );
+    }
+    syncReview(active.includes(publicTag));
+    const showPublished =
+      !recovering && (!active.length || active.includes(publicTag) || !!scope);
+    const likedOnly =
+      !recovering && !active.includes(publicTag) && active.includes("liked");
+    const items = [...published];
+    const missing: string[] = [];
+    if (likedOnly) {
+      const loaded = new Set(published.map((item) => item.id));
+      for (const id of likes.ids()) {
+        if (loaded.has(id)) continue;
+        const item = likedItems.get(id);
+        if (item) items.push(item);
+        else if (item === undefined) missing.push(id);
+      }
+    }
+    const morePublished = showPublished && cursor !== null;
+    const hasMore = morePublished || missing.length > 0;
+    if (
+      hasMore &&
+      !failed &&
+      !loading &&
+      (nextPage ||
+        (morePublished && cursor === undefined) ||
+        (missing.length > 0 &&
+          items.filter((item) => likes.has(item.id)).length < 12))
+    )
+      void loadCommunity(
+        morePublished && (cursor === undefined || nextPage)
+          ? undefined
+          : missing,
+      );
+    const waiting = identifying && active.includes("me");
+    const cards = galleryCards(
+      waiting ? [] : recents.list(),
+      items,
+      active,
+      likes.has,
+      identity?.id,
+      identity?.profileId,
+    );
+    previews = cards.map((card) => card.preview);
+    gallery.replaceChildren(
+      ...(review?.cards ?? []).map((card) => card.element),
+      ...cards.map(tile),
+    );
+    arrangeGallery();
+    more.hidden = !hasMore || (loading && !cards.length);
+    more.disabled = loading;
+    more.textContent = failed
+      ? "Gallery unavailable · Retry"
+      : loading
+        ? "Loading…"
+        : "Show more";
+    message.textContent =
+      cards.length || review
+        ? ""
+        : recovering
+          ? "This browser has no recent artboards from dpeek.com."
+          : waiting || (hasMore && loading)
+            ? "Loading gallery…"
+            : hasMore && failed
+              ? ""
+              : "No matching artboards.";
+    storageNote();
+  }
+
+  async function identify(pending: Promise<Identity | undefined>) {
+    identity = await pending;
+    if (signal.aborted) return;
+    identifying = false;
+    const mine = tags.get("me")!;
+    mine.textContent = identity?.username ?? "me";
+    if (identity?.profileId) {
+      tags.get(identity.profileId)?.remove();
+      tags.delete(identity.profileId);
+    }
+    mine.title = identity ? "Created by " + identity.username : "Created by me";
+    render();
+    if (!recovering) void refreshCreators();
+    await checkTag();
+  }
+
+  let tagRequest = 0;
+  async function checkTag() {
+    if (!identity || recovering || document.hidden || signal.aborted) return;
+    const request = ++tagRequest;
+    try {
+      const response = await fetch(publicTagApi, { signal, cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const tag: TagInfo = await response.json();
+      if (request !== tagRequest || signal.aborted) return;
+      ownsPublic = tag.owned;
+      const count = ownsPublic ? (tag.pending ?? 0) : 0;
+      if (count !== pendingCount) {
+        stopReview();
+        setPending(count);
+        render();
+      }
+    } catch {
+      if (request === tagRequest && !signal.aborted && pendingCount) {
+        setPending(0);
+        render();
+      }
+    }
+  }
+  // Only public profile IDs leave the browser. Keep the last known names if
+  // offline, and never send saved board links to discover their creators.
+  async function refreshCreators() {
+    const saved = recents
+      .list()
+      .flatMap((board) => (board.creator ? [board.creator.id] : []));
+    const ids = [...new Set(saved)];
+    try {
+      for (let i = 0; i < ids.length; i += 32) {
+        const response = await fetch(
+          galleryApi + "?profiles=" + ids.slice(i, i + 32).join(","),
+          { signal, cache: "no-store" },
+        );
+        if (!response.ok) return;
+        const updated: Profile[] = await response.json();
+        for (const profile of updated) profiles.set(profile.id, profile);
+      }
+      if (!signal.aborted && ids.length) render();
+    } catch {
+      // A cached name can still link to the correct tag.
+    }
+  }
+  void identify(session);
+  const timer = window.setInterval(() => {
+    if (ownsPublic) void checkTag();
+  }, 30000);
+  document.addEventListener("visibilitychange", () => void checkTag(), {
+    signal,
+  });
+  window.addEventListener(
+    "pagehide",
+    () => {
+      tagRequest++;
+      setPending(0);
+      stopReview();
+      gallery
+        .querySelectorAll(".pending-card")
+        .forEach((card) => card.remove());
     },
     { signal },
   );
-  home.addEventListener("keyup", (e) => e.stopPropagation(), { signal });
+  window.addEventListener("popstate", () => render(), { signal });
   window.addEventListener(
     "storage",
-    (e) => {
-      if (e.key !== null && !e.key.startsWith(recentPrefix)) return;
-      if (!menu && !list.querySelector("input")) render();
+    (event) => {
+      if (
+        event.key === null ||
+        event.key.startsWith(recentPrefix) ||
+        event.key.startsWith(likePrefix)
+      )
+        render();
     },
     { signal },
   );
   window.addEventListener(
     "pageshow",
     (event) => {
-      if (event.persisted) render();
+      if (event.persisted) void identify(openIdentity());
     },
     { signal },
   );
   signal.addEventListener(
     "abort",
     () => {
+      clearInterval(timer);
+      stopReview();
+      resize.disconnect();
       home.hidden = true;
+      filters.replaceChildren();
       list.replaceChildren();
     },
     { once: true },
   );
   render();
-  if (!recovering) void loadCommunity();
 }

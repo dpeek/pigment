@@ -471,12 +471,13 @@ export type Renderer = {
     width: number,
     height: number,
   ): string;
-  previewImage(
+  /** Borrowed until the next preview render. Read the canvas in the same frame. */
+  previewCanvas(
     scene: Scene,
     camera: Camera,
     width: number,
     height: number,
-  ): Promise<Blob>;
+  ): HTMLCanvasElement;
   /** Upload or replace an image fill asset. The caller retains ownership of the bitmap. */
   registerImage(assetId: string, source: ImageBitmap): void;
   /** Release the texture. Layers referencing this ID draw a transparent fill. */
@@ -1017,23 +1018,16 @@ export async function createRenderer(
     registerImage: imageAssets.register,
     removeImage: imageAssets.remove,
     thumbnail(scene, camera, width, height) {
-      return renderPreview(scene, camera, width, height, 448 / width).toDataURL(
-        "image/webp",
-        0.82,
-      );
+      return renderPreview(
+        scene,
+        camera,
+        width,
+        height,
+        448 / Math.max(width, height),
+      ).toDataURL("image/webp", 0.82);
     },
-    async previewImage(scene, camera, width, height) {
-      const target = renderPreview(scene, camera, width, height, 1);
-      return new Promise<Blob>((resolve, reject) => {
-        target.toBlob(
-          (blob) =>
-            blob
-              ? resolve(blob)
-              : reject(new Error("Could not encode preview.")),
-          "image/jpeg",
-          0.88,
-        );
-      });
+    previewCanvas(scene, camera, width, height) {
+      return renderPreview(scene, camera, width, height, 1);
     },
     render(
       scene,

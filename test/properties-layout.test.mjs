@@ -414,3 +414,35 @@ test("paint and trailing-percent opacity inputs share rows and remain disjoint w
     }
   }
 });
+
+test("artboard details follow the canvas fill only when editing without a selection", () => {
+  for (const [width, height] of [
+    [1280, 720],
+    [375, 590],
+    [320, 320],
+  ]) {
+    const layout = (type, offset = 0) =>
+      layoutPropertiesPanel(width, height, offset, type, true, 1, undefined, {
+        boardDetails: true,
+      });
+    const panel = layout("canvas");
+    assert.equal(panel.details.author, undefined);
+    let previous = panel.appearance.sections.background.input;
+    for (const name of ["title", "description"]) {
+      const { input, label } = panel.details[name];
+      assert.ok(label.y >= previous.y + previous.height);
+      assert.ok(input.y >= label.y + label.height);
+      assert.equal(input.width, previous.width);
+      previous = input;
+    }
+    assert.ok(panel.details.tags.label.y >= previous.y + previous.height);
+    const end = layout("canvas", panel.scroll.maximum);
+    assert.ok(fieldFitsClip(end.details.tags.input, end.clip));
+    assert.equal(layout("rect").details, undefined);
+    assert.equal(layout("component").details, undefined);
+    assert.equal(
+      layoutPropertiesPanel(width, height, 0, "canvas").details,
+      undefined,
+    );
+  }
+});

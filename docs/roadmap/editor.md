@@ -10,7 +10,7 @@ Draw handles for padding, gaps and alignment on the selected frame. Dragging a g
 
 ## 3. Live previews across environments
 
-Show the same design at several widths, text scales and writing directions side by side. Render each preview through Pigment’s runtime and let authors resize it continuously to find the exact width where a toolbar stops fitting.
+Show the same design at several widths, text scales and writing directions side by side. Render each preview through GPUI’s runtime and let authors resize it continuously to find the exact width where a toolbar stops fitting.
 
 ## 4. Reusable component authoring
 

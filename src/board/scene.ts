@@ -17,6 +17,15 @@ export type BoardNode =
     });
 export type BoardScene = Omit<Scene, "children"> & { children: BoardNode[] };
 
+/** A copy gets its own credit. Gallery snapshots carry only the approved details. */
+export function artworkOnly({
+  title: _title,
+  description: _description,
+  ...artwork
+}: Scene): Scene {
+  return artwork;
+}
+
 export function boardPosition(node: SceneNode): NodePlacement {
   const transform = node.transform ?? IDENTITY;
   const { a, b, c, d } = transform;

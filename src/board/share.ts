@@ -1,3 +1,4 @@
+import { previewQuery } from "./image-assets.ts";
 import { basePath } from "../base-path.ts";
 import { toolbarFrameScale } from "../app-layout.ts";
 import type { Motion } from "../core/motion.ts";
@@ -35,22 +36,41 @@ const copyItems = [
     message: "Agent instructions copied",
   },
 ] as const;
-const items = [...navigation, ...copyItems];
+const duplicate = {
+  action: "duplicate",
+  id: "duplicate-artboard",
+  label: "Duplicate artboard",
+  icon: "shuffle",
+} as const;
+const forget = {
+  action: "forget",
+  id: "forget-artboard",
+  label: "Forget artboard",
+  icon: "bookmark-minus",
+} as const;
+const toolbarItems = {
+  edit: [...navigation, duplicate, ...copyItems, forget],
+  view: [...navigation, duplicate, forget],
+  gallery: [
+    ...navigation,
+    { action: "remix", id: "remix-artboard", label: "Remix", icon: "shuffle" },
+  ],
+} as const;
 type CopyAction = (typeof copyItems)[number]["action"];
 const COPY_FEEDBACK_MS = 1400;
 
 export function layoutBoardToolbar(
   width: number,
   height: number,
-  editable: boolean,
+  mode: keyof typeof toolbarItems,
 ) {
   const { toolbarFrame, zoomBounds } = layoutEditorTopChrome(width, height);
-  // The board has one more button than the workspace navigation used to place zoom.
+  // Fit all board actions in the space before the zoom controls.
   const right =
     zoomBounds.y === toolbarFrame.y
       ? zoomBounds.x - EDITOR_PANEL_GAP
       : toolbarFrame.x + toolbarFrame.width;
-  const actions = (editable ? items : navigation).map((item) => item.action);
+  const actions = toolbarItems[mode].map((item) => item.action);
   const toolbar = layoutActionToolbarAtCorner(
     { ...toolbarFrame, width: Math.max(0, right - toolbarFrame.x) },
     [{ actions, gapBefore: 0 }],
@@ -65,19 +85,29 @@ export function layoutBoardToolbar(
 export function createBoardShareToolbar(
   canvas: HTMLCanvasElement,
   container: HTMLElement,
-  captureThumbnail: (() => void) | undefined,
-  links:
+  actions:
+    | { remix: () => Promise<void> }
     | {
-        view: () => Promise<string>;
-        preview: () => Promise<number | undefined>;
-      }
-    | undefined,
+        capture(): void;
+        duplicate(): Promise<void>;
+        forget(): void;
+        links?: {
+          view(): Promise<string>;
+          preview(): Promise<number | undefined>;
+        };
+      },
   focusTarget: () => HTMLElement,
   invalidate: () => void,
   signal: AbortSignal,
   motion?: Motion,
 ) {
-  const available = links ? items : navigation;
+  const recent = "duplicate" in actions ? actions : undefined;
+  const links = recent?.links;
+  const mode = links ? "edit" : recent ? "view" : "gallery";
+  const available = toolbarItems[mode];
+  let duplicating = false;
+  const notice = container.querySelector<HTMLOutputElement>("#board-notice")!;
+  let noticeTimer: number | undefined;
   const group = container.querySelector<HTMLElement>("#board-share")!;
   const buttons = new Map(
     available.map(({ action, id }) => [
@@ -102,7 +132,7 @@ export function createBoardShareToolbar(
       toolbar: current,
       toolbarFrame,
       right: statusEnd,
-    } = layoutBoardToolbar(canvas.clientWidth, canvas.clientHeight, !!links);
+    } = layoutBoardToolbar(canvas.clientWidth, canvas.clientHeight, mode);
     const { panel } = current;
     const statusLeft = panel.x + panel.width + EDITOR_PANEL_GAP;
     Object.assign(status.style, {
@@ -128,11 +158,49 @@ export function createBoardShareToolbar(
     focusTarget,
     activate: (kind) => {
       if (kind === "home" || kind === "new") {
-        captureThumbnail?.();
+        recent?.capture();
         location.assign(kind === "home" ? `${basePath}/` : `${basePath}/?new`);
-      } else void copy(kind);
+      } else if (kind === "remix" || kind === "duplicate") void makeCopy(kind);
+      else if (kind === "forget") recent?.forget();
+      else void copy(kind);
     },
   });
+
+  function announce(message: string) {
+    window.clearTimeout(noticeTimer);
+    notice.hidden = false;
+    notice.value = message;
+  }
+
+  async function makeCopy(kind: "duplicate" | "remix") {
+    if (duplicating || signal.aborted) return;
+    const button = buttons.get(kind)!;
+    duplicating = true;
+    button.setAttribute("aria-busy", "true");
+    refresh();
+    try {
+      if ("remix" in actions) await actions.remix();
+      else {
+        announce("Duplicating artboard and images…");
+        await actions.duplicate();
+        notice.hidden = true;
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      announce(
+        error instanceof Error
+          ? error.message
+          : "Couldn’t duplicate this artboard. Try again.",
+      );
+      noticeTimer = window.setTimeout(() => {
+        notice.hidden = true;
+      }, 4000);
+    } finally {
+      duplicating = false;
+      button.removeAttribute("aria-busy");
+      if (!signal.aborted) refresh();
+    }
+  }
 
   function refresh() {
     toolbar.update(
@@ -143,6 +211,11 @@ export function createBoardShareToolbar(
           "message" in item && confirmations.has(item.action)
             ? "check"
             : item.icon,
+        disabled:
+          duplicating &&
+          (item.action === "remix" ||
+            item.action === "duplicate" ||
+            item.action === "forget"),
       })),
     );
     invalidate();
@@ -178,13 +251,13 @@ export function createBoardShareToolbar(
             }))
           : editUrl;
       return Promise.all([url, links!.preview()]).then(([link, revision]) =>
-        revision === undefined ? link : link + "?v=" + revision,
+        revision === undefined ? link : link + previewQuery(revision),
       );
     }
     const guide = new URL("?view=agent", editUrl);
     return Promise.resolve(
       [
-        "Hi! Please help me with this Pigment artboard. Read the guide below to see how to inspect and edit it.",
+        "Hi! Please help me with this GPUI artboard. Read the guide below to see how to inspect and edit it.",
         guide.href,
         "## What I’d like to build or change",
         "",
@@ -282,6 +355,8 @@ export function createBoardShareToolbar(
   signal.addEventListener(
     "abort",
     () => {
+      window.clearTimeout(noticeTimer);
+      notice.hidden = true;
       for (const timer of confirmations.values()) window.clearTimeout(timer);
       confirmations.clear();
       dismissFallback();

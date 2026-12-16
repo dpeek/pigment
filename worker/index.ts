@@ -27,16 +27,20 @@ import {
   boardOperationSchema,
   emptyBoardScene,
 } from "../src/board/document.ts";
-import { boardImageIds } from "../src/board/image-assets.ts";
+import { boardImageIds, previewQuery } from "../src/board/image-assets.ts";
 import {
   galleryApi,
   galleryPath,
   reviewApi,
+  publicTag,
+  publicTagApi,
   submissionFields,
 } from "../src/board/community.ts";
 import { communityRoute, gallery } from "./community.ts";
+import { currentIdentity, openSession } from "./session.ts";
+import type { Identity } from "../src/board/identity.ts";
 import { json } from "./json.ts";
-import { encodeBoardScene } from "../src/board/scene.ts";
+import { artworkOnly, encodeBoardScene } from "../src/board/scene.ts";
 import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
 import type { Scene, SceneNode } from "../src/scene.ts";
 import { BoardPreviews, socialTags } from "./preview.ts";
@@ -44,6 +48,7 @@ import { agentGuide } from "./agent-guide.ts";
 import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
 export { Gallery } from "./community.ts";
+export { BrowserSession } from "./session.ts";
 
 const UUID =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
@@ -190,7 +195,7 @@ const loginField = (
 
 const batchSchema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  title: "Pigment artboard edit batch",
+  title: "GPUI artboard edit batch",
   description:
     "POST a JSON batch to operationsUrl. Operations run in order and commit together. Retry the same batch with the same requestId. Specify baseRevision to reject edits to a newer board.",
   type: "object",
@@ -394,11 +399,15 @@ export class Artboard extends WsServerDurableObject<Env> {
     return json({ url: `${mount(url)}/b/${boardId}/${token}` });
   }
 
-  async initialize(editToken: string, source?: CopySource): Promise<void> {
+  async initialize(
+    editToken: string,
+    creator?: Identity,
+    source?: CopySource,
+  ): Promise<void> {
     if (this.ctx.storage.kv.get("editToken"))
       throw new Error("Artboard already exists.");
     const initial = createMergeableStore();
-    const scene = source?.scene ?? emptyBoardScene();
+    const scene = source ? artworkOnly(source.scene) : emptyBoardScene();
     writeBoardStore(initial, scene, 0);
     const content = initial.getMergeableContent();
     const ids = boardImageIds(scene);
@@ -412,6 +421,7 @@ export class Artboard extends WsServerDurableObject<Env> {
       this.ctx.storage.transactionSync(() => {
         registerImages?.();
         this.ctx.storage.kv.put("editToken", editToken);
+        if (creator) this.ctx.storage.kv.put("creatorId", creator.id);
         this.ctx.storage.kv.put("content", content);
       });
     } catch (error) {
@@ -458,7 +468,7 @@ export class Artboard extends WsServerDurableObject<Env> {
       // Freeze one committed revision before any asynchronous image transfers.
       const { scene } = readBoardStore(this.live)!;
       try {
-        return await createBoard(boardNamespace(this.ctx), url, {
+        return await createBoard(this.ctx, request, {
           scene,
           boardKey: this.ctx.id.toString(),
         });
@@ -503,12 +513,14 @@ export class Artboard extends WsServerDurableObject<Env> {
       const current = this.previews.current();
       const image = current
         ? `${mount(url)}/api/boards/${match[1]}/previews/${current.id}.jpg`
-        : mount(url) + "/pigment.jpg";
+        : mount(url) + "/gpui.jpg";
       const canonical =
         access === "view"
           ? url.origin +
             url.pathname +
-            (current ? "?v=" + current.revision : "")
+            (current
+              ? previewQuery(current.revision, current.version ?? 1)
+              : "")
           : undefined;
       return boardHtml(
         this.env,
@@ -517,11 +529,25 @@ export class Artboard extends WsServerDurableObject<Env> {
         { href: guide, link: linkHeader(guide) },
       );
     }
+    // Share the public profile, keeping session identity out of shared links.
+    const creatorId = this.ctx.storage.kv.get<string>("creatorId");
+    const creator =
+      view === "scene"
+        ? await gallery(this.ctx)
+            .profileFor(this.creatorAccount())
+            .catch(() => undefined)
+        : undefined;
+    const mine =
+      creatorId &&
+      view === "scene" &&
+      (await currentIdentity(this.ctx, request))?.id === creatorId;
     const snapshot = readBoardStore(this.live)!;
     return json(
       {
         schemaVersion: BOARD_SCHEMA_VERSION,
         access,
+        ...(mine && { creatorId }),
+        creator,
         revision: snapshot.revision,
         sceneUrl,
         agentGuideUrl,
@@ -541,19 +567,31 @@ export class Artboard extends WsServerDurableObject<Env> {
       200,
       {
         ETag: `"${snapshot.revision}"`,
-        Vary: "Accept",
+        Vary: "Accept, Cookie",
         Link: linkHeader(agentGuideUrl),
       },
     );
   }
 
+  private creatorAccount() {
+    // Sessionless and legacy boards get a stable guest profile, never system
+    // privileges or the identity of whichever collaborator opens them first.
+    return (
+      this.ctx.storage.kv.get<string>("creatorId") ??
+      "guest:" + this.ctx.id.toString()
+    );
+  }
+
   private async submission(request: Request) {
+    const tag = new URL(request.url).searchParams.get("tag") ?? publicTag;
+    if (tag !== publicTag) return json({ error: "Unknown tag." }, 404);
     if (!this.env.GALLERY_MODERATOR_TOKEN)
       return json({ error: "Gallery submissions are currently closed." }, 503);
     const source = this.ctx.id.toString();
     const queue = gallery(this.ctx);
     if (request.method === "GET") {
       return json({
+        tag,
         revision: this.live.getValue("revision"),
         submission: await queue.latest(source),
       });
@@ -578,7 +616,10 @@ export class Artboard extends WsServerDurableObject<Env> {
     }
     const fields = submissionFields(input);
     if (!fields)
-      return json({ error: "Check the title, author and description." }, 422);
+      return json({ error: "Check the title and description." }, 422);
+    const requestedTag = (input as { tag?: unknown }).tag;
+    if (requestedTag !== undefined && requestedTag !== tag)
+      return json({ error: "Unknown tag." }, 404);
     const snapshot = readBoardStore(this.live)!;
     if ((input as { revision?: number }).revision !== snapshot.revision)
       return json(
@@ -591,7 +632,12 @@ export class Artboard extends WsServerDurableObject<Env> {
     if (!snapshot.scene.children.length)
       return json({ error: "Add some artwork before submitting." }, 422);
     try {
-      const queued = await queue.submit(source, snapshot, fields);
+      const queued = await queue.submit(
+        source,
+        snapshot,
+        fields,
+        this.creatorAccount(),
+      );
       if (!queued)
         return json(
           {
@@ -751,14 +797,15 @@ function boardNamespace(ctx: Pick<ExecutionContext, "exports">) {
 }
 
 async function createBoard(
-  boards: DurableObjectNamespace<Artboard>,
-  requestUrl: URL,
+  ctx: Pick<ExecutionContext, "exports">,
+  request: Request,
   source?: CopySource,
 ) {
+  const creator = await currentIdentity(ctx, request);
   const id = crypto.randomUUID(),
     token = crypto.randomUUID();
-  await boards.getByName(id).initialize(token, source);
-  const url = `${mount(requestUrl)}/b/${id}/${token}`;
+  await boardNamespace(ctx).getByName(id).initialize(token, creator, source);
+  const url = `${mount(new URL(request.url))}/b/${id}/${token}`;
   return json({ url }, 201, { Location: url });
 }
 
@@ -778,13 +825,25 @@ export default {
     if (!url.pathname.startsWith(mount(url) + "/"))
       return new Response("Not found.", { status: 404 });
     const pathname = appPath(url);
+    if (pathname === basePath + "/api/session")
+      return openSession(ctx, request, async ({ id, username }) => {
+        const profile = await gallery(ctx)
+          .profileFor(id, username)
+          .catch(() => undefined);
+        return {
+          id,
+          username: profile?.username ?? username,
+          profileId: profile?.id,
+        };
+      });
     const boards = boardNamespace(ctx);
     if (pathname === boardsUrl && request.method === "POST")
-      return createBoard(boards, url);
+      return createBoard(ctx, request);
     if (pathname === boardsUrl + "/schema" && request.method === "GET")
       return json(batchSchema);
     if (
       pathname === galleryApi ||
+      pathname === publicTagApi ||
       pathname === reviewApi ||
       pathname.startsWith(reviewApi + "/")
     )
@@ -801,21 +860,27 @@ export default {
         return json({ error: "Method not allowed." }, 405, { Allow: method });
       const scene = snapshot.scene as Scene;
       if (action === "duplicate")
-        return createBoard(boards, url, { scene, boardKey: snapshot.boardKey });
+        return createBoard(ctx, request, {
+          scene,
+          boardKey: snapshot.boardKey,
+        });
       if (wantsHtml(request, url)) {
         const canonical = url.origin + url.pathname;
-        const { title, author, description } = snapshot.item;
+        const { title, description } = snapshot.item;
         return boardHtml(
           env,
           url,
           socialTags({
             canonical,
-            title: author ? title + " by " + author : title,
+            title: title + " by " + snapshot.item.creator.username,
             description:
-              description || "Explore this artwork and remix it in Pigment.",
+              description || "Explore this artwork and remix it in GPUI.",
             image:
-              canonical + (snapshot.hasSocial ? "/social.jpg" : "/preview"),
-            fullSize: snapshot.hasSocial,
+              canonical +
+              (snapshot.socialVersion
+                ? "/social.jpg?v=" + snapshot.socialVersion
+                : "/preview"),
+            fullSize: !!snapshot.socialVersion,
           }),
         );
       }

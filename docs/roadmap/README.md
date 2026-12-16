@@ -1,6 +1,6 @@
-# Pigment UI roadmap
+# GPUI roadmap
 
-Pigment already draws editor controls, text, and editable icons with WebGPU. The next step is to let someone build a whole interface in Pigment’s own vocabulary. A component should describe its content, layout, drawing, and actions once. The browser can then connect that description to keyboards, input methods, and assistive technology.
+GPUI already draws editor controls, text, and editable icons with WebGPU. The next step is to let someone build a whole interface in GPUI’s own vocabulary. A component should describe its content, layout, drawing, and actions once. The browser can then connect that description to keyboards, input methods, and assistive technology.
 
 ## Where to start
 

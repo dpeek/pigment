@@ -6,7 +6,10 @@ import {
   rootPage,
   subscribeBoardView,
 } from "./board/client";
-import { showBoardHome, trackBoard } from "./board/home";
+import { showBoardHome, showGalleryItem, trackBoard } from "./board/home";
+import { openIdentity } from "./board/identity";
+import { createGalleryCaption } from "./board/gallery-caption";
+import { createPublicTag } from "./board/submission";
 import { createSharePreview, renderShareImage } from "./board/preview";
 import { createBoardShareToolbar } from "./board/share";
 import { createBoardImages, withImageBitmap } from "./board/image-client";
@@ -105,6 +108,8 @@ function applyTheme() {
 }
 
 async function start(): Promise<void> {
+  const identity = openIdentity();
+  if (rootPage() === "new") await identity;
   const board = await openBoard();
   if (board)
     document.querySelector<HTMLElement>("#board-header")!.hidden = false;
@@ -113,7 +118,7 @@ async function start(): Promise<void> {
   if (rootPage() === "home") {
     document.body.dataset.screen = "home";
     applyTheme();
-    showBoardHome(events.signal);
+    showBoardHome(events.signal, identity);
     // The playground uses hash routes on the same pathname as the gallery.
     window.addEventListener("hashchange", () => location.reload(), {
       signal: events.signal,
@@ -230,7 +235,19 @@ async function start(): Promise<void> {
   document.body.dataset.pathBackend = renderer.getStats().pathBackend;
   observeFrameInputs(canvas, clock.invalidate, events.signal);
   let session: ReturnType<typeof connectBoard> | undefined;
-  const recent = board && trackBoard(board, renderer, events.signal);
+  const gallery =
+    board && "community" in board
+      ? showGalleryItem(
+          canvas,
+          board.community,
+          clock.invalidate,
+          events.signal,
+        )
+      : undefined;
+  const recent =
+    board && !("community" in board)
+      ? trackBoard(board, renderer, events.signal)
+      : undefined;
   const boardImages = board
     ? createBoardImages(
         board,
@@ -248,19 +265,34 @@ async function start(): Promise<void> {
     return createBoardShareToolbar(
       canvas,
       controls,
-      recent?.capture,
-      board?.access === "edit"
+      gallery
         ? {
-            view: () => requestViewLink(board, events.signal),
-            preview: createSharePreview(
-              location.pathname + "/preview",
-              () => session?.savedSnapshot,
-              boardImages!.hasImages,
-              (scene) => renderShareImage(renderer, scene),
-              events.signal,
-            ),
+            remix: async () => {
+              await identity;
+              return gallery.remix();
+            },
           }
-        : undefined,
+        : {
+            capture: recent!.capture,
+            duplicate: async () => {
+              await identity;
+              return recent!.duplicate(session);
+            },
+            forget: recent!.forget,
+            links:
+              board?.access === "edit"
+                ? {
+                    view: () => requestViewLink(board, events.signal),
+                    preview: createSharePreview(
+                      location.pathname + "/preview",
+                      () => session?.savedSnapshot,
+                      boardImages!.hasImages,
+                      (scene) => renderShareImage(renderer, scene),
+                      events.signal,
+                    ),
+                  }
+                : undefined,
+          },
       focusTarget,
       clock.invalidate,
       events.signal,
@@ -314,7 +346,6 @@ async function start(): Promise<void> {
       {
         initialCamera: camera,
         motion,
-        fitInset: board && "community" in board ? 64 : 0,
       },
     );
     return {
@@ -347,6 +378,8 @@ async function start(): Promise<void> {
     const status = document.querySelector<HTMLOutputElement>("#viewer-status")!;
     const playback = await createPlayback(board.scene, events.signal);
     const { viewer } = playback;
+    const caption =
+      gallery ?? createGalleryCaption(canvas, clock.invalidate, events.signal);
     const zoomToolbar = createZoomToolbar(
       canvas,
       {
@@ -383,7 +416,11 @@ async function start(): Promise<void> {
         zoomToolbar.update(viewer.camera.zoom, false, viewer.minZoom);
         return drawOverlay(
           overlay,
-          [...uiLayers(zoomToolbar.overlay), share.overlay],
+          [
+            ...uiLayers(zoomToolbar.overlay),
+            share.overlay,
+            ...caption.layers({ ...viewer.scene, creator: board.creator }),
+          ],
           timestamp,
         );
       });
@@ -420,6 +457,13 @@ async function start(): Promise<void> {
     clock,
     board: board
       ? {
+          creator: board.creator,
+          publicTag: createPublicTag(
+            () => session,
+            clock.invalidate,
+            events.signal,
+            board.creator?.username,
+          ),
           commit(operations) {
             boardImages?.hydrate(editor.scene);
             recent?.schedule(editor.scene);

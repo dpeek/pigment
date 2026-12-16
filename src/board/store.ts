@@ -5,6 +5,7 @@ import { reflowScene } from "../frame-layout.ts";
 import type { Scene, SceneNode } from "../scene.ts";
 
 export type BoardSnapshot = { revision: number; scene: Scene };
+const details = ["title", "description"] as const;
 
 /** Only the Durable Object writes. TinyBase tracks each layer property independently. */
 export function writeBoardStore(
@@ -34,6 +35,11 @@ export function writeBoardStore(
     if (scene.backgroundAlternate)
       store.setValue("backgroundAlternate", scene.backgroundAlternate);
     else store.delValue("backgroundAlternate");
+    for (const key of details) {
+      if (scene[key] === undefined) store.delValue(key);
+      else store.setValue(key, ":" + scene[key]);
+    }
+    store.delValue("author"); // Clear the former editable byline on the next commit.
     store.setValue("revision", revision);
   });
 }
@@ -77,10 +83,14 @@ export function readBoardStore(
   const backgroundAlternate = store.getValue(
     "backgroundAlternate",
   ) as Scene["backgroundAlternate"];
-  const scene = {
+  const scene: Scene = {
     background,
     ...(backgroundAlternate && { backgroundAlternate }),
     children: children(null),
   };
+  for (const key of details) {
+    const value = store.getValue(key);
+    if (typeof value === "string") scene[key] = value.slice(1);
+  }
   return { revision, scene: resizedCheckbox ? reflowScene(scene) : scene };
 }

@@ -10,7 +10,7 @@ Map paragraph coordinates to grapheme boundaries, recording both caret positions
 
 ## 3. Keep system text entry in sync
 
-Use a focused browser editing host for composition, clipboard, and mobile keyboard input while Pigment paints the selection and composing range from paragraph geometry. Keep the host’s caret aligned through zoom and scrolling so an input method can place its candidate window at the current word.
+Use a focused browser editing host for composition, clipboard, and mobile keyboard input while GPUI paints the selection and composing range from paragraph geometry. Keep the host’s caret aligned through zoom and scrolling so an input method can place its candidate window at the current word.
 
 ## 4. Compose rich text and inline objects
 

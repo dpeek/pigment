@@ -38,6 +38,7 @@ import {
   scrollToReveal,
 } from "../ui/scroll-container";
 import { renderScrollbar } from "../ui/scroll-view";
+import { createBoardDetails } from "./board-details.ts";
 import { createPaintControls } from "./paint-controls";
 import { createIconSelector } from "./icon-selector";
 import {
@@ -138,6 +139,7 @@ export function createPropertiesInspector(
   surface: HTMLElement,
   actions: Pick<
     EditorActions,
+    | "boardDetails"
     | "beginPropertyEdit"
     | "previewPropertyEdit"
     | "endPropertyEdit"
@@ -468,6 +470,16 @@ export function createPropertiesInspector(
     },
   );
 
+  const details =
+    actions.boardDetails &&
+    createBoardDetails(
+      accordion.content,
+      actions.boardDetails,
+      reveal,
+      handleWheel,
+      events.signal,
+    );
+
   let currentLayout: ReturnType<typeof layoutPropertiesPanel>;
   function getLayout() {
     return layoutPropertiesPanel(
@@ -481,6 +493,7 @@ export function createPropertiesInspector(
       {
         enabled: node?.type === "frame" && !!node.layout,
         childFill: isBoxNode(node) && !!parentStack,
+        boardDetails: !!details,
       },
     );
   }
@@ -645,6 +658,12 @@ export function createPropertiesInspector(
       disabled,
       editId,
     );
+    details?.update(
+      target && !("type" in target) ? target : undefined,
+      showContent ? current.details : undefined,
+      current.clip,
+      disabled || paints.popupOpen || !accordion.expanded,
+    );
     return current;
   }
 
@@ -679,6 +698,53 @@ export function createPropertiesInspector(
     },
     { signal: events.signal },
   );
+
+  function handleWheel(event: WheelEvent): boolean {
+    if (selector.handleWheel(event)) return true;
+    const point = pointFromEvent(event);
+    if (
+      !target ||
+      (!editorPanelHit(currentLayout, point) && !paints.hitPopup(point))
+    )
+      return false;
+    event.preventDefault();
+    if (
+      !accordion.expanded ||
+      paints.hitPopup(point) ||
+      disabled ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return true;
+    paints.closePicker(true);
+    selector.close();
+    const { scroll } = getLayout();
+    const delta =
+      event.deltaY *
+      (event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 40
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? scroll.viewport.height
+          : 1);
+    const nextOffset = clampScrollOffset(
+      offset + delta,
+      scroll.contentHeight,
+      scroll.viewport.height,
+    );
+    if (nextOffset !== offset) {
+      // Finish the native draft before clipping can hide its field. Blur commits
+      // valid text and restores invalid text through the existing input logic.
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active.matches(".gpu-number-input, .gpu-text-field")
+      )
+        active.blur();
+    }
+    offset = nextOffset;
+    refresh();
+    return true;
+  }
 
   return {
     setGradientTransform: paints.setGradientTransform,
@@ -844,52 +910,7 @@ export function createPropertiesInspector(
       }
       return inside;
     },
-    handleWheel(event: WheelEvent): boolean {
-      if (selector.handleWheel(event)) return true;
-      const point = pointFromEvent(event);
-      if (
-        !target ||
-        (!editorPanelHit(currentLayout, point) && !paints.hitPopup(point))
-      )
-        return false;
-      event.preventDefault();
-      if (
-        !accordion.expanded ||
-        paints.hitPopup(point) ||
-        disabled ||
-        event.ctrlKey ||
-        event.metaKey
-      )
-        return true;
-      paints.closePicker(true);
-      selector.close();
-      const { scroll } = getLayout();
-      const delta =
-        event.deltaY *
-        (event.deltaMode === WheelEvent.DOM_DELTA_LINE
-          ? 40
-          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? scroll.viewport.height
-            : 1);
-      const nextOffset = clampScrollOffset(
-        offset + delta,
-        scroll.contentHeight,
-        scroll.viewport.height,
-      );
-      if (nextOffset !== offset) {
-        // Finish the native draft before clipping can hide its field. Blur commits
-        // valid text and restores invalid text through the existing input logic.
-        const active = document.activeElement;
-        if (
-          active instanceof HTMLInputElement &&
-          active.classList.contains("gpu-number-input")
-        )
-          active.blur();
-      }
-      offset = nextOffset;
-      refresh();
-      return true;
-    },
+    handleWheel,
     get overlay(): UiOverlay {
       if (!target) return { rectangles: [], labels: [], icons: [] };
       const current = currentLayout;
@@ -976,6 +997,7 @@ export function createPropertiesInspector(
         ...choices,
         scrollbar,
         ...uiLayers(paints.overlay),
+        ...(details?.layers ?? []),
       ];
       if (accordion.expanded && accordion.expansion === 1)
         return { ...panel, layers: body };
@@ -993,6 +1015,7 @@ export function createPropertiesInspector(
       releasePress();
       iconSelector.destroy();
       fontSelector.destroy();
+      details?.destroy();
       paints.destroy();
       flow.destroy();
       align.destroy();

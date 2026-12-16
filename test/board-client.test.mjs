@@ -47,8 +47,8 @@ function installGlobal(t, key, value) {
 }
 
 test("a view session ignores queued edits and catches up after a reconnect", async (t) => {
-  const origin = "https://pigment.test";
-  const pathname = "/pigment/b/board/view-token";
+  const origin = "https://gpui.test";
+  const pathname = "/b/board/view-token";
   installGlobal(t, "location", new URL(pathname, origin));
   const pending = JSON.stringify([
     { requestId: "old-edit", operations: [{ op: "delete", id: "shape" }] },
@@ -109,7 +109,7 @@ test("a view session ignores queued edits and catches up after a reconnect", asy
     controller.signal,
   );
   assert.equal(subscription, undefined);
-  assert.equal(transport.url, "wss://pigment.test" + syncUrl);
+  assert.equal(transport.url, "wss://gpui.test" + syncUrl);
   assert.deepEqual(statuses, ["Connecting…"]);
 
   latest = { scene, revision: 2 };
@@ -139,14 +139,14 @@ test("a view session ignores queued edits and catches up after a reconnect", asy
 });
 
 test("requesting a view link uses the edit capability and returns an absolute same-origin URL", async (t) => {
-  const origin = "https://pigment.test";
-  installGlobal(t, "location", new URL("/pigment/b/board/edit-token", origin));
+  const origin = "https://gpui.test";
+  installGlobal(t, "location", new URL("/b/board/edit-token", origin));
   const board = {
     access: "edit",
-    viewLinkUrl: "/pigment/b/board/edit-token/view-link",
+    viewLinkUrl: "/b/board/edit-token/view-link",
   };
   const requests = [];
-  let url = "/pigment/b/board/view-token";
+  let url = "/b/board/view-token";
   installGlobal(t, "fetch", async (endpoint, options) => {
     requests.push([endpoint, options.method]);
     return Response.json({ url });
@@ -158,10 +158,10 @@ test("requesting a view link uses the edit capability and returns an absolute sa
 });
 
 test("duplicating from Home uses the selected link and only opens a same-origin copy", async (t) => {
-  const origin = "https://pigment.test";
-  installGlobal(t, "location", new URL("/pigment/?home", origin));
-  const source = "/pigment/b/board/view-token";
-  const copy = "/pigment/b/copy/edit-token";
+  const origin = "https://gpui.test";
+  installGlobal(t, "location", new URL("/?home", origin));
+  const source = "/b/board/view-token";
+  const copy = "/b/copy/edit-token";
   let result = Response.json({ url: copy }, { status: 201 });
   installGlobal(t, "fetch", async (endpoint, options) => {
     assert.equal(endpoint, origin + source + "/duplicate");
@@ -176,8 +176,8 @@ test("duplicating from Home uses the selected link and only opens a same-origin 
 });
 
 test("New artboard creates a board and carries only the remaining options into its URL", async (t) => {
-  const location = new URL("https://pigment.test/pigment/?new&paths=slug");
-  const url = "/pigment/b/board/edit-token";
+  const location = new URL("https://gpui.test/?new&paths=slug");
+  const url = "/b/board/edit-token";
   const scene = emptyBoardScene();
   const snapshot = {
     access: "edit",
@@ -204,18 +204,14 @@ test("New artboard creates a board and carries only the remaining options into i
   assert.equal(rootPage(), undefined);
   assert.equal(location.pathname + location.search, `${url}?paths=slug`);
   assert.deepEqual(requests, [
-    ["/pigment/api/boards", "POST"],
+    ["/api/boards", "POST"],
     [`${url}?view=scene`, "GET"],
   ]);
 });
 
 test("Home can detect a board's unfinished saves after navigation", async (t) => {
   const storage = new Map();
-  installGlobal(
-    t,
-    "location",
-    new URL("https://pigment.test/pigment/b/board/edit-token"),
-  );
+  installGlobal(t, "location", new URL("https://gpui.test/b/board/edit-token"));
   installGlobal(t, "sessionStorage", {
     getItem: (key) => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value),
@@ -248,17 +244,23 @@ test("Home can detect a board's unfinished saves after navigation", async (t) =>
       node: { id: "shape", type: "rect", name: "Shape" },
     },
   ]);
-  location.pathname = "/pigment/";
+  location.pathname = "/";
   assert.equal(hasQueuedEdits("board"), true);
   assert.equal(hasQueuedEdits("another"), false);
+  const saving = session.saving;
+  assert.ok(saving);
+  assert.equal(session.savedSnapshot, undefined);
   response.resolve(Response.json({ scene, revision: 1 }));
+  await saving;
+  assert.equal(session.savedSnapshot.revision, 1);
+  assert.equal(session.saving, undefined);
   await saved.promise;
   controller.abort();
   assert.equal(hasQueuedEdits("board"), false);
 });
 
 test("the landing page and existing Home bookmarks show the gallery without creating a board", async (t) => {
-  const location = new URL("https://pigment.test/pigment/");
+  const location = new URL("https://gpui.test/");
   installGlobal(t, "location", location);
   installGlobal(t, "fetch", () => assert.fail("Unexpected board request"));
   for (const query of ["", "?home", "?paths=slug", "?ref=example"]) {
@@ -269,7 +271,7 @@ test("the landing page and existing Home bookmarks show the gallery without crea
 });
 
 test("demo and playground links bypass the gallery without creating a board", async (t) => {
-  const location = new URL("https://pigment.test/pigment/");
+  const location = new URL("https://gpui.test/");
   installGlobal(t, "location", location);
   installGlobal(t, "fetch", () => assert.fail("Unexpected board request"));
   for (const route of [
@@ -278,14 +280,14 @@ test("demo and playground links bypass the gallery without creating a board", as
     "#icons",
     "#components/button",
   ]) {
-    location.href = "https://pigment.test/pigment/" + route;
+    location.href = "https://gpui.test/" + route;
     assert.equal(rootPage(), undefined);
     assert.equal(await openBoard(), undefined);
   }
 });
 
 test("a gallery link must point to a matching published snapshot", async (t) => {
-  const location = new URL("https://pigment.test/pigment/gallery/link/extra");
+  const location = new URL("https://gpui.test/gallery/link/extra");
   installGlobal(t, "location", location);
   const requests = [];
   installGlobal(t, "fetch", async (url, options) => {
@@ -299,13 +301,13 @@ test("a gallery link must point to a matching published snapshot", async (t) => 
   });
   await assert.rejects(openBoard(), /unavailable/);
   assert.deepEqual(requests, []);
-  location.pathname = "/pigment/gallery/" + crypto.randomUUID();
+  location.pathname = "/gallery/" + crypto.randomUUID();
   await assert.rejects(openBoard(), /unavailable/);
   assert.deepEqual(requests, [[location.pathname + "?view=scene", "GET"]]);
 });
 
 test("opening the moderation queue never allocates a new artboard", async (t) => {
-  installGlobal(t, "location", new URL("https://pigment.test/pigment/?review"));
+  installGlobal(t, "location", new URL("https://gpui.test/?review"));
   installGlobal(t, "fetch", () => assert.fail("Unexpected board creation"));
   assert.equal(rootPage(), "review");
   assert.equal(await openBoard(), undefined);
@@ -319,11 +321,11 @@ for (const [kind, id] of [
     const community = {
       id,
       title: "Daybreak",
-      author: "Sky",
+      creator: { id: crypto.randomUUID(), username: "sky" },
       description: "A morning study",
     };
-    const path = "/pigment/gallery/" + id;
-    installGlobal(t, "location", new URL(path, "https://pigment.test"));
+    const path = "/gallery/" + id;
+    installGlobal(t, "location", new URL(path, "https://gpui.test"));
     installGlobal(t, "fetch", async (url, options) => {
       assert.equal(url, path + "?view=scene");
       assert.equal(options.method ?? "GET", "GET");

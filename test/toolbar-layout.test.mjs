@@ -1016,27 +1016,33 @@ test("tooltip sizing uses the fractional widths of its action and shortcut on a 
   );
 });
 
-test("New artboard follows Home and stays clear of zoom in the editor and live viewer", () => {
-  for (const editable of [false, true]) {
+test("board actions stay clear of zoom and only gallery viewers have Remix", () => {
+  for (const [mode, actions] of [
+    ["view", ["home", "new", "duplicate", "forget"]],
+    ["edit", ["home", "new", "duplicate", "view", "edit", "agent", "forget"]],
+    ["gallery", ["home", "new", "remix"]],
+  ]) {
     for (const width of [280, 316, 320, 350, 375, 1280]) {
-      const { toolbar } = layoutBoardToolbar(width, 640, editable);
+      const { toolbar } = layoutBoardToolbar(width, 640, mode);
       assert.deepEqual(
         toolbar.buttons.map((button) => button.action),
-        editable ? ["home", "new", "view", "edit", "agent"] : ["home", "new"],
+        actions,
       );
       const zoom = layoutZoomToolbar(width, 640).panel;
       const { panel } = toolbar;
       assert.ok(
         panel.x + panel.width <= zoom.x || panel.y + panel.height <= zoom.y,
       );
-      const button = toolbar.buttons[1];
-      assert.equal(
-        pickActionToolbarButton(toolbar, {
-          x: button.x + button.width / 2,
-          y: button.y + button.height / 2,
-        })?.action,
-        "new",
-      );
+      for (const button of toolbar.buttons) {
+        assert.equal(button.width, toolbar.buttons[0].width);
+        assert.equal(
+          pickActionToolbarButton(toolbar, {
+            x: button.x + button.width / 2,
+            y: button.y + button.height / 2,
+          })?.action,
+          button.action,
+        );
+      }
     }
   }
 });

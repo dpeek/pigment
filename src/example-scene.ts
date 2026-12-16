@@ -125,7 +125,7 @@ const centered = (
   ]);
 
 const paper = 0xf9f6ec;
-const artist = "pigment";
+const artist = "GPUI";
 const coverFill = { type: "image", assetId: AFTERGLOW_COVER_ID } as const;
 const coverHeight = width;
 const pageFill = gradient(0x101314, 0x212326, 0, height);

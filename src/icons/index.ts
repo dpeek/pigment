@@ -36,6 +36,7 @@ import {
 } from "./paint-modes";
 import { blurGraphic } from "./blur";
 import { checkGraphic } from "./check";
+import { clockGraphic } from "./clock";
 import { squareCheckGraphic } from "./square-check";
 import { squareLetterIGraphic } from "./square-letter-i";
 import { chevronDownGraphic } from "./chevron-down";
@@ -88,6 +89,8 @@ import { eyeGraphic } from "./eye";
 import { botGraphic } from "./bot";
 import { userRoundPenGraphic } from "./user-round-pen";
 import { userSearchGraphic } from "./user-search";
+import { bookmarkMinusGraphic } from "./bookmark-minus";
+import { shuffleGraphic } from "./shuffle";
 import { isValidVectorGraphic } from "../core/path";
 import type { VectorGraphic } from "../core/path";
 import type { IconSource } from "./types";
@@ -133,6 +136,7 @@ const sources = {
   "stretch-horizontal": path(stretchHorizontalGraphic),
   "stretch-vertical": path(stretchVerticalGraphic),
   check: path(checkGraphic),
+  clock: path(clockGraphic),
   minus: path(minusGraphic),
   plus: path(plusGraphic),
   back: path(backGraphic),
@@ -181,6 +185,8 @@ const sources = {
   bot: path(botGraphic),
   "user-round-pen": path(userRoundPenGraphic),
   "user-search": path(userSearchGraphic),
+  shuffle: path(shuffleGraphic),
+  "bookmark-minus": path(bookmarkMinusGraphic),
 };
 
 export const iconCatalog: Readonly<typeof sources> = sources;

@@ -7,12 +7,21 @@ import {
   applyBoardOperations,
   type BoardOperation,
 } from "./document.ts";
-import { galleryId, galleryPath, type CommunityItem } from "./community.ts";
+import {
+  galleryId,
+  galleryPath,
+  type CommunityItem,
+  type Profile,
+} from "./community.ts";
 import { decodeBoardScene, type BoardScene } from "./scene.ts";
 import { readBoardStore, type BoardSnapshot } from "./store.ts";
 import type { Scene } from "../scene.ts";
 
-type BoardResources = BoardSnapshot & { assetsUrl: string };
+type BoardResources = BoardSnapshot & {
+  assetsUrl: string;
+  creatorId?: string;
+  creator?: Profile;
+};
 export type EditableBoard = BoardResources & {
   access: "edit";
   syncUrl: string;
@@ -102,8 +111,18 @@ export async function openBoard(): Promise<Board | GalleryView | undefined> {
   ) {
     throw new Error("The artboard returned an invalid image endpoint.");
   }
+  const attribution = {
+    ...(typeof board.creatorId === "string" && { creatorId: board.creatorId }),
+    ...(board.creator && { creator: board.creator as Profile }),
+  };
   if (access === "view")
-    return { access, ...decodeSnapshot(board), assetsUrl, syncUrl };
+    return {
+      access,
+      ...attribution,
+      ...decodeSnapshot(board),
+      assetsUrl,
+      syncUrl,
+    };
   if (
     access === "edit" &&
     typeof operationsUrl === "string" &&
@@ -111,6 +130,7 @@ export async function openBoard(): Promise<Board | GalleryView | undefined> {
   ) {
     return {
       access,
+      ...attribution,
       ...decodeSnapshot(board),
       assetsUrl,
       syncUrl,
@@ -263,7 +283,7 @@ export function connectBoard(
   } catch {
     /* Storage can be unavailable. */
   }
-  let sending = false;
+  let sending: Promise<void> | undefined;
   let connection: ConnectionState = "connecting";
   let rejection = "";
   let retry: number | undefined;
@@ -292,9 +312,14 @@ export function connectBoard(
     confirmed = next;
     if (!pending.length) publish(confirmed.scene);
   }
-  async function flush(): Promise<void> {
+  function flush() {
     if (sending || signal.aborted || !pending.length) return;
-    sending = true;
+    sending = sendPending().finally(() => {
+      sending = undefined;
+      if (!signal.aborted) updateStatus();
+    });
+  }
+  async function sendPending(): Promise<void> {
     window.clearTimeout(retry);
     retry = undefined;
     updateStatus();
@@ -338,9 +363,6 @@ export function connectBoard(
         retry = window.setTimeout(() => void flush(), retryDelay);
         retryDelay = Math.min(retryDelay * 2, 10000);
       }
-    } finally {
-      sending = false;
-      if (!signal.aborted) updateStatus();
     }
   }
 
@@ -371,6 +393,10 @@ export function connectBoard(
     once: true,
   });
   return {
+    // A field blur can start a save during the click that opens submission.
+    get saving() {
+      return sending;
+    },
     get savedSnapshot() {
       return pending.length ? undefined : confirmed;
     },

@@ -89,3 +89,40 @@ test("layer identities, ordering and authored strings survive sync and storage",
     revision: 4,
   });
 });
+
+test("board details sync independently and can be cleared without affecting the artwork", () => {
+  const store = createMergeableStore();
+  const change = (scene, values) =>
+    applyBoardOperations(scene, [{ op: "set", id: null, values }]);
+  const original = emptyBoardScene();
+  const details = {
+    title: ":Sunset",
+    description: "First line\nSecond line",
+  };
+  const scene = change(original, details);
+  writeBoardStore(store, scene, 1);
+  expect(readBoardStore(store)).toEqual({
+    scene: { ...original, ...details },
+    revision: 1,
+  });
+  store.setValue("author", ":old");
+  expect(readBoardStore(store).scene.author).toBeUndefined();
+  writeBoardStore(store, change(scene, { description: null }), 2);
+  expect(store.getValue("author")).toBeUndefined();
+  expect(readBoardStore(store).scene).toEqual({
+    ...original,
+    title: details.title,
+  });
+  writeBoardStore(store, original, 3);
+  expect(readBoardStore(store).scene).toEqual(original);
+  for (const values of [
+    { title: "x".repeat(101) },
+    { author: "Fake" },
+    { creator: { id: "gpui" } },
+    { description: "x".repeat(301) },
+    { title: "a\nb" },
+    { author: "a\tb" },
+    { description: "a\x00b" },
+  ])
+    expect(() => change(original, values)).toThrow();
+});

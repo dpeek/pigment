@@ -11,7 +11,9 @@ export function appPath(url: URL) {
 }
 
 function redirectToApp(url: URL, path: string) {
-  const target = new URL("https://" + appHost);
+  const target = new URL(
+    url.hostname === legacyHost ? "https://" + appHost : url.origin,
+  );
   target.pathname = path || "/";
   target.search = url.search;
   return new Response(null, {
@@ -41,12 +43,13 @@ async function recentPage(assets: Fetcher, url: URL) {
 }
 
 export function legacyRequest(request: Request, url: URL, assets: Fetcher) {
-  if (url.hostname !== legacyHost) return;
   // The route also matches unrelated paths like /pigmentation.
   if (url.pathname !== legacyPath && !url.pathname.startsWith(legacyPath + "/"))
-    return fetch(request);
-  if (request.method !== "GET" && request.method !== "HEAD") return;
+    return url.hostname === legacyHost ? fetch(request) : undefined;
   const path = url.pathname.slice(legacyPath.length);
+  // Old development links stay on their own origin, including private board links.
+  if (url.hostname !== legacyHost) return redirectToApp(url, path);
+  if (request.method !== "GET" && request.method !== "HEAD") return;
   if (path === "/" && url.search === "?recent") return recentPage(assets, url);
   if (/^\/(assets|fonts)\//.test(path)) {
     url.pathname = path;

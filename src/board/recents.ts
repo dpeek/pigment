@@ -1,18 +1,23 @@
-import { basePath } from "../base-path.ts";
+import { basePath, legacyPath } from "../base-path.ts";
+import { isCreatorTag, type PreviewSize, type Profile } from "./community.ts";
 import type { Board } from "./client.ts";
 
 export type RecentBoard = {
   id: string;
   path: string;
   access: Board["access"];
+  creatorId?: string;
   name: string;
-  pinned: boolean;
+  liked: boolean;
+  creator?: Profile;
+  description?: string;
+  preview?: PreviewSize;
   opened: number;
   thumbnail?: string;
 };
 
 export const recentPrefix = "pigment.recent.v1.";
-const maxUnpinned = 24;
+const maxUnliked = 24;
 const uuid =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const boardPath = new RegExp(`^${basePath}/b/(${uuid})/${uuid}$`);
@@ -40,9 +45,14 @@ function decode(id: string, raw: string | null): RecentBoard | undefined {
   if (!raw) return;
   try {
     const item = JSON.parse(raw);
+    if (typeof item?.path !== "string") return;
+    // Normalize old local bookmarks on read, preserving their access and metadata.
+    const path =
+      !basePath && item.path.startsWith(legacyPath + "/b/")
+        ? item.path.slice(legacyPath.length)
+        : item.path;
     if (
-      typeof item?.path !== "string" ||
-      boardPath.exec(item.path)?.[1] !== id ||
+      boardPath.exec(path)?.[1] !== id ||
       (item.access !== "view" && item.access !== "edit") ||
       !Number.isSafeInteger(item.opened) ||
       item.opened < 0 ||
@@ -51,11 +61,29 @@ function decode(id: string, raw: string | null): RecentBoard | undefined {
       return;
     return {
       id,
-      path: item.path,
+      path,
       access: item.access,
+      creatorId:
+        typeof item.creatorId === "string" ? item.creatorId : undefined,
       opened: item.opened,
       name: typeof item.name === "string" ? item.name.trim().slice(0, 100) : "",
-      pinned: item.pinned === true,
+      // Preserve existing bookmarks when upgrading from pins to likes.
+      liked: item.liked === true || item.pinned === true,
+      creator:
+        typeof item.creator?.id === "string" &&
+        isCreatorTag(item.creator.id) &&
+        typeof item.creator.username === "string"
+          ? item.creator
+          : undefined,
+      description:
+        typeof item.description === "string" ? item.description : undefined,
+      preview:
+        Number.isSafeInteger(item.preview?.width) &&
+        item.preview.width > 0 &&
+        Number.isSafeInteger(item.preview?.height) &&
+        item.preview.height > 0
+          ? { width: item.preview.width, height: item.preview.height }
+          : undefined,
       thumbnail:
         typeof item.thumbnail === "string" && validPreview.test(item.thumbnail)
           ? item.thumbnail
@@ -66,7 +94,7 @@ function decode(id: string, raw: string | null): RecentBoard | undefined {
   }
 }
 
-function browserStorage() {
+export function browserStorage() {
   try {
     return window.localStorage;
   } catch {
@@ -122,9 +150,7 @@ export function createRecents(storage = browserStorage()) {
         storage = undefined;
       }
     }
-    return [...memory.values()].sort(
-      (a, b) => Number(b.pinned) - Number(a.pinned) || b.opened - a.opened,
-    );
+    return [...memory.values()].sort((a, b) => b.opened - a.opened);
   }
   function forget(id: string) {
     memory.delete(id);
@@ -136,8 +162,8 @@ export function createRecents(storage = browserStorage()) {
   }
   function trim() {
     for (const item of list()
-      .filter((item) => !item.pinned)
-      .slice(maxUnpinned))
+      .filter((item) => !item.liked)
+      .slice(maxUnliked))
       forget(item.id);
   }
   return {
@@ -156,8 +182,12 @@ export function createRecents(storage = browserStorage()) {
         id,
         path: keepEdit ? existing.path : path,
         access: keepEdit ? "edit" : access,
+        creatorId: existing?.creatorId,
         opened: Date.now(),
-        pinned: existing?.pinned ?? false,
+        liked: existing?.liked ?? false,
+        creator: existing?.creator,
+        description: existing?.description,
+        preview: existing?.preview,
         name: existing?.name ?? "",
         thumbnail: existing?.thumbnail,
       };
@@ -167,7 +197,18 @@ export function createRecents(storage = browserStorage()) {
     },
     update(
       id: string,
-      change: Partial<Pick<RecentBoard, "name" | "pinned" | "thumbnail">>,
+      change: Partial<
+        Pick<
+          RecentBoard,
+          | "name"
+          | "liked"
+          | "thumbnail"
+          | "preview"
+          | "creator"
+          | "description"
+          | "creatorId"
+        >
+      >,
     ) {
       const item = read(id);
       // A pending image or another tab must never undo Forget.
@@ -175,7 +216,7 @@ export function createRecents(storage = browserStorage()) {
       const next = { ...item, ...change };
       next.name = next.name.trim().slice(0, 100);
       write(next);
-      if (change.pinned === false) trim();
+      if (change.liked === false) trim();
     },
     clear() {
       for (const item of list()) forget(item.id);

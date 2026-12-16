@@ -41,11 +41,7 @@ export function createBoardViewer(
   initialScene: Scene,
   invalidate: () => void,
   signal: AbortSignal,
-  {
-    initialCamera,
-    motion,
-    fitInset = 0,
-  }: { initialCamera?: Camera; motion?: Motion; fitInset?: number } = {},
+  { initialCamera, motion }: { initialCamera?: Camera; motion?: Motion } = {},
 ) {
   let source = initialScene;
   let scene = layoutBoardScene(source);
@@ -57,16 +53,9 @@ export function createBoardViewer(
 
   function fittedCamera(): Camera {
     if (!bounds) return { ...DEFAULT_CAMERA };
-    const inset = Math.min(fitInset, canvas.clientHeight / 4);
-    const fitted = initialSceneCamera(
-      bounds,
-      canvas.clientWidth,
-      canvas.clientHeight - 2 * inset,
-      {
-        allowZoomOutToFit: true,
-      },
-    );
-    return { ...fitted, y: fitted.y + inset };
+    return initialSceneCamera(bounds, canvas.clientWidth, canvas.clientHeight, {
+      allowZoomOutToFit: true,
+    });
   }
   function minimumZoom(): number {
     // Large boards fit below the usual 10%. Also keep the reader's current view

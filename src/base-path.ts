@@ -2,10 +2,6 @@ export const legacyPath = "/pigment";
 export const legacyHost = "dpeek.com";
 export const appHost = "gpui.app";
 
-// Vite builds for the domain root. The old site's Recent list and the
-// development runner both use paths stored under the original mount.
+// Only the old site's Recent recovery page still runs under a subpath.
 export const basePath =
-  import.meta.env?.BASE_URL === "/" &&
-  globalThis.location?.hostname !== legacyHost
-    ? ""
-    : legacyPath;
+  globalThis.location?.hostname === legacyHost ? legacyPath : "";

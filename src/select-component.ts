@@ -40,7 +40,7 @@ export function validateSelectComponentProps(
       (icon !== undefined && !isIconId(icon))
     ) {
       throw new Error(
-        "Each option needs a valid label, value, and optional Pigment icon.",
+        "Each option needs a valid label, value, and optional GPUI icon.",
       );
     }
     if (values.has(value)) throw new Error("Option values must be unique.");

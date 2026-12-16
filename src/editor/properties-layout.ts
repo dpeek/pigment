@@ -152,14 +152,18 @@ function paintSection(
 }
 
 type PropertiesType = SceneNode["type"] | "canvas";
-type StackControls = { enabled?: boolean; childFill?: boolean };
+type PropertyControls = {
+  enabled?: boolean;
+  childFill?: boolean;
+  boardDetails?: boolean;
+};
 
 function propertiesContent(
   type: PropertiesType,
-  stack: StackControls,
+  stack: PropertyControls,
 ): LayoutNode {
-  if (type === "canvas")
-    return column(
+  if (type === "canvas") {
+    const fill = column(
       [
         row([box("background-title", { width: "fill", height: 20 })], {
           width: "fill",
@@ -169,6 +173,35 @@ function propertiesContent(
       ],
       { id: "appearance", width: "fill" },
     );
+    if (!stack.boardDetails) return fill;
+    return column(
+      [
+        fill,
+        ...["title", "description"].map((field) =>
+          column(
+            [
+              box(field + "-label", { width: "fill", height: 24 }),
+              box(field, {
+                width: "fill",
+                height: field === "description" ? 72 : FIELD_HEIGHT,
+              }),
+            ],
+            { width: "fill" },
+          ),
+        ),
+        column(
+          [
+            box("tags-label", { width: "fill", height: 24 }),
+            fieldBox("creator"),
+            box("tag-gap", { width: "fill", height: 4 }),
+            fieldBox("tags"),
+          ],
+          { width: "fill" },
+        ),
+      ],
+      { width: "fill", gap: GAP },
+    );
+  }
   if (type === "component")
     return column(
       [geometry(type), box("appearance", { width: "fill", height: 0 })],
@@ -263,7 +296,7 @@ export function layoutPropertiesPanel(
   expanded = true,
   expansion = Number(expanded),
   bounds: EditorSidebarBounds = layoutToolbar(viewportWidth, viewportHeight),
-  stack: StackControls = {},
+  stack: PropertyControls = {},
 ) {
   const tree =
     expanded || expansion > 0 ? propertiesContent(type, stack) : undefined;
@@ -288,6 +321,7 @@ export function layoutPropertiesPanel(
       header,
       popover,
       fields: [],
+      details: undefined,
       sizing: [],
       stackSizing: [],
       flow: undefined,
@@ -345,6 +379,19 @@ export function layoutPropertiesPanel(
     type === "text" ? findLayout(content, "font-selector").bounds : undefined;
   const fields =
     type === "canvas" ? [] : propertyFields(content, type, stack.enabled);
+  const detail = (id: string) => ({
+    label: findLayout(content, id + "-label").bounds,
+    input: findLayout(content, id).bounds,
+  });
+  const details =
+    type === "canvas" && stack.boardDetails
+      ? {
+          title: detail("title"),
+          description: detail("description"),
+          tags: detail("tags"),
+          creator: findLayout(content, "creator").bounds,
+        }
+      : undefined;
   const flow =
     type === "frame" ? findLayout(content, "layout-flow").bounds : undefined;
   const align =
@@ -368,6 +415,7 @@ export function layoutPropertiesPanel(
     header,
     popover,
     fields,
+    details,
     sizing,
     stackSizing,
     flow,

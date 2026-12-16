@@ -3,13 +3,40 @@ import { basePath } from "../base-path.ts";
 export const galleryApi = basePath + "/api/gallery";
 export const galleryPath = basePath + "/gallery/";
 export const reviewApi = basePath + "/api/review";
+export const publicTag = "public";
+export const publicTagApi = basePath + "/api/tags/" + publicTag;
+export type TagInfo = {
+  name: typeof publicTag;
+  owned: boolean;
+  claimed: boolean;
+  pending?: number;
+};
 // A single path segment covers generated UUIDs and existing gallery slugs.
 export const galleryId = "[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?";
-export const submissionLimits = { title: 100, author: 64, description: 300 };
+export const submissionLimits = { title: 100, description: 300 };
 
-export type Submission = { title: string; author: string; description: string };
-export type CommunityItem = Submission & { id: string };
-export type CommunityPage = { items: CommunityItem[]; next: number | null };
+export type Submission = { title: string; description: string };
+export type PreviewSize = { width: number; height: number };
+export type Profile = { id: string; username: string };
+export const systemProfile: Profile = { id: "gpui", username: "gpui" };
+export function isCreatorTag(tag: string) {
+  return (
+    tag === systemProfile.id ||
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
+      tag,
+    )
+  );
+}
+export function profilePath(profile: Profile) {
+  return basePath + "/?tags=" + encodeURIComponent(profile.id);
+}
+export type CommunityItem = Submission & { id: string; creator: Profile };
+export type CommunityPage = {
+  creators?: Profile[];
+  pending?: number;
+  items: (CommunityItem & { preview?: PreviewSize })[];
+  next: number | null;
+};
 export type SubmissionState = "pending" | "published" | "rejected";
 export type SubmissionStatus = {
   revision: number;
@@ -19,24 +46,21 @@ export type SubmissionStatus = {
 
 export function submissionFields(input: unknown): Submission | undefined {
   if (!input || typeof input !== "object") return;
-  const { title, author = "", description = "" } = input as Partial<Submission>;
+  const { title, description = "" } = input as Partial<Submission>;
   if (
     typeof title !== "string" ||
     !title.trim() ||
-    typeof author !== "string" ||
     typeof description !== "string"
   )
     return;
   if (
     title.length > submissionLimits.title ||
-    author.length > submissionLimits.author ||
     description.length > submissionLimits.description ||
-    /\p{Cc}/u.test(title + author + description.replace(/[\n\r]/g, ""))
+    /\p{Cc}/u.test(title + description.replace(/[\n\r]/g, ""))
   )
     return;
   return {
     title: title.trim(),
-    author: author.trim(),
     description: description.trim(),
   };
 }

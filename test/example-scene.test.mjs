@@ -168,7 +168,7 @@ test("the full-bleed cover fades below the title, artist and centered Play butto
   assert.equal(shade.node.fill.colors[1].a, 1);
   for (const [id, content] of [
     ["album-title", "afterglow"],
-    ["album-artist", "pigment"],
+    ["album-artist", "gpui"],
   ]) {
     const label = entries.find(({ node }) => node.id === id);
     assert.ok(
@@ -204,7 +204,7 @@ test("the full-bleed cover fades below the title, artist and centered Play butto
     worldBounds("album-title").y < worldBounds("album-artist").y &&
       worldBounds("album-artist").y < button.y,
   );
-  assert.equal(findNode(scene, "playback-artist").text, "pigment");
+  assert.equal(findNode(scene, "playback-artist").text, "GPUI");
   assert.ok(!findNode(scene, "album-edition"));
   assert.ok(
     resolveScene(scene).every(

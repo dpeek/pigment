@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Explore the Pigment gallery, remix artwork, and create shared artboards."
+      content="Explore the GPUI gallery, remix artwork, and create shared artboards."
     />
     <link
       rel="preload"
@@ -15,7 +15,24 @@
       crossorigin
     />
     <link rel="stylesheet" href="/fonts/pigment-fonts.css" />
-    <title>Pigment</title>
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="/src/assets/gpui-32.png"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      sizes="any"
+      href="/src/assets/gpui.svg"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="/src/assets/gpui-180.png"
+    />
+    <title>GPUI</title>
   </head>
   <body>
     <canvas id="canvas" aria-label="WebGPU canvas"></canvas>
@@ -26,6 +43,12 @@
           <button type="button" id="new-artboard" hidden disabled>
             New artboard
           </button>
+          <button type="button" id="remix-artboard" hidden disabled>
+            Remix
+          </button>
+          <button type="button" id="duplicate-artboard" hidden disabled>
+            Duplicate artboard
+          </button>
           <button type="button" id="copy-view-link" hidden disabled>
             Copy share link
           </button>
@@ -35,7 +58,11 @@
           <button type="button" id="copy-agent-instructions" hidden disabled>
             Copy agent instructions
           </button>
+          <button type="button" id="forget-artboard" hidden disabled>
+            Forget artboard
+          </button>
         </div>
+        <output id="board-notice" role="status" hidden></output>
         <div id="share-fallback" role="group" aria-label="Copy manually" hidden>
           <span id="share-message"></span>
           <textarea
@@ -67,38 +94,29 @@
     </div>
     <main id="artboards" aria-labelledby="artboards-heading" hidden>
       <header>
-        <h1 id="artboards-heading">Pigment Gallery</h1>
-        <a class="new-artboard" href="%BASE_URL%?new"
-          ><span aria-hidden="true">+</span>New artboard</a
-        >
+        <h1 id="artboards-heading">
+          <span class="visually-hidden">GPUI</span>
+        </h1>
+        <div
+          class="gallery-tags"
+          role="group"
+          aria-label="Filter gallery"
+        ></div>
+        <a class="new-artboard" href="%BASE_URL%?new">Create</a>
       </header>
       <div class="board-list"></div>
-      <footer>
-        <span class="board-note" role="status"></span>
-        <button type="button" class="clear-boards">Clear history</button>
-      </footer>
+      <footer class="board-note" role="status"></footer>
     </main>
     <dialog id="submission" aria-labelledby="submission-title">
       <form>
-        <h2 id="submission-title">Submit to gallery</h2>
+        <h2 id="submission-title">Public tag</h2>
         <p class="submission-info">
-          A moderator will review a copy of the saved artboard. If published,
+          The tag curator will review a copy of the saved artboard. If approved,
           anyone can view and remix every layer and referenced image, including
           hidden layers and alternate fills. Your edit link and later changes
           stay separate.
         </p>
-        <fieldset hidden>
-          <label>Title<input name="title" required autocomplete="off" /></label>
-          <label
-            >Author (optional)<input name="author" autocomplete="off"
-          /></label>
-          <label
-            >Description (optional)<textarea
-              name="description"
-              rows="3"
-            ></textarea>
-          </label>
-        </fieldset>
+        <p class="submission-details" hidden></p>
         <p role="status"></p>
         <a hidden>Open published artboard</a>
         <footer>

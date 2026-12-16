@@ -267,13 +267,73 @@ test("reader Fit animates all the way back to a board fitted below ten percent",
   assert.deepEqual(viewer.camera, fitted);
 });
 
-test("fitting a published artboard reserves space for the remix bar", (t) => {
-  const { viewer } = setup(t, board(rect("study", 0, 0, 364, 246)), {
-    fitInset: 64,
+test("Fit uses the full viewport behind artboard details", (t) => {
+  const { viewer } = setup(t, {
+    ...board(rect("study", 0, 0, 364, 246)),
+    title: "Study",
   });
-  assertCentered(viewer.camera, 182, 123);
-  near(worldToScreen(viewer.camera, { x: 0, y: 246 }).y, 600 - 64 - 24);
+  near(worldToScreen(viewer.camera, { x: 0, y: 0 }).y, 24);
+  near(worldToScreen(viewer.camera, { x: 0, y: 246 }).y, 600 - 24);
   viewer.zoomIn();
   viewer.fit();
-  near(worldToScreen(viewer.camera, { x: 0, y: 0 }).y, 64 + 24);
+  near(worldToScreen(viewer.camera, { x: 0, y: 0 }).y, 24);
+});
+
+test("gallery caption uses scene glyphs, wraps at phone widths and omits empty descriptions", async (t) => {
+  const { loadGlyphFace } = await import("../src/core/glyph-run.ts");
+  const { setDocumentTextFaces } = await import("../src/text-layout.ts");
+  const { layoutGalleryCaption } =
+    await import("../src/board/gallery-caption.ts");
+  const { drawGlyphLabels, createLabelShaper } =
+    await import("../src/ui/glyph-labels.ts");
+  const { setUiLabelShaper } = await import("../src/ui/text.ts");
+  const faces = {
+    "katagami-sans": await loadGlyphFace(
+      await Bun.file("public/fonts/pigment-sans-latin.woff2").arrayBuffer(),
+    ),
+  };
+  setDocumentTextFaces(faces);
+  setUiLabelShaper(createLabelShaper(faces));
+  t.after(() => {
+    setDocumentTextFaces(undefined);
+    setUiLabelShaper(undefined);
+  });
+  const item = {
+    title: "Blue hour",
+    creator: { id: "gpui", username: "gpui" },
+    description: "",
+  };
+  const empty = layoutGalleryCaption(item, 320, 568);
+  assert.deepEqual(
+    empty.labels.map(({ text }) => text),
+    ["Blue hour", "gpui"],
+  );
+  const description = "A gradient study with contracting clouds of warm light. "
+    .repeat(5)
+    .trim();
+  const full = layoutGalleryCaption({ ...item, description }, 320, 568);
+  assert.equal(full.labels[2].text, description);
+  assert.ok(full.contentHeight > empty.contentHeight);
+  assert.ok(full.panel.x + full.panel.width <= 320);
+  assert.ok(full.labels.every((label) => label.glyphRun));
+  const [drawing] = drawGlyphLabels([
+    { rectangles: [], icons: [], labels: full.labels },
+  ]);
+  assert.equal(drawing.labels.length, 0);
+  assert.ok(drawing.icons.length > 0);
+  const small = layoutGalleryCaption({ ...item, description }, 280, 360);
+  assert.ok(small.contentHeight > small.panel.height);
+  assert.ok(small.panel.y >= 180);
+  assert.equal(small.panel.y + small.panel.height, 360 - 16);
+  assert.equal(full.panel.x, 16);
+  assert.equal(full.fade.fill.type, "radial-gradient");
+  assert.equal(full.fade.fill.stops.at(-1).color.a, 0);
+  assert.ok(full.fade.fill.stops[0].color.a < 1);
+  const desktop = layoutGalleryCaption({ ...item, description }, 1280, 800);
+  const [title, author, body] = desktop.labels;
+  assert.ok(title.y < author.y && author.y < body.y);
+  assert.equal(title.x, author.x);
+  assert.equal(title.x, body.x);
+  assert.ok(title.glyphRun.capHeight > body.glyphRun.capHeight);
+  assert.equal(desktop.panel.y + desktop.panel.height, 800 - 32);
 });

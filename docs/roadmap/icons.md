@@ -18,7 +18,7 @@ Give groups of paths named paint slots such as foreground, accent, and badge. Ca
 
 ## 5. Exchange editable vector artwork
 
-Import SVG paths, basic shapes, transforms, and fill rules into Pigment’s existing vector commands, and flag artwork the importer cannot represent. Export the edited contours and check the round trip with a symbol that has both an open stroke and a cutout.
+Import SVG paths, basic shapes, transforms, and fill rules into GPUI’s existing vector commands, and flag artwork the importer cannot represent. Export the edited contours and check the round trip with a symbol that has both an open stroke and a cutout.
 
 ## 6. Animate a symbol changing meaning
 

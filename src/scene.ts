@@ -217,6 +217,9 @@ export function frameHugDimension(
 }
 
 export type Scene = {
+  /** Shared artboard details, separate from the artwork and its exported pixels. */
+  title?: string;
+  description?: string;
   /** Drawn as a viewport-sized rectangle before the children. */
   background: Paint;
   /** Last inactive canvas paint, retained when switching paint modes. */

@@ -9,7 +9,7 @@ import { createBoardImages } from "../src/board/image-client.ts";
 
 const id = "a".repeat(64),
   otherId = "b".repeat(64);
-const assetsUrl = "/pigment/b/board/capability/assets";
+const assetsUrl = "/b/board/capability/assets";
 const image = (assetId) => ({ type: "image", assetId });
 const rect = (layerId, paintId) => ({
   id: layerId,

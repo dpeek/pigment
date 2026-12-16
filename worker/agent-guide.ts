@@ -10,7 +10,7 @@ export function agentGuide(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent instructions · Pigment</title>
+  <title>Agent instructions · GPUI</title>
   <style>
     :root { color-scheme: light dark; }
     body { max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem/1.6 system-ui, sans-serif; }

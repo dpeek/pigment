@@ -1,5 +1,6 @@
 import {
   BOARD_IMAGE_TYPES,
+  GALLERY_MAX_EDGE,
   MAX_PREVIEW_BYTES,
   SOCIAL_IMAGE_SIZE,
   MAX_BOARD_IMAGE_BYTES,
@@ -212,8 +213,8 @@ function previewImage(bytes: Uint8Array<ArrayBuffer>) {
   return { type, bytes };
 }
 
-// Check the frame in a browser-encoded JPEG before advertising its dimensions.
-function socialImage(bytes: Uint8Array<ArrayBuffer>) {
+// Read dimensions from the encoded JPEG, never from client-supplied layout metadata.
+function jpegPreview(bytes: Uint8Array<ArrayBuffer>) {
   const image = previewImage(bytes);
   if (image.type === "image/jpeg") {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
@@ -223,25 +224,51 @@ function socialImage(bytes: Uint8Array<ArrayBuffer>) {
       if (size < 2 || offset + size + 2 > bytes.length || marker === 0xda)
         break;
       if (marker === 0xc0 || marker === 0xc2) {
-        if (
-          size >= 11 &&
-          view.getUint16(offset + 5) === SOCIAL_IMAGE_SIZE.height &&
-          view.getUint16(offset + 7) === SOCIAL_IMAGE_SIZE.width
-        )
-          return image;
+        const height = view.getUint16(offset + 5);
+        const width = view.getUint16(offset + 7);
+        if (size >= 11 && width && height)
+          return { image, size: { width, height } };
         break;
       }
       offset += 2 + size;
     }
   }
-  throw new ImageStorageError(415, "Expected a 1200 × 630 JPEG preview.");
+  throw new ImageStorageError(415, "Invalid JPEG preview.");
+}
+
+function socialImage(bytes: Uint8Array<ArrayBuffer>) {
+  const { image, size } = jpegPreview(bytes);
+  if (
+    size.width !== SOCIAL_IMAGE_SIZE.width ||
+    size.height !== SOCIAL_IMAGE_SIZE.height
+  )
+    throw new ImageStorageError(415, "Expected a 1200 × 630 JPEG preview.");
+  return image;
+}
+
+function galleryImage(bytes: Uint8Array<ArrayBuffer>) {
+  const { image, size } = jpegPreview(bytes);
+  if (Math.max(size.width, size.height) > GALLERY_MAX_EDGE)
+    throw new ImageStorageError(
+      415,
+      "Gallery preview dimensions are too large.",
+    );
+  return { thumbnail: image, size };
+}
+
+export async function readGalleryImage(request: Request) {
+  return galleryImage(await readImage(request, MAX_PREVIEW_BYTES));
 }
 
 export async function readSocialImage(request: Request) {
   return socialImage(await readImage(request, MAX_PREVIEW_BYTES));
 }
 
-export async function readPublication(request: Request) {
+export async function readPublication(request: Request): Promise<{
+  thumbnail: PreviewImage;
+  size?: { width: number; height: number };
+  social?: PreviewImage;
+}> {
   const type = request.headers.get("Content-Type") ?? "";
   if (!type.startsWith("multipart/form-data"))
     return {
@@ -253,6 +280,17 @@ export async function readPublication(request: Request) {
     .catch(() => undefined);
   const thumbnail = form?.get("thumbnail");
   const social = form?.get("social");
+  const gallery = form?.get("gallery");
+  if (gallery && typeof gallery !== "string") {
+    if (typeof social === "string")
+      throw new ImageStorageError(415, "Invalid social preview.");
+    return {
+      ...galleryImage(new Uint8Array(await gallery.arrayBuffer())),
+      social: social
+        ? socialImage(new Uint8Array(await social.arrayBuffer()))
+        : undefined,
+    };
+  }
   if (
     !thumbnail ||
     typeof thumbnail === "string" ||

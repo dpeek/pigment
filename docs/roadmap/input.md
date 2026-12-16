@@ -14,7 +14,7 @@ Resolve a shortcut against the focused control, its enclosing surface and then t
 
 ## 4. Scrolling across nested surfaces
 
-Extend the scroll container with touch dragging, trackpad deltas, axis locking and momentum. Hand unused motion to the parent at an edge, apply wheel deltas as delivered, and synthesize deceleration only for touch drags managed by Pigment.
+Extend the scroll container with touch dragging, trackpad deltas, axis locking and momentum. Hand unused motion to the parent at an edge, apply wheel deltas as delivered, and synthesize deceleration only for touch drags managed by GPUI.
 
 ## 5. Drag and drop
 

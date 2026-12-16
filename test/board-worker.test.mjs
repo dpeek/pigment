@@ -6,9 +6,12 @@ import { crc32 } from "node:zlib";
 import { Miniflare } from "miniflare";
 import { createMergeableStore } from "tinybase/mergeable-store";
 import { createWsSynchronizer } from "tinybase/synchronizers/synchronizer-ws-client";
-import { galleryPath } from "../src/board/community.ts";
+import { profilePath, galleryPath } from "../src/board/community.ts";
 import { BoardImageStorage } from "../worker/image-storage.ts";
-import { MAX_BOARD_IMAGE_BYTES } from "../src/board/image-assets.ts";
+import {
+  MAX_BOARD_IMAGE_BYTES,
+  SOCIAL_IMAGE_VERSION,
+} from "../src/board/image-assets.ts";
 
 async function waitFor(check) {
   for (let i = 0; i < 200; i++) {
@@ -18,12 +21,11 @@ async function waitFor(check) {
   throw new Error("Timed out waiting for the synchronized board.");
 }
 
-async function workerConfig(base = "/pigment/") {
+async function workerConfig() {
   const files = await Bun.build({
     entrypoints: ["worker/index.ts"],
     target: "browser",
     external: ["cloudflare:workers"],
-    define: { "import.meta.env": JSON.stringify({ BASE_URL: base }) },
   });
   if (!files.success)
     throw new AggregateError(files.logs, "Could not bundle worker");
@@ -40,6 +42,7 @@ async function workerConfig(base = "/pigment/") {
     },
     exports: {
       Artboard: { type: "durable-object", storage: "sqlite" },
+      BrowserSession: { type: "durable-object", storage: "sqlite" },
       Gallery: { type: "durable-object", storage: "sqlite" },
     },
     env: {
@@ -48,7 +51,7 @@ async function workerConfig(base = "/pigment/") {
       ASSETS: {
         type: "node-handler",
         handler(request, response) {
-          if (request.url !== base) {
+          if (request.url !== "/") {
             response.writeHead(404).end();
             return;
           }
@@ -60,8 +63,8 @@ async function workerConfig(base = "/pigment/") {
   };
 }
 
-test("the old site redirects Pigment pages while both hosts share the same board and gallery APIs", async () => {
-  const config = await workerConfig("/");
+test("the old site redirects legacy pages while both hosts share the same board and gallery APIs", async () => {
+  const config = await workerConfig();
   const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
   const oldSite = "https://dpeek.com/pigment";
   const app = "https://gpui.app";
@@ -79,6 +82,12 @@ test("the old site redirects Pigment pages while both hosts share the same board
       const response = await browse(oldSite + from);
       expect(response.status).toBe(308);
       expect(response.headers.get("location")).toBe(app + to);
+      const local = "http://127.0.0.1:5173";
+      for (const origin of [local, app]) {
+        const bookmark = await browse(origin + "/pigment" + from);
+        expect(bookmark.status).toBe(308);
+        expect(bookmark.headers.get("location")).toBe(origin + to);
+      }
     }
     expect((await get(oldSite)).headers.get("location")).toBe(app + "/");
     const recent = await browse(oldSite + "/?recent");
@@ -102,6 +111,9 @@ test("the old site redirects Pigment pages while both hosts share the same board
     expect(redirect.headers.get("location")).toBe(target);
     expect(redirect.headers.get("referrer-policy")).toBe("no-referrer");
     expect((await browse(target)).status).toBe(200);
+    const bookmark = await browse(app + url + "?paths=slug");
+    expect(bookmark.headers.get("location")).toBe(target + "?paths=slug");
+    expect(bookmark.headers.get("referrer-policy")).toBe("no-referrer");
     for (const [origin, prefix] of [
       [oldSite, "/pigment"],
       [app, ""],
@@ -153,23 +165,17 @@ test("edit and view links share durable board updates and enforce role-specific 
   const browse = (path) =>
     fetch(origin + path, { headers: { Accept: "text/html" } });
   try {
-    const home = await fetch(origin + "/pigment?demo=glass", {
-      redirect: "manual",
-    });
-    expect(home.status).toBe(308);
-    expect(home.headers.get("location")).toBe(origin + "/pigment/?demo=glass");
-    expect((await post("/api/boards")).status).toBe(404);
-    const create = await post("/pigment/api/boards");
+    const create = await post("/api/boards");
     expect(create.status).toBe(201);
     const { url } = await create.json();
-    expect(url).toMatch(/^\/pigment\/b\//);
+    expect(url).toMatch(/^\/b\//);
     expect(create.headers.get("location")).toBe(url);
     const editJson = await fetch(origin + url);
     const snapshot = await editJson.json();
     expect(snapshot.schemaVersion).toBe(3);
     expect(snapshot.access).toBe("edit");
     expect(snapshot.layers).toEqual([]);
-    expect(snapshot.schemaUrl).toBe("/pigment/api/boards/schema");
+    expect(snapshot.schemaUrl).toBe("/api/boards/schema");
     expect(snapshot.agentGuideUrl).toBe(url + "?view=agent");
     expect(editJson.headers.get("link")).toContain(
       `<${snapshot.agentGuideUrl}>; rel="help"`,
@@ -208,7 +214,7 @@ test("edit and view links share durable board updates and enforce role-specific 
     ]);
     const { url: viewerUrl } = await firstShare.json();
     expect(await secondShare.json()).toEqual({ url: viewerUrl });
-    expect(viewerUrl).toMatch(/^\/pigment\/b\//);
+    expect(viewerUrl).toMatch(/^\/b\//);
     expect(viewerUrl).not.toBe(url);
     const viewer = await (await fetch(origin + viewerUrl)).json();
     expect(viewer).toMatchObject({
@@ -398,7 +404,7 @@ test("an agent-authored Select and Checkbox form survives a board restart", asyn
     props: { label: "Send notifications", initialChecked: false },
   };
   try {
-    const { url } = await (await post("/pigment/api/boards")).json();
+    const { url } = await (await post("/api/boards")).json();
     const { operationsUrl, sceneUrl } = await (
       await fetch(origin + url)
     ).json();
@@ -474,9 +480,7 @@ test("an agent-authored Select and Checkbox form survives a board restart", asyn
       { ...node, width: 200, props: updated },
       { ...checkbox, height: 20, props: checked },
     ]);
-    const schema = await (
-      await fetch(origin + "/pigment/api/boards/schema")
-    ).json();
+    const schema = await (await fetch(origin + "/api/boards/schema")).json();
     const login = schema.examples.find(
       ({ requestId }) => requestId === "insert-login-dialog-1",
     );
@@ -601,19 +605,19 @@ test("without a moderator key, review and submissions stay closed while browsing
   try {
     const { origin } = await runtime.ready;
     const { url } = await (
-      await fetch(origin + "/pigment/api/boards", { method: "POST" })
+      await fetch(origin + "/api/boards", { method: "POST" })
     ).json();
     expect(
       (await fetch(origin + url + "/submission", { method: "POST" })).status,
     ).toBe(503);
     expect(
       (
-        await fetch(origin + "/pigment/api/review", {
+        await fetch(origin + "/api/review", {
           headers: { Authorization: "Bearer undefined" },
         })
       ).status,
     ).toBe(401);
-    expect((await fetch(origin + "/pigment/api/gallery")).status).toBe(200);
+    expect((await fetch(origin + "/api/gallery")).status).toBe(200);
   } finally {
     await runtime.dispose();
   }
@@ -626,7 +630,7 @@ async function submitStudy(origin, title) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  const { url } = await (await post("/pigment/api/boards")).json();
+  const { url } = await (await post("/api/boards")).json();
   const edit = await post(url + "/operations", {
     requestId: crypto.randomUUID(),
     operations: [
@@ -645,14 +649,11 @@ async function submitStudy(origin, title) {
 }
 
 async function publishStudy(origin, id) {
-  const response = await fetch(
-    origin + "/pigment/api/review/" + id + "/publish",
-    {
-      method: "POST",
-      headers: { Authorization: "Bearer test-only-moderator" },
-      body: png,
-    },
-  );
+  const response = await fetch(origin + "/api/review/" + id + "/publish", {
+    method: "POST",
+    headers: { Authorization: "Bearer test-only-moderator" },
+    body: png,
+  });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     state: "published",
@@ -665,7 +666,7 @@ test("the community gallery pages by approval order even when newer submissions 
   const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
   try {
     const { origin } = await runtime.ready;
-    const list = origin + "/pigment/api/gallery";
+    const list = origin + "/api/gallery";
     const ids = [];
     for (let i = 0; i < 14; i++)
       ids.push(await submitStudy(origin, "Study " + i));
@@ -697,8 +698,8 @@ test("moderation publishes a frozen scene with independent assets and never expo
     });
   let runtime = start();
   let origin = (await runtime.ready).origin;
-  const list = "/pigment/api/gallery";
-  const review = "/pigment/api/review";
+  const list = "/api/gallery";
+  const review = "/api/review";
   const auth = { Authorization: "Bearer test-only-moderator" };
   const get = (path, headers) => fetch(origin + path, { headers });
   const post = (path, body, headers = {}) =>
@@ -711,7 +712,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
   const operation = (url, operations) =>
     post(url + "/operations", { requestId: crypto.randomUUID(), operations });
   try {
-    const { url } = await (await post("/pigment/api/boards")).json();
+    const { url } = await (await post("/api/boards")).json();
     const { url: view } = await (await post(url + "/view-link")).json();
     const submit = url + "/submission";
     const data = {
@@ -743,9 +744,14 @@ test("moderation publishes a frozen scene with independent assets and never expo
     const photo = await upload(png);
     const unused = await upload(paddedPng(256, 2));
     const fill = { type: "image", assetId: photo };
+    const details = {
+      title: "Draft title",
+      description: "Draft description",
+    };
     expect(
       (
         await operation(url, [
+          { op: "set", id: null, values: details },
           {
             op: "create",
             parentId: null,
@@ -756,6 +762,14 @@ test("moderation publishes a frozen scene with independent assets and never expo
     ).toBe(200);
     expect((await post(submit, { ...data, revision: 0 })).status).toBe(409);
     const original = await read(url + "?view=scene");
+    expect(original.scene).toMatchObject(details);
+    expect((await read(view + "?view=scene")).scene).toEqual(original.scene);
+    const artwork = {
+      children: original.scene.children,
+      background: original.scene.background,
+    };
+    const duplicate = await (await post(url + "/duplicate")).json();
+    expect((await read(duplicate.url + "?view=scene")).scene).toEqual(artwork);
     const results = await Promise.all([post(submit, data), post(submit, data)]);
     expect(results.map((r) => r.status).sort()).toEqual([202, 409]);
     const pending = (await read(submit)).submission;
@@ -766,7 +780,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
     });
     expect((await read(review, auth)).items).toHaveLength(1);
     expect((await read(list)).items).toEqual([]);
-    const path = "/pigment/gallery/" + pending.id;
+    const path = "/gallery/" + pending.id;
     const entry = review + "/" + pending.id;
     for (const suffix of ["", "/assets/" + photo, "/preview"])
       expect((await get(path + suffix)).status).toBe(404);
@@ -783,7 +797,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
     runtime = start();
     origin = (await runtime.ready).origin;
     const reviewed = await read(entry, auth);
-    expect(reviewed.scene).toEqual(original.scene);
+    expect(reviewed.scene).toEqual(artwork);
     const privateImage = await get(entry + "/assets/" + photo, auth);
     expect(privateImage.headers.get("Cache-Control")).toBe("no-store");
     expect(Buffer.from(await privateImage.arrayBuffer())).toEqual(png);
@@ -794,9 +808,9 @@ test("moderation publishes a frozen scene with independent assets and never expo
     expect((await read(list)).items).toEqual([reviewed.item]);
     const published = await read(path);
     expect(published.access).toBe("view");
-    expect(published.scene).toEqual(original.scene);
-    expect(JSON.stringify(published)).not.toContain(url.split("/")[3]);
-    expect(JSON.stringify(published)).not.toContain(url.split("/")[4]);
+    expect(published.scene).toEqual(artwork);
+    expect(JSON.stringify(published)).not.toContain(url.split("/").at(-2));
+    expect(JSON.stringify(published)).not.toContain(url.split("/").at(-1));
     expect((await post(path + "/operations", {})).status).toBe(404);
     expect(
       Buffer.from(await (await get(path + "/preview")).arrayBuffer()),
@@ -806,7 +820,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
     ).toEqual(png);
     expect((await get(path + "/assets/" + unused)).status).toBe(404);
     const { url: copy } = await (await post(path + "/duplicate")).json();
-    expect((await read(copy + "?view=scene")).scene).toEqual(original.scene);
+    expect((await read(copy + "?view=scene")).scene).toEqual(artwork);
     expect(
       Buffer.from(await (await get(copy + "/assets/" + photo)).arrayBuffer()),
     ).toEqual(png);
@@ -819,7 +833,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
       (await post(review + "/" + rejected.id + "/reject", undefined, auth))
         .status,
     ).toBe(200);
-    expect((await get("/pigment/gallery/" + rejected.id)).status).toBe(404);
+    expect((await get("/gallery/" + rejected.id)).status).toBe(404);
     expect((await read(copy + "/submission")).submission.state).toBe(
       "rejected",
     );
@@ -872,7 +886,7 @@ test("published artboards are immutable, public and remix into independent colla
     });
     expect(original.operationsUrl).toBeUndefined();
     expect(original.syncUrl).toBeUndefined();
-    expect(JSON.stringify(original)).not.toContain("/pigment/b/");
+    expect(JSON.stringify(original)).not.toContain("/b/");
     expect(original.scene.children[0].name).toBe(title);
     expect((await post(path)).status).toBe(405);
     for (const endpoint of ["operations", "sync", "view-link", "assets"]) {
@@ -938,7 +952,7 @@ test("either link can duplicate the committed scene and only its referenced imag
   const get = (path) => fetch(origin + path);
   const read = async (path) => (await get(path + "?view=scene")).json();
   try {
-    const { url } = await (await post("/pigment/api/boards")).json();
+    const { url } = await (await post("/api/boards")).json();
     const viewer = (await (await post(url + "/view-link")).json()).url;
     const upload = async (bytes, type) =>
       (await (await post(url + "/assets", bytes, type)).json()).assetId;
@@ -989,10 +1003,10 @@ test("either link can duplicate the committed scene and only its referenced imag
     expect(result.status).toBe(201);
     const { url: copy } = await result.json();
     expect(result.headers.get("Location")).toBe(copy);
-    expect(copy.split("/")[3]).not.toBe(url.split("/")[3]);
-    expect(copy.split("/")[4]).not.toBe(url.split("/")[4]);
+    expect(copy.split("/").at(-2)).not.toBe(url.split("/").at(-2));
+    expect(copy.split("/").at(-1)).not.toBe(url.split("/").at(-1));
     const { url: shared } = await (await post(copy + "/view-link")).json();
-    expect(shared.split("/")[4]).not.toBe(viewer.split("/")[4]);
+    expect(shared.split("/").at(-1)).not.toBe(viewer.split("/").at(-1));
     const bucket = await runtime.getR2Bucket("BOARD_IMAGES");
     const objects = (await bucket.list()).objects;
     expect(objects).toHaveLength(5);
@@ -1102,8 +1116,8 @@ test("board-scoped image uploads persist in R2 and enforce access, references, a
     });
   const get = (path) => fetch(origin + path);
   try {
-    const { url } = await (await post("/pigment/api/boards")).json();
-    const { url: other } = await (await post("/pigment/api/boards")).json();
+    const { url } = await (await post("/api/boards")).json();
+    const { url: other } = await (await post("/api/boards")).json();
     const { url: viewer } = await (await post(url + "/view-link")).json();
     const { assetsUrl } = await (await get(url)).json();
     const viewerAssets = (await (await get(viewer + "?view=scene")).json())
@@ -1212,9 +1226,7 @@ test("board-scoped image uploads persist in R2 and enforce access, references, a
       (await (await get(viewer + "?view=scene")).json()).scene.children[0].fill,
     ).toEqual(paint);
 
-    const { url: emptyBoard } = await (
-      await post("/pigment/api/boards")
-    ).json();
+    const { url: emptyBoard } = await (await post("/api/boards")).json();
     const quotaUrl = emptyBoard + "/assets";
     const maxSize = MAX_BOARD_IMAGE_BYTES;
     const tooLarge = await upload(quotaUrl, paddedPng(maxSize + 1, 0));
@@ -1295,7 +1307,7 @@ test("only an editor can share a revision's image, independent of both board lin
     const { origin } = await runtime.ready;
     const post = async (path, body) =>
       fetch(origin + path, { method: "POST", body: JSON.stringify(body) });
-    const { url: edit } = await (await post("/pigment/api/boards")).json();
+    const { url: edit } = await (await post("/api/boards")).json();
     const { url: view } = await (await post(edit + "/view-link")).json();
     const crawl = async (path) =>
       (
@@ -1305,9 +1317,14 @@ test("only an editor can share a revision's image, independent of both board lin
       ).text();
     const imageUrl = (html) =>
       html.match(/property="og:image" content="([^"]+)"/)?.[1];
-    const fallback = origin + "/pigment/pigment.jpg";
-    expect(imageUrl(await crawl(view))).toBe(fallback);
-    const jpeg = await Bun.file("public/pigment.jpg").bytes();
+    const fallback = origin + "/gpui.jpg";
+    const fallbackHtml = await crawl(view);
+    expect(imageUrl(fallbackHtml)).toBe(fallback);
+    expect(fallbackHtml).toContain('property="og:site_name" content="GPUI"');
+    expect(fallbackHtml).toContain(
+      'property="og:title" content="GPUI artboard"',
+    );
+    const jpeg = await Bun.file("public/gpui.jpg").bytes();
     const upload = (path, revision, body = jpeg) =>
       fetch(origin + path + "/preview?revision=" + revision, {
         method: "PUT",
@@ -1326,7 +1343,10 @@ test("only an editor can share a revision's image, independent of both board lin
     expect((await upload(edit, 0)).status).toBe(201);
     const html = await crawl(view + "?v=0");
     const image = imageUrl(html);
-    expect(image).toStartWith(origin + "/pigment/api/boards/");
+    expect(image).toStartWith(origin + "/api/boards/");
+    expect(html).toContain(
+      `content="${origin}${view}?v=0&amp;preview=${SOCIAL_IMAGE_VERSION}"`,
+    );
     for (const link of [edit, view]) {
       expect(image).not.toContain(link.split("/").pop());
       const page = await crawl(link);
@@ -1369,7 +1389,10 @@ test("only an editor can share a revision's image, independent of both board lin
     });
     expect(change.status).toBe(200);
     expect((await upload(edit, 0)).status).toBe(409);
-    expect(imageUrl(await crawl(view))).toBe(fallback);
+    const empty = await crawl(view);
+    expect(imageUrl(empty)).toBe(fallback);
+    expect(empty).toContain('property="og:site_name" content="GPUI"');
+    expect(empty).toContain('property="og:title" content="GPUI artboard"');
     expect((await upload(edit, 1)).status).toBe(201);
     expect(imageUrl(await crawl(view))).not.toBe(image);
     expect((await fetch(image)).status).toBe(404);
@@ -1389,7 +1412,7 @@ test("gallery approvals preserve the tile and publish an independent social imag
     );
     const path = origin + galleryPath + id;
     const publish = (body) =>
-      fetch(origin + "/pigment/api/review/" + id + "/publish", {
+      fetch(origin + "/api/review/" + id + "/publish", {
         method: "POST",
         headers: { Authorization: "Bearer test-only-moderator" },
         body,
@@ -1403,7 +1426,7 @@ test("gallery approvals preserve the tile and publish an independent social imag
     form.set("social", new Blob([png], { type: "image/png" }), "bad.jpg");
     expect((await publish(form)).status).toBe(415);
     expect((await fetch(path + "/social.jpg")).status).toBe(404);
-    const jpeg = await Bun.file("public/pigment.jpg").bytes();
+    const jpeg = await Bun.file("public/gpui.jpg").bytes();
     form.set("social", new Blob([jpeg], { type: "image/jpeg" }), "social.jpg");
     const result = await publish(form);
     expect(result.status, await result.text()).toBe(200);
@@ -1412,7 +1435,9 @@ test("gallery approvals preserve the tile and publish an independent social imag
     ).text();
     expect(page).toContain("Sun &amp; moon&quot;&gt;&lt;script&gt;");
     expect(page).not.toContain("<script>alert");
-    expect(page).toContain(`property="og:image" content="${path}/social.jpg"`);
+    expect(page).toContain(
+      `property="og:image" content="${path}/social.jpg?v=${SOCIAL_IMAGE_VERSION}"`,
+    );
     expect(page).toContain(`property="og:url" content="${path}"`);
     expect(await (await fetch(path + "/social.jpg")).bytes()).toEqual(jpeg);
     expect(
@@ -1420,5 +1445,530 @@ test("gallery approvals preserve the tile and publish an independent social imag
     ).toEqual(webp);
   } finally {
     await runtime.dispose();
+  }
+});
+
+test("refreshing a social card preserves the gallery image and scene", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const id = await submitStudy(origin, "Old card");
+    const path = origin + galleryPath + id;
+    const api = origin + "/api/review";
+    const headers = { Authorization: "Bearer test-only-moderator" };
+    const list = async () =>
+      (await (await fetch(api + "?previews", { headers })).json()).items.map(
+        (item) => item.id,
+      );
+    const refresh = (body, auth = headers) =>
+      fetch(api + "/" + id + "/social.jpg", {
+        method: "POST",
+        headers: auth,
+        body,
+      });
+    const jpeg = await Bun.file("public/gpui.jpg").bytes();
+    const mosaic = () => fetch(path + "/preview");
+    expect((await refresh(jpeg)).status).toBe(404);
+    expect((await mosaic()).status).toBe(404);
+    expect(await list()).toEqual([]);
+    await publishStudy(origin, id);
+    expect(await list()).toEqual([id]);
+    expect(Buffer.from(await (await mosaic()).arrayBuffer())).toEqual(png);
+    const before = await (await fetch(path + "?view=scene")).json();
+    expect((await refresh(jpeg, {})).status).toBe(401);
+    expect((await refresh(png)).status).toBe(415);
+    expect(
+      (await fetch(path + "/social.jpg", { method: "POST", body: jpeg }))
+        .status,
+    ).toBe(405);
+    expect(await (await refresh(jpeg)).json()).toEqual({ updated: true });
+    expect(Buffer.from(await (await mosaic()).arrayBuffer())).toEqual(png);
+    expect(await (await refresh(jpeg)).json()).toEqual({ updated: false });
+    expect(await list()).toEqual([]);
+    expect(await (await fetch(path + "?view=scene")).json()).toEqual(before);
+    expect(
+      Buffer.from(await (await fetch(path + "/preview")).arrayBuffer()),
+    ).toEqual(png);
+    const html = await (
+      await fetch(path, { headers: { "User-Agent": "Twitterbot" } })
+    ).text();
+    const image = path + "/social.jpg?v=" + SOCIAL_IMAGE_VERSION;
+    expect(html).toContain(`property="og:image" content="${image}"`);
+    expect(await (await fetch(image)).bytes()).toEqual(jpeg);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("gallery dimensions come from the JPEG and old previews can be upgraded independently", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const headers = { Authorization: "Bearer test-only-moderator" };
+    const api = origin + "/api/review";
+    const list = async (url, options) =>
+      (await (await fetch(url, options)).json()).items;
+    const missing = () => list(api + "?previews=gallery", { headers });
+    const gallery = () => list(origin + "/api/gallery");
+    const old = await submitStudy(origin, "Legacy");
+    const path = origin + galleryPath + old;
+    const image = Bun.file("src/assets/pigment.jpeg");
+    const social = Bun.file("public/gpui.jpg");
+    const refresh = (body, auth = headers) =>
+      fetch(api + "/" + old + "/preview", {
+        method: "POST",
+        headers: auth,
+        body,
+      });
+    expect((await refresh(image)).status).toBe(404);
+    await publishStudy(origin, old);
+    const before = await (await fetch(path + "?view=scene")).json();
+    const id = await submitStudy(origin, "Square");
+    const form = new FormData();
+    form.set("gallery", image, "art.jpg");
+    form.set("social", social, "social.jpg");
+    form.set("width", "99");
+    const publish = await fetch(api + "/" + id + "/publish", {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    expect(publish.status).toBe(200);
+    const entries = await gallery();
+    expect(entries.map((item) => item.id)).toEqual([id, old]);
+    expect(entries[0].preview).toEqual({ width: 1024, height: 1024 });
+    expect(entries[1].preview).toBeUndefined();
+    const fresh = origin + galleryPath + id;
+    expect(await (await fetch(fresh + "/preview")).bytes()).toEqual(
+      await image.bytes(),
+    );
+    expect(await (await fetch(fresh + "/social.jpg")).bytes()).toEqual(
+      await social.bytes(),
+    );
+    expect((await missing()).map((item) => item.id)).toEqual([old]);
+    expect((await refresh(image, {})).status).toBe(401);
+    expect((await refresh(png)).status).toBe(415);
+    expect((await refresh(new Uint8Array(512 * 1024 + 1))).status).toBe(413);
+    expect(await (await refresh(image)).json()).toEqual({ updated: true });
+    expect(await (await refresh(social)).json()).toEqual({ updated: false });
+    expect(await gallery()).toEqual([
+      entries[0],
+      { ...entries[1], preview: entries[0].preview },
+    ]);
+    expect(await missing()).toEqual([]);
+    expect(await (await fetch(path + "/preview?gallery=1")).bytes()).toEqual(
+      await image.bytes(),
+    );
+    expect((await fetch(path + "/social.jpg")).status).toBe(404);
+    expect(await (await fetch(path + "?view=scene")).json()).toEqual(before);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("anonymous sessions survive restart and cannot be resumed with a public ID or a client-selected cookie", async () => {
+  const config = await workerConfig();
+  const directory = await mkdtemp(join(tmpdir(), "gpui-session-"));
+  const start = () =>
+    new Miniflare({
+      resourcePersistencePath: directory,
+      workers: [{ config, dev: {} }],
+    });
+  let runtime = start();
+  const endpoint = "https://gpui.app/api/session";
+  const post = async (cookie = "", origin) => {
+    const worker = await runtime.getWorker("pigment");
+    return worker.fetch(endpoint, {
+      method: "POST",
+      headers: origin ? { cookie, origin } : { cookie },
+    });
+  };
+  try {
+    expect((await post("", "https://example.org")).status).toBe(403);
+    const chosen = "__Host-gpui-session=" + crypto.randomUUID();
+    const created = await post(chosen);
+    expect(created.headers.get("cache-control")).toBe("no-store");
+    const header = created.headers.get("set-cookie");
+    for (const attr of [
+      "HttpOnly",
+      "Secure",
+      "Path=/",
+      "SameSite=Lax",
+      "Max-Age=",
+    ])
+      expect(header).toContain(attr);
+    const cookie = header.split(";")[0];
+    expect(cookie).not.toBe(chosen);
+    const identity = await created.json();
+    expect(Object.keys(identity).sort()).toEqual([
+      "id",
+      "profileId",
+      "username",
+    ]);
+    expect(identity.profileId).not.toBe(identity.id);
+    expect(identity.username).toMatch(/^[a-z]+-[a-z]+$/);
+    expect(cookie).not.toContain(identity.id);
+    expect((await (await post(chosen)).json()).id).not.toBe(identity.id);
+    expect(
+      (await (await post("__Host-gpui-session=" + identity.id)).json()).id,
+    ).not.toBe(identity.id);
+    await runtime.dispose();
+    runtime = start();
+    const resumed = await post("other=1; " + cookie);
+    expect(await resumed.json()).toEqual(identity);
+    expect(resumed.headers.has("set-cookie")).toBe(false);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a stable creator tag follows the original user even when a collaborator edits and submits", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const post = (path, cookie = "", body) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: { cookie, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    async function browser() {
+      const response = await post("/api/session");
+      return {
+        ...(await response.json()),
+        cookie: response.headers.get("set-cookie").split(";")[0],
+      };
+    }
+    const read = async (url, cookie) =>
+      (
+        await fetch(origin + url + "?view=scene", { headers: { cookie } })
+      ).json();
+    const a = await browser();
+    const b = await browser();
+    expect(a.id).not.toBe(b.id);
+    const { url: legacy } = await (await post("/api/boards")).json();
+    expect((await read(legacy, a.cookie)).creatorId).toBeUndefined();
+    const { url } = await (
+      await post("/api/boards", a.cookie, { creatorId: b.id })
+    ).json();
+    const { url: view } = await (
+      await post(url + "/view-link", b.cookie)
+    ).json();
+    for (const link of [url, view]) {
+      const mine = await read(link, a.cookie);
+      expect(mine.creatorId).toBe(a.id);
+      expect(mine.scene.author).toBeUndefined();
+      expect(mine.creator.username).toBe(a.username);
+      expect(mine.creator.id).toBe(a.profileId);
+      expect(mine.creator.id).not.toBe(a.id);
+      expect(JSON.stringify(mine.scene)).not.toContain(a.id);
+      const shared = await read(link, b.cookie);
+      expect(JSON.stringify(shared)).not.toContain(a.id);
+      expect(shared.scene).toEqual(mine.scene);
+      expect(shared.creator).toEqual(mine.creator);
+    }
+    const edit = await post(url + "/operations", b.cookie, {
+      requestId: crypto.randomUUID(),
+      operations: [{ op: "set", id: null, values: { author: "Studio" } }],
+    });
+    expect(edit.status).toBe(422);
+    const { creator } = await read(url, a.cookie);
+    const { revision } = await (
+      await post(url + "/operations", b.cookie, {
+        requestId: crypto.randomUUID(),
+        operations: [
+          {
+            op: "create",
+            parentId: null,
+            node: { type: "rect", id: "shape", name: "Study" },
+          },
+        ],
+      })
+    ).json();
+    const submit = url + "/submission";
+    expect(
+      (
+        await post(submit, b.cookie, {
+          title: "A",
+          revision,
+          author: "gpui",
+          creator: { id: "gpui" },
+        })
+      ).status,
+    ).toBe(202);
+    const { submission } = await (await fetch(origin + submit)).json();
+    expect(submission.creator).toEqual(creator);
+    await publishStudy(origin, submission.id);
+    const other = await submitStudy(origin, "B");
+    await publishStudy(origin, other);
+    const { items, creators } = await (
+      await fetch(origin + "/api/gallery?tags=" + creator.id)
+    ).json();
+    expect(items.map((i) => i.title)).toEqual(["A"]);
+    expect(creators).toEqual([creator]);
+    expect(profilePath(items[0].creator)).toBe("/?tags=" + creator.id);
+    expect(JSON.stringify(items)).not.toContain(a.id);
+    expect(
+      (await (await fetch(origin + "/api/gallery?tags=gpui")).json()).items,
+    ).toEqual([]);
+    expect(
+      (
+        await (
+          await fetch(origin + "/api/gallery?tags=public," + creator.id)
+        ).json()
+      ).items,
+    ).toHaveLength(2);
+    expect(
+      (
+        await (
+          await fetch(origin + galleryPath + submission.id + "/metadata")
+        ).json()
+      ).creator,
+    ).toEqual(creator);
+    expect((await read(url, b.cookie)).creatorId).toBeUndefined();
+    const id = await submitStudy(origin, "Public");
+    await publishStudy(origin, id);
+    for (const path of [url, view, galleryPath + id]) {
+      const { url: copy } = await (
+        await post(path + "/duplicate", b.cookie)
+      ).json();
+      expect(await read(copy, b.cookie)).toMatchObject({
+        creatorId: b.id,
+        creator: { username: b.username },
+      });
+      expect((await read(copy, a.cookie)).creatorId).toBeUndefined();
+    }
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("public tag ownership requires the key, grants only review access and follows transfer and revocation", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const tag = "/api/tags/public";
+    const review = "/api/review";
+    const admin = { Authorization: "Bearer test-only-moderator" };
+    const send = (path, headers = {}, method, body) =>
+      fetch(origin + path, { headers, method, ...(body && { body }) });
+    const browser = async () => {
+      const response = await send("/api/session", {}, "POST");
+      return {
+        Cookie: response.headers.get("set-cookie").split(";")[0],
+        "X-GPUI-Tag": "public",
+      };
+    };
+    const a = await browser(),
+      b = await browser();
+    expect(await (await send(tag, a)).json()).toEqual({
+      name: "public",
+      claimed: false,
+      owned: false,
+    });
+    expect((await send(tag, a, "PUT")).status).toBe(401);
+    expect((await send(tag, admin, "PUT")).status).toBe(409);
+    expect(await (await send(tag, { ...admin, ...a }, "PUT")).json()).toEqual({
+      name: "public",
+      claimed: true,
+      owned: true,
+      pending: 0,
+    });
+    expect(await (await send(tag, b)).json()).toEqual({
+      name: "public",
+      claimed: true,
+      owned: false,
+    });
+    expect((await send(review, { Cookie: a.Cookie })).status).toBe(401);
+    expect((await send(review, b)).status).toBe(403);
+    expect((await send(review + "?previews=gallery", a)).status).toBe(401);
+    expect((await send(review + "?tag=other", a)).status).toBe(404);
+    expect((await send("/api/gallery?tag=other")).status).toBe(404);
+    const id = await submitStudy(origin, "Test entry");
+    expect((await (await send(tag, a)).json()).pending).toBe(1);
+    expect((await (await send(tag, b)).json()).pending).toBeUndefined();
+    expect((await (await send(tag)).json()).pending).toBeUndefined();
+    expect((await (await send(review, a)).json()).pending).toBe(1);
+    expect(
+      (await (await send("/api/gallery?tag=public", a)).json()).pending,
+    ).toBeUndefined();
+    const path = galleryPath + id;
+    expect((await send(path + "/metadata")).status).toBe(404);
+    expect(
+      (await (await send("/api/gallery?tag=public", a)).json()).items,
+    ).toHaveLength(0);
+    expect((await (await send(review, a)).json()).items[0].id).toBe(id);
+    expect((await send(review + "/" + id, b)).status).toBe(403);
+    expect((await send(review + "/" + id, a)).status).toBe(200);
+    expect((await send(review + "/" + id + "/reject", b, "POST")).status).toBe(
+      403,
+    );
+    expect((await send(tag, b, "PUT")).status).toBe(401);
+    expect((await send(tag, { ...admin, ...b }, "PUT")).status).toBe(200);
+    expect((await (await send(tag, a)).json()).pending).toBeUndefined();
+    expect((await (await send(tag, b)).json()).pending).toBe(1);
+    expect(
+      (await send(review + "/" + id + "/publish", a, "POST", png)).status,
+    ).toBe(403);
+    expect(
+      (await send(review + "/" + id + "/publish", b, "POST", png)).status,
+    ).toBe(200);
+    const info = await (await send(path + "/metadata")).json();
+    expect((await (await send(tag, b)).json()).pending).toBe(0);
+    const rejected = await submitStudy(origin, "Declined entry");
+    expect(
+      (await send(review + "/" + rejected + "/reject", b, "POST")).status,
+    ).toBe(200);
+    expect((await (await send(tag, b)).json()).pending).toBe(0);
+    expect((await send(galleryPath + rejected + "/metadata")).status).toBe(404);
+    expect(info).toEqual({
+      id,
+      title: "Test entry",
+      creator: { id: expect.any(String), username: expect.any(String) },
+      description: "",
+    });
+    expect(
+      (await (await send("/api/gallery?tag=public")).json()).items,
+    ).toEqual([info]);
+    expect((await send(tag, b, "DELETE")).status).toBe(401);
+    expect((await send(tag, admin, "DELETE")).status).toBe(200);
+    expect((await send(review, b)).status).toBe(403);
+    expect((await send(review, admin)).status).toBe(200);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("only public submissions are accepted and a tag request never publishes the working board", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const post = (path, data) =>
+      fetch(origin + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    const { url } = await (await post("/api/boards")).json();
+    const { revision } = await (
+      await post(url + "/operations", {
+        requestId: crypto.randomUUID(),
+        operations: [
+          {
+            op: "create",
+            parentId: null,
+            node: { type: "rect", id: "art", name: "Art" },
+          },
+        ],
+      })
+    ).json();
+    const details = { revision, title: "Tag test", tag: "public" };
+    const path = url + "/submission?tag=public";
+    expect((await post(url + "/submission?tag=secret", details)).status).toBe(
+      404,
+    );
+    expect((await post(path, { ...details, tag: "other" })).status).toBe(404);
+    expect((await post(path, details)).status).toBe(202);
+    expect(await (await fetch(origin + path)).json()).toMatchObject({
+      tag: "public",
+      submission: { state: "pending", revision },
+    });
+    expect((await post(url + "/submission", details)).status).toBe(409);
+    expect(
+      await (await fetch(origin + "/api/gallery?tag=public")).json(),
+    ).toEqual({ items: [], next: null });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("an existing gallery migrates to gpui once and a renamed profile keeps its tag and credits", async () => {
+  const config = await workerConfig();
+  const directory = await mkdtemp(join(tmpdir(), "gpui-profiles-"));
+  // Seed the previous schema and later simulate a name change without a public rename endpoint.
+  const fixture = {
+    ...config,
+    manifest: {
+      ...config.manifest,
+      modules: {
+        "index.js": {
+          type: "esm",
+          contents: `
+      import { DurableObject } from "cloudflare:workers";
+      export class BrowserSession extends DurableObject {}
+      export class Artboard extends DurableObject {}
+      export class Gallery extends DurableObject {
+        fetch(request) {
+          const sql = this.ctx.storage.sql;
+          if (new URL(request.url).pathname === "/seed") {
+            sql.exec("CREATE TABLE submissions(id TEXT PRIMARY KEY, source TEXT NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL, author TEXT NOT NULL, description TEXT NOT NULL, state TEXT NOT NULL, published INTEGER, UNIQUE(source,revision))");
+            sql.exec("INSERT INTO submissions VALUES('legacy','old',1,'Legacy','Old credit','Description','published',1)");
+          } else {
+            sql.exec("UPDATE profiles SET username='new-name' WHERE id != 'gpui'");
+          }
+          return new Response("ok");
+        }
+      }
+      export default { fetch(request,env,ctx) { return ctx.exports.Gallery.getByName("community").fetch(request); } };
+    `,
+        },
+      },
+    },
+  };
+  let runtime;
+  async function use(worker) {
+    await runtime?.dispose();
+    runtime = new Miniflare({
+      resourcePersistencePath: directory,
+      workers: [{ config: worker, dev: {} }],
+    });
+    return (await runtime.ready).origin;
+  }
+  try {
+    const seed = await use(fixture);
+    expect((await fetch(seed + "/seed")).status).toBe(200);
+    const app = await use(config);
+    const legacy = await (await fetch(app + "/api/gallery?tags=gpui")).json();
+    expect(legacy.items).toEqual([
+      {
+        id: "legacy",
+        title: "Legacy",
+        description: "Description",
+        creator: { id: "gpui", username: "gpui" },
+      },
+    ]);
+    const id = await submitStudy(app, "Original");
+    await publishStudy(app, id);
+    const path = "/gallery/" + id + "/metadata";
+    const { creator } = await (await fetch(app + path)).json();
+    const admin = await use(fixture);
+    expect((await fetch(admin + "/rename")).status).toBe(200);
+    const after = await use(config);
+    const page = await (
+      await fetch(after + "/api/gallery?tags=" + creator.id)
+    ).json();
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0].creator).toEqual({
+      id: creator.id,
+      username: "new-name",
+    });
+    expect(
+      await (await fetch(after + "/api/gallery?profiles=" + creator.id)).json(),
+    ).toEqual([page.items[0].creator]);
+    expect((await (await fetch(after + path)).json()).creator).toEqual(
+      page.items[0].creator,
+    );
+    expect(
+      await (await fetch(after + "/api/gallery?tags=gpui")).json(),
+    ).toEqual(legacy);
+  } finally {
+    await runtime?.dispose();
+    await rm(directory, { recursive: true, force: true });
   }
 });

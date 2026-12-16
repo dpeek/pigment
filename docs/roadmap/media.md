@@ -14,7 +14,7 @@ Use the projected size and pixel density to choose a source or decode size. Rese
 
 ## 4. Composite video on its own clock
 
-Bring each decoded video frame into the scene when it is ready to present. Keep captions and controls in Pigment’s layout and focus order, and let a paused frame sit under a moving overlay without decoding it again.
+Bring each decoded video frame into the scene when it is ready to present. Keep captions and controls in GPUI’s layout and focus order, and let a paused frame sit under a moving overlay without decoding it again.
 
 ## 5. Explore images larger than a GPU texture
 

@@ -2,6 +2,8 @@ import { IDENTITY, compose, invert, intersectRects } from "../core/geometry";
 import type { Point, Rect } from "../core/geometry";
 import { diffBoardScenes, type BoardOperation } from "../board/document.ts";
 import { BOARD_IMAGE_TYPES } from "../board/image-assets.ts";
+import type { Profile } from "../board/community.ts";
+import type { createPublicTag } from "../board/submission.ts";
 import {
   defaultSelectComponentProps,
   SELECT_COMPONENT_VERSION,
@@ -188,7 +190,11 @@ export type Editor = {
 };
 
 export type EditorOptions = {
-  board?: { commit(ops: BoardOperation[]): void };
+  board?: {
+    commit(ops: BoardOperation[]): void;
+    creator?: Profile;
+    publicTag?: ReturnType<typeof createPublicTag>;
+  };
   preview?: {
     viewport: HTMLCanvasElement;
     toggle(): void;
@@ -293,6 +299,19 @@ export function createEditor(
       imageFileTypes: options.board ? BOARD_IMAGE_TYPES : undefined,
       beginBackgroundEdit,
       previewBackgroundEdit,
+      boardDetails: options.board?.publicTag && {
+        creator: options.board.creator,
+        publicTag: options.board.publicTag,
+        change(field, value) {
+          if (!active || (scene[field] ?? "") === value) return;
+          endTextEdit(true);
+          endPropertyEdit(true);
+          record(snapshot());
+          scene = { ...scene, [field]: value };
+          if (!value) delete scene[field];
+          publish();
+        },
+      },
       previewText,
       endTextEdit,
       setTextSizing,

@@ -79,7 +79,7 @@ export function createTextWorkspace(
   const handle = surface.querySelector<HTMLButtonElement>("#specimen-handle")!;
   const status = surface.querySelector<HTMLOutputElement>("#specimen-status")!;
   const model = new TextEditingModel(
-    "AV office · Pigment\n\nThe café on the corner has a hand-painted sign.",
+    "AV office · GPUI\n\nThe café on the corner has a hand-painted sign.",
   );
   const node: TextNode = {
     type: "text",

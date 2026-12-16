@@ -2,7 +2,7 @@ import { bindings, defineConfig, exports, triggers } from "cf/config";
 
 const legacyPath = "/pigment";
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   accountId: "2b609a00c5274938a790ba00b5a9c873",
   worker: {
     name: "pigment",
@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => ({
     entrypoint: "./worker/index.ts",
     exports: {
       Artboard: exports.durableObject({ storage: "sqlite" }),
+      BrowserSession: exports.durableObject({ storage: "sqlite" }),
       Gallery: exports.durableObject({ storage: "sqlite" }),
     },
     env: {
@@ -27,19 +28,7 @@ export default defineConfig(({ mode }) => ({
     previewUrls: false,
     assets: {
       notFoundHandling: "single-page-application",
-      ...(mode === "development"
-        ? {
-            basePath: legacyPath,
-            runWorkerFirst: [
-              legacyPath,
-              `${legacyPath}/b/*`,
-              `${legacyPath}/gallery/*`,
-              `${legacyPath}/api/*`,
-            ],
-          }
-        : {
-            runWorkerFirst: [`${legacyPath}*`, "/b/*", "/gallery/*", "/api/*"],
-          }),
+      runWorkerFirst: [`${legacyPath}*`, "/b/*", "/gallery/*", "/api/*"],
     },
   },
-}));
+});

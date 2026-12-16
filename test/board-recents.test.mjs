@@ -20,16 +20,16 @@ function localStore() {
   };
 }
 const path = (id = crypto.randomUUID()) =>
-  "/pigment/b/" + id + "/" + crypto.randomUUID();
+  "/b/" + id + "/" + crypto.randomUUID();
 const thumb = "data:image/webp;base64,YWJj";
 
-test("recent artboards remember local names and pins without losing edit access on a view visit", () => {
+test("recent artboards remember local names and likes without losing edit access on a view visit", () => {
   const storage = localStore();
   const first = createRecents(storage);
   const item = first.open(path(), "view");
   assert.equal(boardName(item), "Untitled artboard");
   assert.equal(item.access, "view");
-  first.update(item.id, { name: "  Blue hour  ", pinned: true });
+  first.update(item.id, { name: "  Blue hour  ", liked: true });
   const edit = path(item.id);
   first.open(edit, "edit");
   const other = createRecents(storage);
@@ -38,15 +38,35 @@ test("recent artboards remember local names and pins without losing edit access 
   other.open(path(), "edit");
   const items = other.list();
   assert.equal(items.length, 2);
-  assert.deepEqual(items[0], {
+  const found = items.find((entry) => entry.id === item.id);
+  assert.deepEqual(found, {
     ...item,
     name: "Blue hour",
     path: edit,
     access: "edit",
-    pinned: true,
+    liked: true,
     thumbnail: thumb,
-    opened: items[0].opened,
+    opened: found.opened,
   });
+});
+
+test("old local recents migrate pins to likes and keep edit access, names and thumbnails at the root", () => {
+  const storage = localStore();
+  const recent = createRecents(storage);
+  const item = recent.open(path(), "edit");
+  const saved = { ...item, name: "Orbit", liked: true, thumbnail: thumb };
+  storage.setItem(
+    recentPrefix + item.id,
+    JSON.stringify({
+      ...saved,
+      liked: undefined,
+      pinned: true,
+      path: "/pigment" + saved.path,
+    }),
+  );
+  assert.deepEqual(recent.list(), [saved]);
+  assert.equal(recent.open(path(item.id), "view").path, saved.path);
+  assert.equal(recent.read(item.id).access, "edit");
 });
 
 test("duplicate names stay distinct even for long names and copies of copies", () => {
@@ -63,7 +83,7 @@ test("duplicate names stay distinct even for long names and copies of copies", (
   assert.match(copyName(long, [first]), /^Copy 2 of /);
 });
 
-test("recents limit ordinary entries while retaining pins, and clearing stays scoped to board links", (t) => {
+test("recents limit ordinary entries while retaining likes, and clearing stays scoped to board links", (t) => {
   const storage = localStore();
   const recent = createRecents(storage);
   storage.setItem("pigment.theme", "dark");
@@ -73,24 +93,24 @@ test("recents limit ordinary entries while retaining pins, and clearing stays sc
     Date.now = clock;
   });
   Date.now = () => time++;
-  const pinned = recent.open(path(), "edit");
-  recent.update(pinned.id, { pinned: true });
+  const liked = recent.open(path(), "edit");
+  recent.update(liked.id, { liked: true });
   const entries = Array.from({ length: 25 }, () => recent.open(path(), "view"));
   assert.deepEqual(
     recent.list().map((e) => e.id),
     [
-      pinned.id,
       ...entries
         .slice(1)
         .reverse()
         .map((e) => e.id),
+      liked.id,
     ],
   );
   recent.forget(entries[24].id);
   recent.update(entries[24].id, { thumbnail: thumb });
   assert.equal(recent.read(entries[24].id), undefined);
-  recent.update(pinned.id, { pinned: false });
-  assert.equal(recent.list().at(-1).id, pinned.id);
+  recent.update(liked.id, { liked: false });
+  assert.equal(recent.list().at(-1).id, liked.id);
   recent.clear();
   assert.equal(storage.length, 1);
   assert.equal(storage.getItem("pigment.theme"), "dark");
@@ -164,4 +184,21 @@ test("remixes get independent local names without replacing the original", () =>
   assert.equal(first.name, "Remix of Blue hour");
   assert.equal(copyName(source, [first], "Remix"), "Remix 2 of Blue hour");
   assert.equal(source.name, "Blue hour");
+});
+
+test("new previews and artboard metadata survive a fresh visit with a view link", () => {
+  const storage = localStore();
+  const recent = createRecents(storage);
+  const board = recent.open(path(), "edit");
+  const details = {
+    creatorId: crypto.randomUUID(),
+    creator: { id: crypto.randomUUID(), username: "river" },
+    description: "Night study",
+    thumbnail: thumb,
+    preview: { width: 224, height: 448 },
+    liked: true,
+  };
+  recent.update(board.id, details);
+  const opened = createRecents(storage).open(path(board.id), "view");
+  assert.deepEqual(opened, { ...board, ...details, opened: opened.opened });
 });

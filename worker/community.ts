@@ -4,12 +4,22 @@ import {
   galleryId,
   galleryPath,
   reviewApi,
+  publicTag,
+  publicTagApi,
+  isCreatorTag,
+  systemProfile,
+  type Profile,
+  type TagInfo,
   type Submission,
   type SubmissionStatus,
   type CommunityItem,
+  type PreviewSize,
 } from "../src/board/community.ts";
-import { boardImageIds } from "../src/board/image-assets.ts";
-import { encodeBoardScene } from "../src/board/scene.ts";
+import {
+  boardImageIds,
+  SOCIAL_IMAGE_VERSION,
+} from "../src/board/image-assets.ts";
+import { artworkOnly, encodeBoardScene } from "../src/board/scene.ts";
 import type { BoardSnapshot } from "../src/board/store.ts";
 import type { Scene } from "../src/scene.ts";
 import {
@@ -17,21 +27,34 @@ import {
   discardImages,
   ImageStorageError,
   readPublication,
+  readGalleryImage,
+  readSocialImage,
   type PreviewImage,
   serveImage,
 } from "./image-storage.ts";
 import { json } from "./json.ts";
 import { appPath, mount } from "./paths.ts";
+import { currentIdentity, generateUsername } from "./session.ts";
 
 type GalleryEnv = { BOARD_IMAGES: R2Bucket; GALLERY_MODERATOR_TOKEN?: string };
 export const communityRoute = new RegExp(
-  `^${galleryPath}(${galleryId})(?:/(duplicate|preview|social[.]jpg|assets/([0-9a-f]{64})))?$`,
+  `^${galleryPath}(${galleryId})(?:/(duplicate|metadata|preview|social[.]jpg|assets/([0-9a-f]{64})))?$`,
 );
 const reviewRoute = new RegExp(
-  `^${reviewApi}/(${galleryId})(?:/(publish|reject|assets/([0-9a-f]{64})))?$`,
+  `^${reviewApi}/(${galleryId})(?:/(publish|reject|preview|social[.]jpg|assets/([0-9a-f]{64})))?$`,
 );
 const missing = () => json({ error: "Artboard not found." }, 404);
 const imageKey = (id: string) => "gallery/" + id;
+const ownerKey = "owner:" + publicTag;
+type ItemRow = Omit<CommunityItem, "creator"> & {
+  profile_id: string;
+  username: string;
+};
+const itemColumns = "s.id, s.title, s.description, s.profile_id, p.username";
+const itemTables = "submissions s JOIN profiles p ON p.id=s.profile_id";
+function attributed<T extends ItemRow>({ profile_id, username, ...item }: T) {
+  return { ...item, creator: { id: profile_id, username } };
+}
 
 function authenticated(request: Request, secret?: string) {
   if (!secret) return false;
@@ -55,34 +78,94 @@ export class Gallery extends DurableObject<GalleryEnv> {
 
   constructor(ctx: DurableObjectState, env: GalleryEnv) {
     super(ctx, env);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
+      id TEXT PRIMARY KEY, account TEXT UNIQUE, username TEXT UNIQUE NOT NULL
+    )`);
+    this.sql.exec(
+      "INSERT OR IGNORE INTO profiles(id,username) VALUES(?,?)",
+      systemProfile.id,
+      systemProfile.username,
+    );
     this.sql.exec(`CREATE TABLE IF NOT EXISTS submissions (
       id TEXT PRIMARY KEY, source TEXT NOT NULL, revision INTEGER NOT NULL,
       title TEXT NOT NULL, author TEXT NOT NULL, description TEXT NOT NULL,
+      profile_id TEXT NOT NULL DEFAULT 'gpui',
+      tag TEXT NOT NULL DEFAULT 'public',
       state TEXT NOT NULL, published INTEGER, UNIQUE(source, revision)
     )`);
+    // Preserve identifiers, R2 references, queue order and existing gallery URLs.
+    const columns = this.sql
+      .exec("PRAGMA table_info(submissions)")
+      .toArray()
+      .map((column) => column.name);
+    if (!columns.includes("profile_id"))
+      this.sql.exec(
+        "ALTER TABLE submissions ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'gpui'",
+      );
+    if (!columns.includes("tag"))
+      this.sql.exec(
+        "ALTER TABLE submissions ADD COLUMN tag TEXT NOT NULL DEFAULT 'public'",
+      );
     this.sql.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS one_pending ON submissions(source) WHERE state='pending'",
     );
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS by_publication ON submissions(state, published)",
     );
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS by_creator ON submissions(profile_id, state, published)",
+    );
+  }
+
+  // The session's account ID stays private. Only the independent profile ID
+  // is used in links and snapshots, and names always come from this table.
+  profileFor(account: string, suggested?: string): Profile {
+    const existing = this.sql
+      .exec<Profile>(
+        "SELECT id,username FROM profiles WHERE account=?",
+        account,
+      )
+      .toArray()[0];
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    const base = suggested ?? generateUsername();
+    let username = base;
+    while (
+      this.sql
+        .exec("SELECT 1 FROM profiles WHERE username=?", username)
+        .toArray().length
+    )
+      username = base + "-" + crypto.randomUUID().slice(0, 6);
+    this.sql.exec(
+      "INSERT INTO profiles(id,account,username) VALUES(?,?,?)",
+      id,
+      account,
+      username,
+    );
+    return { id, username };
   }
 
   latest(source: string): SubmissionStatus["submission"] {
-    return (
-      this.sql
-        .exec<NonNullable<SubmissionStatus["submission"]>>(
-          "SELECT id, revision, title, author, description, state FROM submissions WHERE source=? ORDER BY revision DESC LIMIT 1",
-          source,
-        )
-        .toArray()[0] ?? null
-    );
+    const row = this.sql
+      .exec<
+        ItemRow & {
+          state: "published" | "pending" | "rejected";
+          revision: number;
+        }
+      >(
+        `SELECT ${itemColumns}, s.revision, s.state FROM ${itemTables} WHERE s.source=? AND s.tag=? ORDER BY s.revision DESC LIMIT 1`,
+        source,
+        publicTag,
+      )
+      .toArray()[0];
+    return row ? attributed(row) : null;
   }
 
   async submit(
     source: string,
     { scene, revision }: BoardSnapshot,
     fields: Submission,
+    account: string,
   ) {
     const conflict = () => {
       const last = this.latest(source);
@@ -97,15 +180,16 @@ export class Gallery extends DurableObject<GalleryEnv> {
       // Another request could have completed while R2 was copying.
       if (conflict()) return false;
       this.ctx.storage.transactionSync(() => {
-        this.kv.put("scene:" + id, scene);
+        this.kv.put("scene:" + id, artworkOnly(scene));
         this.sql.exec(
-          "INSERT INTO submissions(id, source, revision, title, author, description, state) VALUES(?,?,?,?,?,?,'pending')",
+          "INSERT INTO submissions(id, source, revision, title, author, profile_id, description, tag, state) VALUES(?,?,?,?,'',?,?,?,'pending')",
           id,
           source,
           revision,
           fields.title,
-          fields.author,
+          this.profileFor(account).id,
           fields.description,
+          publicTag,
         );
       });
       committed = true;
@@ -117,13 +201,36 @@ export class Gallery extends DurableObject<GalleryEnv> {
   }
 
   private entry(id: string, state: "pending" | "published") {
-    return this.sql
-      .exec<CommunityItem>(
-        "SELECT id, title, author, description FROM submissions WHERE id=? AND state=?",
+    const row = this.sql
+      .exec<ItemRow>(
+        `SELECT ${itemColumns} FROM ${itemTables} WHERE s.id=? AND s.state=? AND s.tag=?`,
         id,
         state,
+        publicTag,
       )
       .toArray()[0];
+    return row && attributed(row);
+  }
+
+  private previewSize(id: string) {
+    return this.kv.get<PreviewSize>("previewSize:" + id);
+  }
+
+  private storePreview(id: string, image: PreviewImage, size?: PreviewSize) {
+    this.kv.put("preview:" + id, image);
+    if (size) this.kv.put("previewSize:" + id, size);
+  }
+
+  private socialVersion(id: string) {
+    return (
+      this.kv.get<number>("socialVersion:" + id) ??
+      (this.kv.get("hasSocial:" + id) ? 1 : 0)
+    );
+  }
+
+  private storeSocial(id: string, image: PreviewImage) {
+    this.kv.put("social:" + id, image);
+    this.kv.put("socialVersion:" + id, SOCIAL_IMAGE_VERSION);
   }
 
   published(id: string) {
@@ -133,22 +240,57 @@ export class Gallery extends DurableObject<GalleryEnv> {
       item,
       scene: this.kv.get<Scene>("scene:" + id)!,
       boardKey: imageKey(id),
-      hasSocial: this.kv.get("hasSocial:" + id) === true,
+      socialVersion: this.socialVersion(id),
     };
   }
 
+  private pendingCount() {
+    return this.sql
+      .exec<{ total: number }>(
+        "SELECT count(*) AS total FROM submissions WHERE tag=? AND state='pending'",
+        publicTag,
+      )
+      .one().total;
+  }
+
   private page(review: boolean, url: URL) {
+    const refresh = review && url.searchParams.has("previews");
+    const galleryRefresh =
+      refresh && url.searchParams.get("previews") === "gallery";
+    const pending = review && !refresh;
     const limit = review ? 20 : 12;
     const before = Number(
       url.searchParams.get("before") ?? Number.MAX_SAFE_INTEGER,
     );
     if (!Number.isSafeInteger(before) || before < 1)
       return json({ error: "Invalid page." }, 400);
-    const order = review ? "rowid" : "published";
+    const order = pending ? "s.rowid" : "s.published";
+    const namesOnly = !review && url.searchParams.has("profiles");
+    const tags =
+      url.searchParams.get(namesOnly ? "profiles" : "tags")?.split(",") ?? [];
+    const ids = tags.filter((tag) => tag !== publicTag);
+    if (ids.length > 32 || !ids.every(isCreatorTag))
+      return json({ error: "Invalid creator tag." }, 400);
+    const params = ids.map(() => "?").join(",");
+    const creators = ids.length
+      ? this.sql
+          .exec<Profile>(
+            `SELECT id,username FROM profiles WHERE id IN (${params})`,
+            ...ids,
+          )
+          .toArray()
+      : undefined;
+    if (namesOnly) return json(creators ?? []);
+    const filter =
+      ids.length && !tags.includes(publicTag)
+        ? `AND s.profile_id IN (${params})`
+        : "";
     const rows = this.sql
-      .exec<CommunityItem & { cursor: number }>(
-        `SELECT id, title, author, description, ${order} AS cursor FROM submissions WHERE state=? AND ${order} < ? ORDER BY ${order} DESC LIMIT ?`,
-        review ? "pending" : "published",
+      .exec<ItemRow & { cursor: number }>(
+        `SELECT ${itemColumns}, ${order} AS cursor FROM ${itemTables} WHERE s.state=? AND s.tag=? ${filter} AND ${order} < ? ORDER BY ${order} DESC LIMIT ?`,
+        pending ? "pending" : "published",
+        publicTag,
+        ...(filter ? ids : []),
         before,
         limit + 1,
       )
@@ -156,27 +298,41 @@ export class Gallery extends DurableObject<GalleryEnv> {
     const next = rows.length > limit ? rows[limit - 1].cursor : null;
     const items = rows
       .slice(0, limit)
-      .map(({ id, title, author, description }) => ({
-        id,
-        title,
-        author,
-        description,
+      .filter(
+        ({ id }) =>
+          !refresh ||
+          (galleryRefresh
+            ? !this.previewSize(id)
+            : this.socialVersion(id) < SOCIAL_IMAGE_VERSION),
+      )
+      .map(({ id, title, profile_id, username, description }) => ({
+        ...attributed({ id, title, profile_id, username, description }),
+        preview: review ? undefined : this.previewSize(id),
       }));
-    return json({ items, next });
+    return json({
+      items,
+      next,
+      creators,
+      pending: pending ? this.pendingCount() : undefined,
+    });
   }
 
-  private async decide(id: string, publish: boolean, request: Request) {
+  private async decide(
+    id: string,
+    publish: boolean,
+    request: Request,
+    reviewerId?: string,
+  ) {
     const preview = publish ? await readPublication(request) : undefined;
-    // Recheck after reading the body so only one moderator wins.
+    // Ownership and queue state can change while the preview uploads.
+    if (reviewerId && reviewerId !== this.kv.get(ownerKey))
+      return json({ error: "Tag owner required." }, 403);
     if (!this.entry(id, "pending")) return missing();
     const scene = this.kv.get<Scene>("scene:" + id)!;
     if (preview) {
       this.ctx.storage.transactionSync(() => {
-        this.kv.put("preview:" + id, preview.thumbnail);
-        if (preview.social) {
-          this.kv.put("social:" + id, preview.social);
-          this.kv.put("hasSocial:" + id, true);
-        }
+        this.storePreview(id, preview.thumbnail, preview.size);
+        if (preview.social) this.storeSocial(id, preview.social);
         this.sql.exec(
           "UPDATE submissions SET state='published', published=(SELECT coalesce(max(published),0)+1 FROM submissions) WHERE id=?",
           id,
@@ -199,19 +355,73 @@ export class Gallery extends DurableObject<GalleryEnv> {
     return json({ state: "rejected" });
   }
 
+  private async tagInfo(request: Request, admin: boolean) {
+    const method = request.method;
+    if (!["GET", "PUT", "DELETE"].includes(method))
+      return json({ error: "Method not allowed." }, 405, {
+        Allow: "GET, PUT, DELETE",
+      });
+    if (method !== "GET" && !admin)
+      return json({ error: "Moderator key required." }, 401);
+    const identity =
+      method === "PUT" || (method === "GET" && this.kv.get(ownerKey))
+        ? await currentIdentity(this.ctx, request)
+        : undefined;
+    if (method === "PUT") {
+      if (!identity)
+        return json({ error: "A browser session is required." }, 409);
+      this.kv.put(ownerKey, identity.id);
+    } else if (method === "DELETE") this.kv.delete(ownerKey);
+    const owner = this.kv.get<string>(ownerKey);
+    const owned =
+      !!owner && owner === identity?.id && !!this.env.GALLERY_MODERATOR_TOKEN;
+    return json({
+      name: publicTag,
+      claimed: !!owner,
+      owned,
+      pending: owned ? this.pendingCount() : undefined,
+    } satisfies TagInfo);
+  }
+
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = appPath(url);
     const review = path === reviewApi || path.startsWith(reviewApi + "/");
-    if (review && !authenticated(request, this.env.GALLERY_MODERATOR_TOKEN))
-      return json({ error: "Moderator key required." }, 401);
+    const admin =
+      (review || path === publicTagApi) &&
+      authenticated(request, this.env.GALLERY_MODERATOR_TOKEN);
+    if (path === publicTagApi) return this.tagInfo(request, admin);
+    if (
+      (review || path === galleryApi) &&
+      (url.searchParams.get("tag") ?? publicTag) !== publicTag
+    )
+      return json({ error: "Unknown tag." }, 404);
     const match = (review ? reviewRoute : communityRoute).exec(path);
     const action = match?.[2];
     const decision = review && (action === "publish" || action === "reject");
-    const method = decision ? "POST" : "GET";
+    const refresh = review && (action === "social.jpg" || action === "preview");
+    let reviewerId: string | undefined;
+    if (review && !admin) {
+      // Cookie authority is scoped to reviewing this tag. An explicit header
+      // keeps ordinary cross-site form posts from performing a decision.
+      const origin = request.headers.get("Origin");
+      if (
+        !this.env.GALLERY_MODERATOR_TOKEN ||
+        refresh ||
+        url.searchParams.has("previews") ||
+        request.headers.get("X-GPUI-Tag") !== publicTag ||
+        (origin && origin !== url.origin)
+      )
+        return json({ error: "Moderator key required." }, 401);
+      reviewerId = (await currentIdentity(this.ctx, request))?.id;
+      if (!reviewerId || reviewerId !== this.kv.get(ownerKey))
+        return json({ error: "Tag owner required." }, 403);
+    }
+    const method = decision || refresh ? "POST" : "GET";
     if (
       request.method !== method &&
       !(
+        !review &&
         request.method === "HEAD" &&
         (action === "preview" || action === "social.jpg")
       )
@@ -221,10 +431,28 @@ export class Gallery extends DurableObject<GalleryEnv> {
       return this.page(review, url);
     if (!match) return missing();
     const id = match[1];
-    const item = this.entry(id, review ? "pending" : "published");
+    const item = this.entry(id, review && !refresh ? "pending" : "published");
     if (!item) return missing();
+    if (action === "metadata")
+      return json({ ...item, preview: this.previewSize(id) });
     try {
-      if (decision) return await this.decide(id, action === "publish", request);
+      if (refresh && action === "preview") {
+        const { thumbnail, size } = await readGalleryImage(request);
+        if (this.previewSize(id)) return json({ updated: false });
+        this.ctx.storage.transactionSync(() =>
+          this.storePreview(id, thumbnail, size),
+        );
+        return json({ updated: true });
+      }
+      if (refresh) {
+        const image = await readSocialImage(request);
+        if (this.socialVersion(id) >= SOCIAL_IMAGE_VERSION)
+          return json({ updated: false });
+        this.ctx.storage.transactionSync(() => this.storeSocial(id, image));
+        return json({ updated: true });
+      }
+      if (decision)
+        return await this.decide(id, action === "publish", request, reviewerId);
       if (action === "preview" || action === "social.jpg") {
         const key = action === "preview" ? "preview:" : "social:";
         const preview = this.kv.get<PreviewImage>(key + id);
@@ -234,7 +462,10 @@ export class Gallery extends DurableObject<GalleryEnv> {
             "Content-Type": preview.type,
             "Content-Length": String(preview.bytes.byteLength),
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control":
+              action === "preview" && !this.previewSize(id)
+                ? "public, max-age=60"
+                : "public, max-age=86400",
           },
         });
       }

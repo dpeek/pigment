@@ -1,6 +1,7 @@
 import { fontFamilies } from "../font.ts";
 import { iconIds } from "../icons/index.ts";
 import { BOARD_IMAGE_ID_PATTERN } from "./image-assets.ts";
+import { submissionLimits } from "./community.ts";
 import {
   STACK_ALIGNMENTS,
   STACK_DIRECTIONS,
@@ -125,7 +126,19 @@ const component = {
   transform: common.transform,
   props: { anyOf: Object.values(componentProps) },
 };
-const scene = { background: ref("paint"), backgroundAlternate: ref("paint") };
+const detail = (maxLength: number, multiline = false): Schema => ({
+  type: "string",
+  maxLength,
+  pattern: multiline
+    ? "^[^\\x00-\\x09\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f]*$"
+    : "^[^\\x00-\\x1f\\x7f-\\x9f]*$",
+});
+const scene = {
+  background: ref("paint"),
+  backgroundAlternate: ref("paint"),
+  title: detail(submissionLimits.title),
+  description: detail(submissionLimits.description, true),
+};
 const fields = {
   scene,
   rect: { ...common, ...appearance },
@@ -461,7 +474,7 @@ const operationSchemas: Record<string, Schema> = {
       values: { ...object(patchFields, []), minProperties: 1 },
     }),
     description:
-      "Change supplied fields on a layer, or background/backgroundAlternate on the canvas (id null). Null removes an optional field. Structured paint, layout and transform values are replaced as a unit.",
+      "Change supplied fields on a layer, or background, backgroundAlternate, title or description on the canvas (id null). Null removes an optional field. Structured paint, layout and transform values are replaced as a unit.",
   },
   delete: {
     ...object({ op: values("delete"), id }),

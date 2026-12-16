@@ -1,8 +1,11 @@
-import { SOCIAL_IMAGE_SIZE } from "../src/board/image-assets.ts";
+import {
+  SOCIAL_IMAGE_SIZE,
+  SOCIAL_IMAGE_VERSION,
+} from "../src/board/image-assets.ts";
 import { ImageStorageError, readSocialImage } from "./image-storage.ts";
 import { json } from "./json.ts";
 
-type Preview = { revision: number; id: string };
+type Preview = { revision: number; id: string; version?: number };
 
 export class BoardPreviews {
   constructor(
@@ -24,21 +27,27 @@ export class BoardPreviews {
     if (preview?.revision === this.revision()) return preview;
   }
 
+  // Older previews remain readable until an editor copies the link again.
+  private reusable() {
+    const current = this.current();
+    return current?.version === SOCIAL_IMAGE_VERSION ? current : undefined;
+  }
+
   async update(request: Request, url: URL) {
     if (request.method === "GET")
-      return json({ revision: this.current()?.revision ?? null });
+      return json({ revision: this.reusable()?.revision ?? null });
     if (request.method !== "PUT")
       return json({ error: "Method not allowed." }, 405, { Allow: "GET, PUT" });
     const revision = this.revision();
     const conflict = () => json({ error: "Revision changed." }, 409);
     if (url.searchParams.get("revision") !== String(revision))
       return conflict();
-    if (this.current()) return json({ revision });
+    if (this.reusable()) return json({ revision });
     const id = crypto.randomUUID();
     try {
       const image = await readSocialImage(request);
       if (this.revision() !== revision) return conflict();
-      if (this.current()) return json({ revision });
+      if (this.reusable()) return json({ revision });
       await this.bucket.put(this.key(id), image.bytes, {
         httpMetadata: { contentType: image.type },
       });
@@ -49,11 +58,15 @@ export class BoardPreviews {
     }
     // An edit or another tab's upload can win while R2 is writing.
     const previous = this.stored();
-    if (this.revision() !== revision || previous?.revision === revision) {
+    if (this.revision() !== revision || this.reusable()) {
       this.ctx.waitUntil(this.bucket.delete(this.key(id)));
       return this.revision() !== revision ? conflict() : json({ revision });
     }
-    this.ctx.storage.kv.put("preview", { id, revision });
+    this.ctx.storage.kv.put("preview", {
+      id,
+      revision,
+      version: SOCIAL_IMAGE_VERSION,
+    });
     if (previous) this.ctx.waitUntil(this.bucket.delete(this.key(previous.id)));
     return json({ revision }, 201);
   }
@@ -90,8 +103,8 @@ function escape(value: string) {
 export function socialTags({
   image,
   canonical,
-  title = "Pigment artboard",
-  description = "Open this shared artboard in Pigment.",
+  title = "GPUI artboard",
+  description = "Open this shared artboard in GPUI.",
   fullSize = true,
 }: {
   image: string;
@@ -102,7 +115,7 @@ export function socialTags({
 }) {
   const tags = {
     "og:type": "website",
-    "og:site_name": "Pigment",
+    "og:site_name": "GPUI",
     "og:title": title,
     "og:description": description,
     ...(canonical && { "og:url": canonical }),

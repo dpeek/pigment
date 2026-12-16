@@ -1,5 +1,5 @@
 import { test, expect, afterEach } from "bun:test";
-import { createSharePreview } from "../src/board/preview.ts";
+import { createSharePreview, shareLayout } from "../src/board/preview.ts";
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -105,4 +105,25 @@ test("blank boards, offline uploads, encoding errors and timeouts all allow an o
     ),
   ).toBeUndefined();
   expect(calls).toBe(5);
+});
+
+test("social cards use the full available height or width without cropping or stretching", () => {
+  for (const [width, height, w, h] of [
+    [1000, 1200, 525, 630],
+    [800, 800, 630, 630],
+    [2400, 1260, 1200, 630],
+    [40000, 2000, 1200, 60],
+    [8, 4, 1200, 600],
+    [1, 10000, 1, 630],
+  ]) {
+    const bounds = { x: 428, y: -17, width, height };
+    const layout = shareLayout(bounds);
+    expect(layout.width).toBe(w);
+    expect(layout.height).toBe(h);
+    const { x, y, zoom } = layout.camera;
+    expect((bounds.x + width / 2) * zoom + x).toBeCloseTo(w / 2);
+    expect((bounds.y + height / 2) * zoom + y).toBeCloseTo(h / 2);
+    expect(width * zoom).toBeLessThanOrEqual(w + 0.5);
+    expect(height * zoom).toBeLessThanOrEqual(h + 0.5);
+  }
 });
