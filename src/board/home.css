@@ -35,12 +35,13 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   padding: 18px var(--inset);
 }
 #artboards header {
+  --control-height: 34px;
   padding-block: 13px;
   border-bottom: 1px solid var(--line);
 }
 #artboards h1 {
   margin: 0;
-  height: 44px;
+  height: var(--control-height);
   aspect-ratio: 1;
   background: url("../assets/gpui.svg") center / contain no-repeat;
 }
@@ -49,7 +50,7 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   align-items: center;
   justify-content: center;
   margin-left: auto;
-  min-height: 34px;
+  min-height: var(--control-height);
   padding: 0 14px;
   background: var(--theme-accent);
   font-size: 13px;
@@ -89,7 +90,7 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   font-size: 13px;
   font-weight: 500;
   padding: 0 14px;
-  min-height: 34px;
+  min-height: var(--control-height);
   border-radius: 17px;
   border: 1px solid var(--line);
   color: var(--theme-text-muted);
@@ -229,9 +230,6 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   color: var(--theme-text);
 }
 @media (max-width: 560px) {
-  #artboards h1 {
-    height: 37px;
-  }
   #artboards header,
   #artboards footer {
     gap: 8px;
