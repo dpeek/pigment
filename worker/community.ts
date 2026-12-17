@@ -245,6 +245,20 @@ export class Gallery extends DurableObject<GalleryEnv> {
       .map((row) => row.id);
   }
 
+  // Used only to enrich the creator's private library. Source keys never
+  // appear in public gallery metadata. Later publications replace earlier ones.
+  publicationsFor(account: string) {
+    const rows = this.sql.exec<{ source: string; id: string }>(
+      `SELECT s.source, s.id FROM ${itemTables}
+       WHERE p.account=? AND s.state='published' AND s.tag=? ORDER BY s.published`,
+      account,
+      publicTag,
+    );
+    const latest: Record<string, string> = {};
+    for (const { source, id } of rows) latest[source] = id;
+    return latest;
+  }
+
   published(id: string) {
     const item = this.entry(id, "published");
     if (!item) return;

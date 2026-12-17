@@ -47,6 +47,8 @@ Collaborators can edit the artwork and submit it without changing its credit.
 
 Home shows your creations, recently opened boards and published artwork in a single gallery.
 Select your username to see your saved creations and published snapshots.
+When a creation and its latest publication both match, one tile opens the
+editable board. Select the eye on that tile to view the published snapshot.
 Use **liked** for favorites and **public** for approved snapshots. Combining filters
 includes matches from any of them. Clear the filters to see everything, including
 older and shared links. Opening an edit link never claims the board. The URL

@@ -81,6 +81,7 @@ export function libraryBoards(
         (here.thumbnailRevision ?? -1) >= item.thumbnail);
     result.push({
       id: item.id,
+      publishedId: item.publishedId,
       creatorId: user.id,
       access: "edit",
       path: "/api/library/" + item.id + "/open",

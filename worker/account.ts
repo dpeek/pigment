@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { galleryId } from "../src/board/community.ts";
 import type { Creation, Library } from "../src/board/community.ts";
 import type { Artboard } from "./index.ts";
+import type { Gallery } from "./community.ts";
 import {
   ImageStorageError,
   readThumbnail,
@@ -180,7 +181,7 @@ export async function libraryRequest(
   ctx: Context,
   request: Request,
   boards: DurableObjectNamespace<Artboard>,
-  publishedIds: (ids: string[]) => Promise<string[]>,
+  gallery: DurableObjectStub<Gallery>,
 ) {
   const url = new URL(request.url);
   const path = url.pathname.slice("/api/library".length);
@@ -221,7 +222,20 @@ export async function libraryRequest(
   )
     return json({ error: "Invalid session or origin." }, 403);
   if (request.method !== "POST") return json({ error: "POST required." }, 405);
-  if (path === "") return json(await store.list());
+  if (path === "") {
+    const library = await store.list();
+    if (library.boards.length) {
+      // Match the same Durable Object ID used by Artboard.submission, even
+      // for publications that predate the account library.
+      const published = await gallery
+        .publicationsFor(user.id)
+        .catch(() => undefined);
+      if (published && Object.keys(published).length)
+        for (const board of library.boards)
+          board.publishedId = published[boards.idFromName(board.id).toString()];
+    }
+    return json(library);
+  }
   if (id && resource[2] === "preview") {
     const revision = Number(url.searchParams.get("revision"));
     const width = Number(url.searchParams.get("width")),
@@ -265,7 +279,7 @@ export async function libraryRequest(
       !likes.every((k) => typeof k === "string" && publicId.test(k))
     )
       return missing();
-    const published = likes.length ? await publishedIds(likes) : [];
+    const published = likes.length ? await gallery.publishedIds(likes) : [];
     // A local link or claimed creator ID is never proof of authorship.
     const owned: string[] = [];
     for (const ref of refs) {
@@ -290,7 +304,7 @@ export async function libraryRequest(
   ) {
     const { source, id, liked } = body;
     if (source === "gallery") {
-      if (!publicId.test(id) || !(await publishedIds([id])).length)
+      if (!publicId.test(id) || !(await gallery.publishedIds([id])).length)
         return missing();
     } else if (source !== "board" || !boardId.test(id)) return missing();
     return (await store.like(source, id, liked))

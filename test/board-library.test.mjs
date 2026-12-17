@@ -11,6 +11,7 @@ const user = {
 const id = crypto.randomUUID();
 const creation = {
   id,
+  publishedId: "sunrise-study",
   title: "Sunrise",
   description: "Morning light",
   modified: 90,
@@ -46,6 +47,7 @@ test("restored creations use owner-only URLs and merge with local visits without
   expect(boards.length).toBe(2);
   expect(boards[0]).toMatchObject({
     path: "/api/library/" + id + "/open",
+    publishedId: "sunrise-study",
     thumbnail: "/api/library/" + id + "/preview?v=5",
     opened: 100,
     liked: true,

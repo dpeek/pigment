@@ -90,6 +90,7 @@ export function submissionFields(input: unknown): Submission | undefined {
 
 export type Creation = {
   id: string;
+  publishedId?: string;
   title?: string;
   description?: string;
   revision: number;

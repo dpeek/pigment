@@ -73,6 +73,7 @@ export type GalleryCard = {
   creator?: Profile;
   description?: string;
   path: string;
+  publishedPath?: string;
   image?: string;
   preview?: PreviewSize;
   liked: boolean;
@@ -88,6 +89,7 @@ export function galleryCards(
   profileId?: string,
 ) {
   const cards: GalleryCard[] = [];
+  const represented = new Set<string>();
   for (const board of boards) {
     const mine = identityId && board.creatorId === identityId;
     if (
@@ -97,15 +99,20 @@ export function galleryCards(
       !(tags.includes("liked") && board.liked)
     )
       continue;
+    // Only fold a snapshot into an editable tile that passed the filters.
+    const publication = mine && board.access === "edit" && board.publishedId;
+    if (publication) represented.add(publication);
+    const publishedPath = publication ? galleryPath + publication : undefined;
     cards.push({
       source: "board",
       owned: !!mine,
       id: board.id,
       path: board.path,
+      publishedPath,
       title: boardName(board),
       creator: board.creator,
       description: board.description,
-      image: board.thumbnail,
+      image: board.thumbnail ?? (publishedPath && publishedPath + "/preview"),
       preview: board.preview,
       liked: board.liked,
     });
@@ -113,6 +120,7 @@ export function galleryCards(
   const showPublic = !tags.length || tags.includes(publicTag);
   if (showPublic || tags.includes("liked") || tags.some(isCreatorTag)) {
     for (const item of published) {
+      if (represented.has(item.id)) continue;
       const heart = liked(item.id);
       if (
         !showPublic &&

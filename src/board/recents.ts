@@ -7,6 +7,7 @@ export type RecentBoard = {
   path: string;
   access: Board["access"];
   creatorId?: string;
+  publishedId?: string;
   name: string;
   liked: boolean;
   creator?: Profile;

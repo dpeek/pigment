@@ -187,7 +187,7 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
 #artboards .board-meta:hover {
   background: rgb(255 255 255 / 28%);
 }
-#artboards .board-like {
+#artboards :is(.board-like, .board-published) {
   position: absolute;
   top: 9px;
   right: 9px;
@@ -199,10 +199,13 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   background: rgb(0 0 0 / 43%);
   color: white;
 }
-#artboards .board-like:hover {
+#artboards .board-published {
+  right: 49px;
+}
+#artboards :is(.board-like, .board-published):hover {
   background: rgb(0 0 0 / 68%);
 }
-.board-like svg {
+:is(.board-like, .board-published) svg {
   pointer-events: none;
   width: 18px;
   height: 18px;

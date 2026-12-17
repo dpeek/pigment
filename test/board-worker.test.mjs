@@ -2078,7 +2078,13 @@ test("a passkey restores the same creator and curator on another browser, rotati
     });
     expect((await owner.json()).owned).toBe(true);
     const artwork = await submitStudy(origin, "Before rename", url);
+    expect(
+      (await (await library(a)).json()).boards[0].publishedId,
+    ).toBeUndefined();
     await publishStudy(origin, artwork);
+    expect((await (await library(a)).json()).boards[0].publishedId).toBe(
+      artwork,
+    );
     const options = await (await account(a, "save")).json();
     expect(options.user.name).toBe(a.username);
     expect(options.rp.id).toBe(hostname);
@@ -2274,7 +2280,7 @@ test("a passkey restores the same creator and curator on another browser, rotati
     });
     expect(restored.cookie).not.toBe(original.cookie);
     expect((await (await library(restored)).json()).boards).toMatchObject([
-      { id: created, liked: true },
+      { id: created, liked: true, publishedId: artwork },
     ]);
     expect((await account(b, "status")).status).toBe(401);
     expect(
@@ -2440,6 +2446,29 @@ test("anonymous libraries index each creation, sync likes and guard links, thumb
       ).ok,
     ).toBe(true);
     expect((await list(a)).boards).toHaveLength(3);
+    // Publishing a new revision replaces the link only after approval.
+    const submit = async (revision) => {
+      const path = url + "/submission";
+      expect((await post(a, path, { title: "Night", revision })).status).toBe(
+        202,
+      );
+      return (await (await fetch(origin + path)).json()).submission.id;
+    };
+    const original = await submitStudy(origin, "Night", url);
+    await publishStudy(origin, original);
+    const revision = await post(a, url + "/operations", {
+      requestId: crypto.randomUUID(),
+      operations: [{ op: "set", id: null, values: { title: "Night II" } }],
+    });
+    const next = await submit((await revision.json()).revision);
+    const linked = async (who) =>
+      (await list(who)).boards
+        .filter((board) => board.publishedId)
+        .map((board) => [board.id, board.publishedId]);
+    expect(await linked(a)).toEqual([[id, original]]);
+    await publishStudy(origin, next);
+    expect(await linked(a)).toEqual([[id, next]]);
+    expect(await linked(b)).toEqual([]);
   } finally {
     await runtime.dispose();
   }

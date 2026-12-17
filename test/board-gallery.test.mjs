@@ -150,6 +150,56 @@ test("one mosaic filters by creator, keeps preview sizes and separates public li
   assert.equal(all[2].image, "/gallery/one/preview?gallery=1");
 });
 
+test("only an included owner edit tile replaces its latest published snapshot", () => {
+  const creator = { id: crypto.randomUUID(), username: "silver-fish" };
+  const board = {
+    creator,
+    creatorId: "owner",
+    id: "draft",
+    access: "edit",
+    path: "/api/library/draft/open",
+    name: "Revised",
+    liked: false,
+    publishedId: "study",
+  };
+  const snapshot = { creator, id: "study", title: "Study" };
+  const other = { ...snapshot, id: "other" };
+  const cards = (tags, user = "owner", entry = board) =>
+    galleryCards(
+      [entry],
+      [snapshot, other],
+      tags,
+      (id) => id === "study",
+      user,
+      creator.id,
+    );
+  for (const tags of [[], [creator.id], [creator.id, "public"]]) {
+    const feed = cards(tags);
+    assert.deepEqual(
+      feed.map((item) => item.id),
+      ["draft", "other"],
+    );
+    assert.equal(feed[0].path, board.path);
+    assert.equal(feed[0].publishedPath, "/gallery/study");
+    assert.equal(feed[0].image, "/gallery/study/preview");
+    assert.equal(feed[0].liked, false);
+  }
+  assert.deepEqual(
+    cards(["public"]).map((item) => item.id),
+    ["study", "other"],
+  );
+  assert.deepEqual(
+    cards(["liked"]).map((item) => item.id),
+    ["study"],
+  );
+  assert.equal(cards([], "collaborator").length, 3);
+  assert.equal(
+    cards([], "owner", { ...board, thumbnail: "draft-preview" })[0].image,
+    "draft-preview",
+  );
+  assert.equal(cards([], "owner", { ...board, access: "view" }).length, 3);
+});
+
 test("a shared edit link, a matching byline and an unclaimed board never establish authorship", () => {
   const boards = [
     { id: "old", access: "edit" },

@@ -864,9 +864,7 @@ export default {
       });
     const boards = boardNamespace(ctx);
     if (pathname === "/api/library" || pathname.startsWith("/api/library/"))
-      return libraryRequest(ctx, request, boards, (ids) =>
-        gallery(ctx).publishedIds(ids),
-      );
+      return libraryRequest(ctx, request, boards, gallery(ctx));
     if (pathname === boardsUrl && request.method === "POST")
       return createBoard(ctx, request);
     if (pathname === boardsUrl + "/schema" && request.method === "GET")

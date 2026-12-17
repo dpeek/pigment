@@ -356,6 +356,7 @@ export function showBoardHome(
       published(item) {
         published.unshift(item);
         likedItems.delete(item.id);
+        if (item.creator.id === identity?.profileId) void library?.sync();
       },
       lostAccess() {
         setPending(0);
@@ -408,6 +409,18 @@ export function showBoardHome(
     }
     link.append(art, element("strong", "board-name", item.title));
     card.append(link);
+    if (item.publishedPath) {
+      const view = element("a", "board-published");
+      view.href = item.publishedPath;
+      view.title = "View published version";
+      view.setAttribute(
+        "aria-label",
+        "View published version of " + item.title,
+      );
+      view.innerHTML =
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12C6 3 18 3 22 12C18 21 6 21 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+      card.append(view);
+    }
     if (item.creator) {
       const profile = profiles.get(item.creator.id) ?? item.creator;
       const creator = element("a", "board-meta", profile.username);
