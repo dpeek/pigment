@@ -9,8 +9,7 @@ import {
 import { appHost } from "../src/base-path.ts";
 import {
   normalizeUsername,
-  publicTag,
-  systemProfile,
+  reservedTags,
   usernameHint,
   type Profile,
 } from "../src/board/community.ts";
@@ -83,16 +82,9 @@ export async function identityRequest(
       body && typeof body === "object" && "username" in body && body.username,
     );
     if (!username) return json({ error: usernameHint }, 400);
-    const reserved = [
-      systemProfile.username,
-      publicTag,
-      "liked",
-      "me",
-      "others",
-    ];
     // The unique index arbitrates simultaneous claims, including generated names.
     if (
-      reserved.includes(username) ||
+      reservedTags.has(username) ||
       !sql.exec(
         "UPDATE OR IGNORE profiles SET username=? WHERE account=?",
         username,

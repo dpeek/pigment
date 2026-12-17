@@ -120,7 +120,7 @@ export class Gallery extends DurableObject<GalleryEnv> {
   }
 
   // The session's account ID stays private. Only the independent profile ID
-  // is used in links and snapshots, and names always come from this table.
+  // is used for attribution, and names always come from this table.
   profileFor(account: string, suggested?: string): Profile {
     const existing = this.sql
       .exec<Profile>(
@@ -278,31 +278,37 @@ export class Gallery extends DurableObject<GalleryEnv> {
       return json({ error: "Invalid page." }, 400);
     const order = pending ? "s.rowid" : "s.published";
     const namesOnly = !review && url.searchParams.has("profiles");
-    const tags =
-      url.searchParams.get(namesOnly ? "profiles" : "tags")?.split(",") ?? [];
-    const ids = tags.filter((tag) => tag !== publicTag);
-    if (ids.length > 32 || !ids.every(isCreatorTag))
+    const tags = url.searchParams
+      .getAll(namesOnly ? "profiles" : "tags")
+      .flatMap((value) => value.split(","))
+      .map((tag) => tag.toLowerCase());
+    const keys = [...new Set(tags.filter((tag) => tag !== publicTag))];
+    if (keys.length > 32 || !keys.every(isCreatorTag))
       return json({ error: "Invalid creator tag." }, 400);
-    const params = ids.map(() => "?").join(",");
-    const creators = ids.length
+    const params = keys.map(() => "?").join(",");
+    const creators = keys.length
       ? this.sql
           .exec<Profile>(
-            `SELECT id,username FROM profiles WHERE id IN (${params})`,
-            ...ids,
+            `SELECT id,username FROM profiles WHERE id IN (${params}) OR username IN (${params})`,
+            ...keys,
+            ...keys,
           )
           .toArray()
       : undefined;
     if (namesOnly) return json(creators ?? []);
-    const filter =
-      ids.length && !tags.includes(publicTag)
-        ? `AND s.profile_id IN (${params})`
-        : "";
+    const ids = tags.includes(publicTag)
+      ? undefined
+      : creators?.map((p) => p.id);
+    if (ids && !ids.length) return json({ items: [], next: null, creators });
+    const filter = ids
+      ? `AND s.profile_id IN (${ids.map(() => "?").join(",")})`
+      : "";
     const rows = this.sql
       .exec<ItemRow & { cursor: number }>(
         `SELECT ${itemColumns}, ${order} AS cursor FROM ${itemTables} WHERE s.state=? AND s.tag=? ${filter} AND ${order} < ? ORDER BY ${order} DESC LIMIT ?`,
         pending ? "pending" : "published",
         publicTag,
-        ...(filter ? ids : []),
+        ...(ids ?? []),
         before,
         limit + 1,
       )

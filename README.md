@@ -50,11 +50,12 @@ Select your username to see your saved creations and published snapshots.
 Use **liked** for favorites and **public** for approved snapshots. Combining filters
 includes matches from any of them. Clear the filters to see everything, including
 older and shared links. Opening an edit link never claims the board. The URL
-records the filters (for example, `/?tags=public,liked`). Old `me` links select
+records the filters (for example, `/?tags=liked,public,quiet-orchid`). Old `me` links select
 your current username and old `others` links open **public**.
 Sharing that URL shares the filter only. Each browser uses its own saved links.
-Creator tags use a permanent public profile ID so a name change keeps the same
-links. Existing gallery snapshots belong to the reserved [gpui](https://gpui.app/?tags=gpui)
+Creator tags use the current username. Older links with a public profile ID
+still open the same creator and update to show their current username.
+Existing gallery snapshots belong to the reserved [gpui](https://gpui.app/?tags=gpui)
 system profile. It has no login or moderation privileges.
 
 A cookie keeps your identity for up to a year and renews on visits after 30 days.
@@ -65,8 +66,8 @@ to create a passkey. Creation and sharing still work without one.
 After saving, choose **Change username** in the same dialog. Use 3–24 English
 letters or digits, with optional single hyphens between words. Names are unique
 and saved in lowercase. GPUI reserves `gpui` and the gallery filter names.
-Your new name appears on existing work, and your old name becomes available
-to others. Links to your creator tag stay the same.
+Your new name appears on existing work. Your old name is available immediately.
+Links containing that name will show the new holder's work if someone claims it.
 
 Choose **Restore identity** on another browser with access to that passkey.
 Your editable creations, previews, likes, username, public credit and any tag

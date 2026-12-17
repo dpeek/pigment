@@ -1729,7 +1729,23 @@ test("a stable creator tag follows the original user even when a collaborator ed
     ).json();
     expect(items.map((i) => i.title)).toEqual(["A"]);
     expect(creators).toEqual([creator]);
-    expect(profilePath(items[0].creator)).toBe("/?tags=" + creator.id);
+    expect(profilePath(items[0].creator)).toBe("/?tags=" + creator.username);
+    const byTag = async (tags) =>
+      (await fetch(origin + "/api/gallery?tags=" + tags)).json();
+    expect(await byTag(creator.username.toUpperCase())).toMatchObject({
+      items,
+      creators,
+    });
+    expect(await byTag(creator.username + "," + creator.id)).toMatchObject({
+      items,
+      creators,
+    });
+    expect(await byTag("unused-name")).toEqual({
+      items: [],
+      creators: [],
+      next: null,
+    });
+    expect((await byTag("public," + creator.username)).items).toHaveLength(2);
     expect(JSON.stringify(items)).not.toContain(a.id);
     expect(
       (await (await fetch(origin + "/api/gallery?tags=gpui")).json()).items,
@@ -2087,36 +2103,40 @@ test("a passkey restores the same creator and curator on another browser, rotati
         [-3, new Uint8Array(Buffer.from(jwk.y, "base64url"))],
       ]),
     );
-    const keyId = randomBytes(32);
-    const credential = {
-      id: encode(keyId),
-      rawId: encode(keyId),
-      type: "public-key",
-      clientExtensionResults: {},
-    };
-    const authData = Buffer.concat([
-      hash(options.rp.id),
-      Buffer.from([0x45, 0, 0, 0, 0]),
-      Buffer.alloc(16),
-      Buffer.from([0, keyId.length]),
-      keyId,
-      cose,
-    ]);
-    const registration = {
-      ...credential,
-      response: {
-        clientDataJSON: encode(client("webauthn.create", options.challenge)),
-        attestationObject: encode(
-          isoCBOR.encode(
-            new Map([
-              ["fmt", "none"],
-              ["attStmt", new Map()],
-              ["authData", new Uint8Array(authData)],
-            ]),
+    function registrationFor(options) {
+      const keyId = randomBytes(32);
+      const credential = {
+        id: encode(keyId),
+        rawId: encode(keyId),
+        type: "public-key",
+        clientExtensionResults: {},
+      };
+      const authData = Buffer.concat([
+        hash(options.rp.id),
+        Buffer.from([0x45, 0, 0, 0, 0]),
+        Buffer.alloc(16),
+        Buffer.from([0, keyId.length]),
+        keyId,
+        cose,
+      ]);
+      const registration = {
+        ...credential,
+        response: {
+          clientDataJSON: encode(client("webauthn.create", options.challenge)),
+          attestationObject: encode(
+            isoCBOR.encode(
+              new Map([
+                ["fmt", "none"],
+                ["attStmt", new Map()],
+                ["authData", new Uint8Array(authData)],
+              ]),
+            ),
           ),
-        ),
-      },
-    };
+        },
+      };
+      return { registration, credential };
+    }
+    const { registration, credential } = registrationFor(options);
     expect((await account(b, "save/verify", registration)).status).toBe(409);
     const saved = await account(a, "save/verify", registration);
     expect(saved.status).toBe(200);
@@ -2168,16 +2188,43 @@ test("a passkey restores the same creator and curator on another browser, rotati
       expect((await rename(original, taken)).status).toBe(409);
     }
     expect((await open(original)).username).toBe(a.username);
+    const other = await open();
+    const otherOptions = await (await account(other, "save")).json();
+    const second = await account(
+      other,
+      "save/verify",
+      registrationFor(otherOptions).registration,
+    );
+    expect(second.status).toBe(200);
+    const claimant = await open({
+      cookie: second.headers.get("set-cookie").split(";")[0],
+    });
+    const released = "first-studio";
+    expect((await rename(original, released)).status).toBe(200);
+    expect((await rename(claimant, released)).status).toBe(409);
     const creator = { id: a.profileId, username: "studio-42" };
     expect(await (await rename(original, " Studio-42 ")).json()).toEqual(
       creator,
     );
     expect((await rename(original, creator.username)).status).toBe(200);
     expect((await open(original)).username).toBe(creator.username);
+    expect((await rename(claimant, released)).status).toBe(200);
+    expect(
+      await (await fetch(origin + "/api/gallery?tags=" + released)).json(),
+    ).toEqual({
+      items: [],
+      next: null,
+      creators: [{ id: other.profileId, username: released }],
+    });
     const page = await (
       await fetch(origin + "/api/gallery?tags=" + a.profileId)
     ).json();
     expect(page.items).toMatchObject([{ id: artwork, creator }]);
+    expect(
+      await (
+        await fetch(origin + "/api/gallery?tags=" + creator.username)
+      ).json(),
+    ).toEqual(page);
     expect(
       (await (await fetch(origin + "/gallery/" + artwork + "/metadata")).json())
         .creator,

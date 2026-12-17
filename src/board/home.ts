@@ -3,11 +3,13 @@ import "./community.css";
 import {
   galleryApi,
   galleryPath,
+  galleryTags,
   publicTag,
   publicTagApi,
   type TagInfo,
   profilePath,
   isCreatorTag,
+  isProfileId,
   type Profile,
   type CommunityItem,
   type CommunityPage,
@@ -16,7 +18,7 @@ import {
 import {
   createPublicLikes,
   galleryCards,
-  galleryTags,
+  galleryTagUrl,
   likePrefix,
   readGalleryTags,
   resolveTag,
@@ -260,6 +262,32 @@ export function showBoardHome(
   let reviewScope: AbortController | undefined;
   const published: CommunityPage["items"] = [];
   const profiles = new Map<string, Profile>();
+  function rememberProfile(profile: Profile) {
+    if (
+      identity?.profileId === profile.id &&
+      identity.username !== profile.username
+    )
+      return;
+    const previous = profiles.get(profile.id);
+    if (previous && profiles.get(previous.username)?.id === profile.id)
+      profiles.delete(previous.username);
+    profiles.set(profile.id, profile);
+    profiles.set(profile.username, profile);
+  }
+  function rememberIdentity() {
+    if (identity?.profileId)
+      rememberProfile({ id: identity.profileId, username: identity.username });
+  }
+  function activeTags() {
+    return recovering
+      ? []
+      : readGalleryTags(new URL(location.href), identity?.profileId, profiles);
+  }
+  function communityScope(active: string[]) {
+    const creators = active.filter(isCreatorTag);
+    if (creators.length && active.includes(publicTag)) creators.push(publicTag);
+    return creators.join(",");
+  }
   let scope = "";
   const likedItems = new Map<string, CommunityPage["items"][number] | null>();
   let previews: PreviewSize[] = [];
@@ -273,7 +301,12 @@ export function showBoardHome(
       history.pushState(
         null,
         "",
-        toggleGalleryTag(new URL(location.href), tag, identity?.profileId),
+        toggleGalleryTag(
+          new URL(location.href),
+          tag,
+          identity?.profileId,
+          profiles,
+        ),
       );
       list.scrollTop = 0;
       render();
@@ -287,7 +320,13 @@ export function showBoardHome(
     galleryTags.map((tag) => [tag, tagButton(tag)]),
   );
   filters.hidden = recovering;
-  const setProfile = profileControl(tags.get("me")!, signal, render);
+  const setProfile = profileControl(tags.get("me")!, signal, () => {
+    // Keep an active creator filter on this profile while releasing its old name.
+    const active = activeTags();
+    rememberIdentity();
+    replaceTags(active);
+    render();
+  });
   const badge = element("span", "pending-count");
   badge.hidden = true;
   tags.get(publicTag)!.append(badge);
@@ -371,11 +410,7 @@ export function showBoardHome(
     card.append(link);
     if (item.creator) {
       const profile = profiles.get(item.creator.id) ?? item.creator;
-      const username =
-        identity?.profileId === profile.id
-          ? identity.username
-          : profile.username;
-      const creator = element("a", "board-meta", username);
+      const creator = element("a", "board-meta", profile.username);
       creator.href = profilePath(profile);
       card.append(creator);
     }
@@ -392,8 +427,7 @@ export function showBoardHome(
       else likes.set(item.id, liked);
       mark(liked);
       storageNote();
-      if (!liked && readGalleryTags(new URL(location.href)).includes("liked"))
-        render();
+      if (!liked && activeTags().includes("liked")) render();
     });
     like.className = "board-like";
     like.setAttribute("aria-label", "Like " + item.title);
@@ -456,10 +490,10 @@ export function showBoardHome(
       if (!response.ok) throw new Error();
       const page: CommunityPage = await response.json();
       if (requestedScope !== scope) return;
-      for (const profile of page.creators ?? [])
-        profiles.set(profile.id, profile);
-      for (const item of page.items)
-        profiles.set(item.creator.id, item.creator);
+      for (const profile of page.creators ?? []) rememberProfile(profile);
+      for (const item of page.items) rememberProfile(item.creator);
+      // Resolving a name to its ID doesn't invalidate the page we just loaded.
+      scope = communityScope(activeTags());
       const existing = new Set(published.map((item) => item.id));
       published.push(...page.items.filter((item) => !existing.has(item.id)));
       cursor = page.next;
@@ -471,20 +505,20 @@ export function showBoardHome(
     }
   }
 
+  function replaceTags(active: string[]) {
+    if (!active.length) return;
+    const canonical = galleryTagUrl(new URL(location.href), active, profiles);
+    if (canonical.href !== location.href)
+      history.replaceState(history.state, "", canonical);
+  }
   function render(nextPage = false) {
     const mine = tags.get("me")!;
     mine.textContent = identity?.username ?? "me";
     mine.title = identity ? "Created by " + identity.username : "Created by me";
-    const active = recovering
-      ? []
-      : readGalleryTags(new URL(location.href), identity?.profileId);
+    const active = activeTags();
+    replaceTags(active);
     const creatorTags = active.filter(isCreatorTag);
-    const nextScope = creatorTags.length
-      ? [
-          ...creatorTags,
-          ...(active.includes(publicTag) ? [publicTag] : []),
-        ].join(",")
-      : "";
+    const nextScope = communityScope(active);
     if (scope !== nextScope) {
       scope = nextScope;
       published.length = 0;
@@ -496,10 +530,20 @@ export function showBoardHome(
         tags.set(id, tagButton(id));
     for (const [tag, button] of tags) {
       if (isCreatorTag(tag)) {
-        button.hidden = !active.includes(tag) && !profiles.has(tag);
+        const profile = profiles.get(tag);
+        if (profile && profile.id !== tag) {
+          button.remove();
+          tags.delete(tag);
+          continue;
+        }
+        button.hidden = !active.includes(tag) && !profile;
         button.textContent =
-          profiles.get(tag)?.username ??
-          (cursor === undefined ? "…" : "Unknown user");
+          profile?.username ??
+          (!isProfileId(tag)
+            ? tag
+            : cursor === undefined
+              ? "…"
+              : "Unknown user");
       }
       button.setAttribute(
         "aria-pressed",
@@ -598,6 +642,7 @@ export function showBoardHome(
       );
       void library.sync();
     }
+    rememberIdentity();
     setProfile(identity);
     if (identity?.profileId) {
       tags.get(identity.profileId)?.remove();
@@ -647,7 +692,7 @@ export function showBoardHome(
         );
         if (!response.ok) return;
         const updated: Profile[] = await response.json();
-        for (const profile of updated) profiles.set(profile.id, profile);
+        for (const profile of updated) rememberProfile(profile);
       }
       if (!signal.aborted && ids.length) render();
     } catch {

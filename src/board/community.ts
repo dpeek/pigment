@@ -4,6 +4,8 @@ export const galleryApi = basePath + "/api/gallery";
 export const galleryPath = basePath + "/gallery/";
 export const reviewApi = basePath + "/api/review";
 export const publicTag = "public";
+export const galleryTags = ["me", "liked", publicTag] as const;
+export const reservedTags = new Set<string>([...galleryTags, "others"]);
 export const publicTagApi = basePath + "/api/tags/" + publicTag;
 export type TagInfo = {
   name: typeof publicTag;
@@ -34,7 +36,7 @@ export function normalizeUsername(input: unknown) {
   return name.toLowerCase();
 }
 
-export function isCreatorTag(tag: string) {
+export function isProfileId(tag: string) {
   return (
     tag === systemProfile.id ||
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
@@ -42,8 +44,14 @@ export function isCreatorTag(tag: string) {
     )
   );
 }
+export function isCreatorTag(tag: string) {
+  return (
+    isProfileId(tag) ||
+    (!reservedTags.has(tag) && normalizeUsername(tag) === tag)
+  );
+}
 export function profilePath(profile: Profile) {
-  return basePath + "/?tags=" + encodeURIComponent(profile.id);
+  return basePath + "/?tags=" + encodeURIComponent(profile.username);
 }
 export type CommunityItem = Submission & { id: string; creator: Profile };
 export type CommunityPage = {

@@ -1,5 +1,5 @@
 import { basePath, legacyPath } from "../base-path.ts";
-import { isCreatorTag, type PreviewSize, type Profile } from "./community.ts";
+import { isProfileId, type PreviewSize, type Profile } from "./community.ts";
 import type { Board } from "./client.ts";
 
 export type RecentBoard = {
@@ -72,7 +72,7 @@ function decode(id: string, raw: string | null): RecentBoard | undefined {
       liked: item.liked === true || item.pinned === true,
       creator:
         typeof item.creator?.id === "string" &&
-        isCreatorTag(item.creator.id) &&
+        isProfileId(item.creator.id) &&
         typeof item.creator.username === "string"
           ? item.creator
           : undefined,

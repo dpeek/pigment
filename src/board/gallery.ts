@@ -3,45 +3,67 @@ import {
   type Profile,
   galleryId,
   galleryPath,
+  galleryTags,
   publicTag,
   type CommunityPage,
   type PreviewSize,
 } from "./community.ts";
 import { boardName, browserStorage, type RecentBoard } from "./recents.ts";
 
-export const galleryTags = ["me", "liked", publicTag] as const;
 export type GalleryTag = string;
+type Profiles = ReadonlyMap<string, Profile>;
 
 export function resolveTag(tag: GalleryTag, profileId?: string) {
   if (tag === "me" && profileId) return profileId;
   return tag === "others" ? publicTag : tag;
 }
 
-export function readGalleryTags(url: URL, profileId?: string) {
+// Resolve current names to stable IDs. The gallery request looks
+// up unfamiliar names together with their first page of artwork.
+export function readGalleryTags(
+  url: URL,
+  profileId?: string,
+  profiles?: Profiles,
+) {
   const tags = url.searchParams
     .getAll("tags")
     .flatMap((value) => value.split(","))
-    .map((tag) => resolveTag(tag, profileId));
+    .map((tag) => resolveTag(tag.toLowerCase(), profileId))
+    .map((tag) => profiles?.get(tag)?.id ?? tag);
   return [
     ...galleryTags.filter((tag) => tags.includes(tag)),
     ...new Set(tags.filter(isCreatorTag)),
   ];
 }
 
+export function galleryTagUrl(
+  url: URL,
+  selected: string[],
+  profiles?: Profiles,
+) {
+  const next = new URL(url);
+  next.searchParams.delete("tags");
+  if (selected.length) {
+    const tags = selected.map((tag) =>
+      encodeURIComponent(profiles?.get(tag)?.username ?? tag),
+    );
+    next.search += (next.search ? "&" : "?") + "tags=" + tags.join(",");
+  }
+  return next;
+}
+
 export function toggleGalleryTag(
   url: URL,
   tag: GalleryTag,
   profileId?: string,
+  profiles?: Profiles,
 ) {
-  const next = new URL(url);
-  const active = readGalleryTags(url, profileId);
-  const target = resolveTag(tag, profileId);
+  const active = readGalleryTags(url, profileId, profiles);
+  const target = profiles?.get(tag)?.id ?? resolveTag(tag, profileId);
   const selected = [...new Set([...galleryTags, ...active, target])].filter(
     (key) => active.includes(key) !== (key === target),
   );
-  if (selected.length) next.searchParams.set("tags", selected.join(","));
-  else next.searchParams.delete("tags");
-  return next;
+  return galleryTagUrl(url, selected, profiles);
 }
 
 export type GalleryCard = {

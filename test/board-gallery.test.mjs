@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createPublicLikes,
   galleryCards,
+  galleryTagUrl,
   readGalleryTags,
   toggleGalleryTag,
 } from "../src/board/gallery.ts";
@@ -27,24 +28,51 @@ test("gallery filters round-trip through shared URLs and preserve unrelated opti
     readGalleryTags(
       new URL("https://gpui.app/?tags=me,me,unknown&tags=others"),
     ),
-    ["me", "public"],
+    ["me", "public", "unknown"],
   );
-  assert.deepEqual(
-    readGalleryTags(new URL("https://gpui.app/?tags=unknown")),
-    [],
-  );
+  assert.deepEqual(readGalleryTags(new URL("https://gpui.app/?tags=unknown")), [
+    "unknown",
+  ]);
 });
 
-test("the current username and old me links select the same profile once", () => {
+test("creator URLs use current names and resolve old me and UUID links once", () => {
   const creator = { id: crypto.randomUUID(), username: "silver-fish" };
+  const profiles = new Map([
+    [creator.id, creator],
+    [creator.username, creator],
+  ]);
   const home = new URL("https://gpui.test/");
-  const mine = toggleGalleryTag(home, "me", creator.id);
-  assert.equal(mine.searchParams.get("tags"), creator.id);
-  mine.searchParams.append("tags", "me");
-  const tags = readGalleryTags(mine, creator.id);
+  const mine = toggleGalleryTag(home, "me", creator.id, profiles);
+  assert.equal(mine.searchParams.get("tags"), creator.username);
+  mine.searchParams.append("tags", "me," + creator.id);
+  const tags = readGalleryTags(mine, creator.id, profiles);
   assert.deepEqual(tags, [creator.id]);
-  assert.equal(toggleGalleryTag(mine, "me", creator.id).href, home.href);
-  assert.equal(toggleGalleryTag(mine, creator.id, creator.id).href, home.href);
+  assert.equal(
+    toggleGalleryTag(mine, "me", creator.id, profiles).href,
+    home.href,
+  );
+  assert.equal(
+    toggleGalleryTag(mine, creator.id, creator.id, profiles).href,
+    home.href,
+  );
+  const legacy = new URL(
+    "https://gpui.test/?home=1&tags=liked%2Cpublic%2C" +
+      creator.id +
+      ",Silver-Fish#gallery",
+  );
+  const canonical = galleryTagUrl(
+    legacy,
+    readGalleryTags(legacy, undefined, profiles),
+    profiles,
+  );
+  assert.equal(
+    canonical.href,
+    "https://gpui.test/?home=1&tags=liked,public,silver-fish#gallery",
+  );
+  assert.equal(
+    toggleGalleryTag(canonical, "silver-fish", undefined, profiles).search,
+    "?home=1&tags=liked,public",
+  );
   const cards = galleryCards(
     [
       { id: "saved", creatorId: "session" },
