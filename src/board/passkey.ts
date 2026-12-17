@@ -23,19 +23,51 @@ export async function registerPasskey(
 }
 
 export function registrationResponse(credential: PublicKeyCredential) {
-  // Extension-provided credentials may not implement every native getter.
-  // Send only the fields GPUI verifies and never repeat the device prompt.
-  const response = credential.response as AuthenticatorAttestationResponse;
-  return {
-    id: credential.id,
-    rawId: encode(credential.rawId),
-    type: credential.type,
-    response: {
-      clientDataJSON: encode(response.clientDataJSON),
-      attestationObject: encode(response.attestationObject),
-    },
-    clientExtensionResults: {},
-  };
+  // Some password managers can serialize a credential even when its native
+  // binary getters fail. Reuse that credential without a second prompt.
+  function fields(
+    id: string,
+    rawId: string,
+    type: string,
+    clientDataJSON: string,
+    attestationObject: string,
+  ) {
+    if (
+      ![id, rawId, clientDataJSON, attestationObject].every(
+        (value) => typeof value === "string" && value.length,
+      ) ||
+      type !== "public-key"
+    )
+      throw new TypeError();
+    return {
+      id,
+      rawId,
+      type,
+      response: { clientDataJSON, attestationObject },
+      clientExtensionResults: {},
+    };
+  }
+  try {
+    const response = credential.response as AuthenticatorAttestationResponse;
+    return fields(
+      credential.id,
+      encode(credential.rawId),
+      credential.type,
+      encode(response.clientDataJSON),
+      encode(response.attestationObject),
+    );
+  } catch (error) {
+    if (typeof credential.toJSON !== "function") throw error;
+    const { id, rawId, type, response } =
+      credential.toJSON() as RegistrationResponseJSON;
+    return fields(
+      id,
+      rawId,
+      type,
+      response.clientDataJSON,
+      response.attestationObject,
+    );
+  }
 }
 
 export function passkeyError(error: unknown) {

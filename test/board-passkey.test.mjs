@@ -27,3 +27,26 @@ test("passkey errors from extensions stay distinct from network failures", () =>
   expect(message).toContain("passkey provider");
   expect(message).not.toContain("private provider details");
 });
+
+test("a provider can supply registration JSON when its binary getters are unavailable", () => {
+  const result = {
+    id: "Aw",
+    rawId: "Aw",
+    type: "public-key",
+    response: { clientDataJSON: "BA", attestationObject: "BQ" },
+  };
+  const credential = {
+    get rawId() {
+      throw new TypeError("Illegal invocation");
+    },
+    toJSON: () => ({
+      ...result,
+      response: { ...result.response, transports: ["internal"] },
+      other: "private provider details",
+    }),
+  };
+  expect(registrationResponse(credential)).toEqual({
+    ...result,
+    clientExtensionResults: {},
+  });
+});
