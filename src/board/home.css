@@ -42,7 +42,6 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   margin: 0;
   height: 44px;
   aspect-ratio: 1;
-  color-scheme: light dark;
   background: url("../assets/gpui.svg") center / contain no-repeat;
 }
 #artboards .new-artboard {
