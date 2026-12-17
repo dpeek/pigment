@@ -46,17 +46,23 @@ import { readBoardStore, writeBoardStore } from "../src/board/store.ts";
 import type { Scene, SceneNode } from "../src/scene.ts";
 import { BoardPreviews, socialTags } from "./preview.ts";
 import { agentGuide } from "./agent-guide.ts";
+import { boardLink, newKey, type Reservation } from "./board-link.ts";
+import {
+  agentPath,
+  boardIdPattern as UUID,
+  linkKeyPattern,
+} from "../src/board/links.ts";
 import { BoardImageStorage, ImageStorageError } from "./image-storage.ts";
 
 export { Gallery } from "./community.ts";
 export { BrowserSession } from "./session.ts";
 export { Account } from "./account.ts";
+export { BoardLink } from "./board-link.ts";
 
-const UUID =
-  "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const boardRoute = new RegExp(
-  `^${basePath}/b/(${UUID})/(${UUID})(?:/(operations|sync|view-link|preview|submission|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
+  `^${basePath}/b/(?:(${UUID})/)?(${linkKeyPattern})(?:/(operations|sync|view-link|preview|submission|duplicate|assets(?:/([0-9a-f]{64}))?))?$`,
 );
+const validKey = new RegExp(`^${linkKeyPattern}$`);
 const boardsUrl = `${basePath}/api/boards`;
 const previewRoute = new RegExp(
   `^${boardsUrl}/(${UUID})/previews/(${UUID})[.]jpg$`,
@@ -382,22 +388,27 @@ export class Artboard extends WsServerDurableObject<Env> {
     return { title: scene.title, description: scene.description, revision };
   }
 
-  private viewLink(boardId: string, url: URL): Response {
+  private async viewLink(boardId: string, url: URL) {
     let token = this.ctx.storage.kv.get<string>("viewToken");
     if (!token) {
-      token = crypto.randomUUID();
+      token = newKey();
       this.ctx.storage.kv.put("viewToken", token);
     }
-    return json({ url: `${mount(url)}/b/${boardId}/${token}` });
+    await boardLink(this.ctx, token).bind(boardId, "view");
+    return json({ url: `${mount(url)}/b/${token}` });
   }
 
   async initialize(
     editToken: string,
-    creator?: Identity,
+    creator?: Pick<Identity, "id">,
     source?: CopySource,
   ): Promise<void> {
-    if (this.ctx.storage.kv.get("editToken"))
+    if (this.ctx.storage.kv.get("editToken")) {
+      // A retry of a reserved creation returns the same board without resetting it.
+      if (creator && !source && this.ownerToken(creator.id) === editToken)
+        return;
       throw new Error("Artboard already exists.");
+    }
     const initial = createMergeableStore();
     const scene = source ? artworkOnly(source.scene) : emptyBoardScene();
     writeBoardStore(initial, scene, 0);
@@ -487,15 +498,24 @@ export class Artboard extends WsServerDurableObject<Env> {
     if (request.method !== "GET")
       return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
     const view = url.searchParams.get("view");
-    if (view === "agent") return agentGuide(url.pathname, access, schemaUrl);
-    const sceneUrl = `${url.pathname}?view=scene`;
-    const agentGuideUrl = `${url.pathname}?view=agent`;
-    const boardLink =
+    // Index pre-existing two-UUID links only after verifying their capability.
+    if (
+      match[2].length === 36 &&
+      !this.ctx.storage.kv.get("indexed:" + access)
+    ) {
+      await boardLink(this.ctx, match[2]).bind(match[1], access);
+      this.ctx.storage.kv.put("indexed:" + access, true);
+    }
+    const boardUrl = `${mount(url)}/b/${match[2]}`;
+    if (view === "agent") return agentGuide(url, access, match[2]);
+    const sceneUrl = `${boardUrl}?view=scene`;
+    const agentGuideUrl = mount(url) + agentPath(access, match[2]);
+    const resourceLink =
       access === "edit"
         ? `<${schemaUrl}>; rel="describedby"`
         : `<${sceneUrl}>; rel="alternate"; type="application/json"`;
     const linkHeader = (guide: string) =>
-      `${boardLink}, <${guide}>; rel="help"; type="text/html"`;
+      `${resourceLink}, <${guide}>; rel="help"; type="text/html"`;
     if (wantsHtml(request, url)) {
       // A relative help link keeps edit tokens out of preview HTML and headers.
       const guide =
@@ -509,7 +529,7 @@ export class Artboard extends WsServerDurableObject<Env> {
       const canonical =
         access === "view"
           ? url.origin +
-            url.pathname +
+            boardUrl +
             (current
               ? previewQuery(current.revision, current.version ?? 1)
               : "")
@@ -551,18 +571,20 @@ export class Artboard extends WsServerDurableObject<Env> {
       {
         schemaVersion: BOARD_SCHEMA_VERSION,
         access,
+        boardId: match[1],
+        boardUrl,
         ...(mine && { creatorId }),
         creator,
         revision: snapshot.revision,
         sceneUrl,
         agentGuideUrl,
-        syncUrl: `${url.pathname}/sync`,
-        duplicateUrl: `${url.pathname}/duplicate`,
-        assetsUrl: `${url.pathname}/assets`,
+        syncUrl: `${boardUrl}/sync`,
+        duplicateUrl: `${boardUrl}/duplicate`,
+        assetsUrl: `${boardUrl}/assets`,
         ...(access === "edit" && {
-          operationsUrl: `${url.pathname}/operations`,
-          submissionUrl: `${url.pathname}/submission`,
-          viewLinkUrl: `${url.pathname}/view-link`,
+          operationsUrl: `${boardUrl}/operations`,
+          submissionUrl: `${boardUrl}/submission`,
+          viewLinkUrl: `${boardUrl}/view-link`,
           schemaUrl,
         }),
         ...(view === "scene"
@@ -820,19 +842,72 @@ async function createBoard(
   ctx: Pick<ExecutionContext, "exports">,
   request: Request,
   source?: CopySource,
+  reservation?: Reservation,
 ) {
-  const creator = await currentIdentity(ctx, request);
-  const id = crypto.randomUUID(),
-    token = crypto.randomUUID();
+  const creator = reservation
+    ? { id: reservation.owner }
+    : await currentIdentity(ctx, request);
+  const id = reservation?.boardId ?? crypto.randomUUID(),
+    token = reservation?.editKey ?? newKey();
   await boardNamespace(ctx).getByName(id).initialize(token, creator, source);
+  await boardLink(ctx, token).bind(id, "edit");
   // An index outage must not orphan an initialized board. Owner visits and
   // verified local imports repair a missed registration.
-  if (creator)
-    await account(ctx, creator.id)
-      .record(id, { revision: 0 })
-      .catch(() => undefined);
-  const url = `${mount(new URL(request.url))}/b/${id}/${token}`;
-  return json({ url }, 201, { Location: url });
+  if (creator) {
+    const recorded = account(ctx, creator.id).record(id, { revision: 0 });
+    if (reservation) await recorded;
+    else await recorded.catch(() => undefined);
+  }
+  const url = `${mount(new URL(request.url))}/b/${token}`;
+  return json({ url, boardId: id }, 201, { Location: url });
+}
+
+async function agentRequest(ctx: ExecutionContext, request: Request, url: URL) {
+  if (appPath(url) === "/api/agent") {
+    if (request.method !== "POST")
+      return json({ error: "POST required." }, 405);
+    const owner = await currentIdentity(ctx, request);
+    if (!owner) return json({ error: "Session required." }, 401);
+    if (
+      request.headers.get("Origin") !== url.origin ||
+      request.headers.get("X-GPUI-Account") !== owner.id
+    )
+      return json({ error: "Invalid session or origin." }, 403);
+    const key = newKey();
+    await boardLink(ctx, key).reserve(owner.id);
+    return json({ url: agentPath("new", key) }, 201);
+  }
+  const params = url.searchParams;
+  if (!params.size && request.method === "GET") return agentGuide(url);
+  const [mode, key] = [...params][0] ?? [];
+  if (
+    params.size !== 1 ||
+    !validKey.test(key) ||
+    !["new", "edit", "view"].includes(mode)
+  )
+    return json({ error: "Invalid agent link." }, 400);
+  const link = boardLink(ctx, key);
+  if (mode === "new") {
+    const grant = await link.reservation();
+    if (!grant)
+      return json(
+        { error: "Invalid or expired prompt. Copy a new one from GPUI." },
+        410,
+      );
+    if (request.method === "POST") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin)
+        return json({ error: "Invalid origin." }, 403);
+      return createBoard(ctx, request, undefined, grant);
+    }
+    if (request.method === "GET") return agentGuide(url, mode, key);
+  } else if (request.method === "GET") {
+    const target = await link.resolve();
+    if (!target || target.access !== mode)
+      return json({ error: "Invalid agent link." }, 404);
+    return agentGuide(url, target.access, key);
+  }
+  return json({ error: "Method not allowed." }, 405);
 }
 
 export default {
@@ -851,6 +926,8 @@ export default {
     if (!url.pathname.startsWith(mount(url) + "/"))
       return new Response("Not found.", { status: 404 });
     const pathname = appPath(url);
+    if (pathname === "/agent" || pathname === "/api/agent")
+      return agentRequest(ctx, request, url);
     if (pathname === basePath + "/api/session")
       return openSession(ctx, request, async ({ id, username }) => {
         const profile = await gallery(ctx)
@@ -927,7 +1004,15 @@ export default {
         { Vary: "Accept" },
       );
     }
-    const match = boardRoute.exec(pathname) ?? previewRoute.exec(pathname);
+    const board = boardRoute.exec(pathname);
+    if (board && !board[1]) {
+      const link = await boardLink(ctx, board[2]).resolve();
+      if (!link) return json({ error: "Artboard not found." }, 404);
+      // Keep the original room identity for sync, previews and owner records.
+      url.pathname = url.pathname.replace("/b/", "/b/" + link.boardId + "/");
+      return boards.getByName(link.boardId).fetch(new Request(url, request));
+    }
+    const match = board ?? previewRoute.exec(pathname);
     if (match) return boards.getByName(match[1]).fetch(request);
     if (
       pathname.startsWith(`${basePath}/api/`) ||

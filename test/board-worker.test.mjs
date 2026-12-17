@@ -43,6 +43,7 @@ async function workerConfig() {
     exports: {
       Account: { type: "durable-object", storage: "sqlite" },
       Artboard: { type: "durable-object", storage: "sqlite" },
+      BoardLink: { type: "durable-object", storage: "sqlite" },
       BrowserSession: { type: "durable-object", storage: "sqlite" },
       Gallery: { type: "durable-object", storage: "sqlite" },
     },
@@ -169,7 +170,7 @@ test("edit and view links share durable board updates and enforce role-specific 
     const create = await post("/api/boards");
     expect(create.status).toBe(201);
     const { url } = await create.json();
-    expect(url).toMatch(/^\/b\//);
+    expect(url).toMatch(/^\/b\/[\w-]{22}$/);
     expect(create.headers.get("location")).toBe(url);
     const editJson = await fetch(origin + url);
     const snapshot = await editJson.json();
@@ -177,7 +178,7 @@ test("edit and view links share durable board updates and enforce role-specific 
     expect(snapshot.access).toBe("edit");
     expect(snapshot.layers).toEqual([]);
     expect(snapshot.schemaUrl).toBe("/api/boards/schema");
-    expect(snapshot.agentGuideUrl).toBe(url + "?view=agent");
+    expect(snapshot.agentGuideUrl).toBe("/agent?edit=" + url.slice(3));
     expect(editJson.headers.get("link")).toContain(
       `<${snapshot.agentGuideUrl}>; rel="help"`,
     );
@@ -189,7 +190,7 @@ test("edit and view links share durable board updates and enforce role-specific 
     expect((await browse(otherToken + "?view=agent")).status).toBe(404);
     const editHtml = await browse(url);
     expect(editHtml.headers.get("link")).toContain(
-      `<${url}?view=agent>; rel="help"`,
+      `<${snapshot.agentGuideUrl}>; rel="help"`,
     );
     const [editHead, editBody] = (await editHtml.text()).split("</head>");
     expect(editHead).toContain(
@@ -215,13 +216,13 @@ test("edit and view links share durable board updates and enforce role-specific 
     ]);
     const { url: viewerUrl } = await firstShare.json();
     expect(await secondShare.json()).toEqual({ url: viewerUrl });
-    expect(viewerUrl).toMatch(/^\/b\//);
+    expect(viewerUrl).toMatch(/^\/b\/[\w-]{22}$/);
     expect(viewerUrl).not.toBe(url);
     const viewer = await (await fetch(origin + viewerUrl)).json();
     expect(viewer).toMatchObject({
       access: "view",
       layers: [],
-      agentGuideUrl: viewerUrl + "?view=agent",
+      agentGuideUrl: "/agent?view=" + viewerUrl.slice(3),
     });
     expect(viewer.operationsUrl).toBeUndefined();
     expect(viewer.viewLinkUrl).toBeUndefined();
@@ -231,7 +232,7 @@ test("edit and view links share durable board updates and enforce role-specific 
     expect(html.headers.get("content-type")).toContain("text/html");
     expect(html.headers.get("link")).not.toContain(url.split("/").pop());
     expect(html.headers.get("link")).toContain(
-      `<${viewerUrl}?view=agent>; rel="help"`,
+      `<${viewer.agentGuideUrl}>; rel="help"`,
     );
     const [viewerHead, viewerBody] = (await html.text()).split("</head>");
     expect(viewerHead).toContain(
@@ -713,7 +714,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
   const operation = (url, operations) =>
     post(url + "/operations", { requestId: crypto.randomUUID(), operations });
   try {
-    const { url } = await (await post("/api/boards")).json();
+    const { url, boardId } = await (await post("/api/boards")).json();
     const { url: view } = await (await post(url + "/view-link")).json();
     const submit = url + "/submission";
     const data = {
@@ -810,7 +811,7 @@ test("moderation publishes a frozen scene with independent assets and never expo
     const published = await read(path);
     expect(published.access).toBe("view");
     expect(published.scene).toEqual(artwork);
-    expect(JSON.stringify(published)).not.toContain(url.split("/").at(-2));
+    expect(JSON.stringify(published)).not.toContain(boardId);
     expect(JSON.stringify(published)).not.toContain(url.split("/").at(-1));
     expect((await post(path + "/operations", {})).status).toBe(404);
     expect(
@@ -1002,9 +1003,9 @@ test("either link can duplicate the committed scene and only its referenced imag
 
     const result = await post(original.duplicateUrl);
     expect(result.status).toBe(201);
-    const { url: copy } = await result.json();
+    const { url: copy, boardId: copyId } = await result.json();
     expect(result.headers.get("Location")).toBe(copy);
-    expect(copy.split("/").at(-2)).not.toBe(url.split("/").at(-2));
+    expect(copyId).not.toBe(original.boardId);
     expect(copy.split("/").at(-1)).not.toBe(url.split("/").at(-1));
     const { url: shared } = await (await post(copy + "/view-link")).json();
     expect(shared.split("/").at(-1)).not.toBe(viewer.split("/").at(-1));
@@ -1939,6 +1940,7 @@ test("an existing gallery migrates to gpui once and a renamed profile keeps its 
       export class BrowserSession extends DurableObject {}
       export class Account extends DurableObject {}
       export class Artboard extends DurableObject {}
+      export class BoardLink extends DurableObject {}
       export class Gallery extends DurableObject {
         fetch(request) {
           const sql = this.ctx.storage.sql;
@@ -2063,8 +2065,9 @@ test("a passkey restores the same creator and curator on another browser, rotati
       creations: 0,
       published: 0,
     });
-    const { url } = await (await send("/api/boards", a)).json();
-    const created = url.split("/")[2];
+    const { url, boardId: created } = await (
+      await send("/api/boards", a)
+    ).json();
     const library = (browser, action = "", body) =>
       send("/api/library" + action, browser, body, "POST", {
         "X-GPUI-Account": browser.id,
@@ -2335,9 +2338,8 @@ test("anonymous libraries index each creation, sync likes and guard links, thumb
       });
     const list = async (who) => (await post(who, "/api/library")).json();
     const create = async (who, path = "/api/boards") =>
-      (await (await post(who, path)).json()).url;
-    const url = await create(a),
-      id = url.split("/")[2];
+      (await post(who, path)).json();
+    const { url, boardId: id } = await create(a);
     const path = "/api/library/" + id;
     const get = (who, action) =>
       fetch(origin + path + "/" + action, {
@@ -2364,9 +2366,9 @@ test("anonymous libraries index each creation, sync likes and guard links, thumb
     const outsider = await create(b);
     const first = await list(a);
     expect(first.boards.map((r) => r.id).sort()).toEqual(
-      [url, copy, remix].map((path) => path.split("/")[2]).sort(),
+      [id, copy.boardId, remix.boardId].sort(),
     );
-    expect(JSON.stringify(first)).not.toContain(url.split("/")[3]);
+    expect(JSON.stringify(first)).not.toContain(url.split("/")[2]);
     const redirect = await get(a, "open");
     expect(redirect.status).toBe(303);
     expect(redirect.headers.get("location")).toBe(url);
@@ -2398,7 +2400,7 @@ test("anonymous libraries index each creation, sync likes and guard links, thumb
     const migration = {
       boards: [
         { id, liked: true },
-        { id: outsider.split("/")[2], liked: true },
+        { id: outsider.boardId, liked: true },
       ],
       likes: [published, pending],
     };
@@ -2469,6 +2471,154 @@ test("anonymous libraries index each creation, sync likes and guard links, thumb
     await publishStudy(origin, next);
     expect(await linked(a)).toEqual([[id, next]]);
     expect(await linked(b)).toEqual([]);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("a private home prompt delegates one creation to an agent without sharing the account", async () => {
+  const config = await workerConfig();
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const get = (path) => fetch(origin + path);
+    const post = (path, headers = {}, body) =>
+      fetch(origin + path, { method: "POST", headers, body });
+    const session = async () => {
+      const response = await post("/api/session");
+      const { id, profileId } = await response.json();
+      const cookie = response.headers.get("set-cookie").split(";")[0];
+      return {
+        headers: { origin, cookie, "X-GPUI-Account": id },
+        id,
+        profileId,
+      };
+    };
+    const owner = await session(),
+      other = await session();
+    const library = async (user) =>
+      (await (await post("/api/library", user.headers)).json()).boards;
+    expect((await get("/agent")).status).toBe(200);
+    expect(
+      (await post("/api/agent", { origin, "X-GPUI-Account": owner.id })).status,
+    ).toBe(401);
+    expect(
+      (
+        await post("/api/agent", {
+          ...owner.headers,
+          origin: "https://elsewhere.test",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await post("/api/agent", {
+          ...owner.headers,
+          "X-GPUI-Account": other.id,
+        })
+      ).status,
+    ).toBe(403);
+    const issued = await post("/api/agent", owner.headers);
+    expect(issued.status).toBe(201);
+    const { url: invite } = await issued.json();
+    expect(invite).toMatch(/^\/agent\?new=[\w-]{22}$/);
+    const guide = await get(invite);
+    expect(guide.headers.get("cache-control")).toBe("no-store");
+    expect(guide.headers.get("x-robots-tag")).toContain("noindex");
+    const html = await guide.text();
+    expect(html).toContain("POST " + origin + invite);
+    expect(html).not.toContain(owner.id);
+    expect(html).not.toContain(owner.headers.cookie.split("=")[1]);
+    expect((await get(invite.replace("new=", "edit="))).status).toBe(404);
+    expect((await get(invite + "&edit=" + crypto.randomUUID())).status).toBe(
+      400,
+    );
+    expect(
+      (await post(invite, { origin: "https://elsewhere.test" })).status,
+    ).toBe(403);
+    expect((await post("/agent?new=" + crypto.randomUUID())).status).toBe(410);
+    expect(await library(owner)).toEqual([]);
+
+    const [first, retry] = await Promise.all([
+      post(invite),
+      post(invite, other.headers),
+    ]);
+    expect(first.status).toBe(201);
+    const board = await first.json();
+    expect(await retry.json()).toEqual(board);
+    expect(board.url).toMatch(/^\/b\/[\w-]{22}$/);
+    expect(board.url).not.toContain(invite.split("=")[1]);
+    const outline = await (await get(board.url)).json();
+    expect(outline.access).toBe("edit");
+    expect(JSON.stringify(outline)).not.toContain(owner.id);
+    expect((await (await get(outline.sceneUrl)).json()).creator.id).toBe(
+      owner.profileId,
+    );
+    const example = html.match(/<pre>([\s\S]*?)<\/pre>/)[1];
+    const edited = await post(
+      outline.operationsUrl,
+      { "Content-Type": "application/json" },
+      example,
+    );
+    expect(edited.status).toBe(200);
+    expect((await edited.json()).scene.children[0].children[0].text).toBe(
+      "Evening study",
+    );
+    expect(await (await post(invite)).json()).toEqual(board);
+    expect((await (await get(board.url)).json()).revision).toBe(1);
+    expect(await library(owner)).toMatchObject([
+      { id: board.boardId, title: "Evening study" },
+    ]);
+    expect(await library(other)).toEqual([]);
+    const { url: view } = await (await post(outline.viewLinkUrl)).json();
+    expect((await get("/agent?edit=" + view.slice(3))).status).toBe(404);
+    expect((await post("/agent?new=" + view.slice(3))).status).toBe(410);
+    expect((await get("/b/" + board.boardId)).status).toBe(404);
+    expect((await post(view + "/operations")).status).toBe(403);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("old two-UUID links acquire a short path only after the board verifies access", async () => {
+  const config = await workerConfig();
+  const boardId = crypto.randomUUID(),
+    token = crypto.randomUUID();
+  const modules = config.manifest.modules;
+  modules["app.js"] = modules["index.js"];
+  modules["index.js"] = {
+    type: "esm",
+    contents: `
+    import app from "./app.js";
+    export * from "./app.js";
+    export default {async fetch(request,env,ctx){
+      if(new URL(request.url).pathname==="/seed"){
+        await ctx.exports.Artboard.getByName("${boardId}").initialize("${token}");
+        return new Response("ok");
+      }
+      return app.fetch(request,env,ctx);
+    }};
+  `,
+  };
+  const runtime = new Miniflare({ workers: [{ config, dev: {} }] });
+  try {
+    const { origin } = await runtime.ready;
+    const get = (path) => fetch(origin + path);
+    expect((await get("/seed")).status).toBe(200);
+    const path = "/b/" + boardId + "/" + token;
+    const short = "/b/" + token;
+    expect((await get(short)).status).toBe(404);
+    expect((await get("/b/" + crypto.randomUUID() + "/" + token)).status).toBe(
+      404,
+    );
+    expect((await get(short)).status).toBe(404);
+    const outline = await (await get(path)).json();
+    expect(outline.boardUrl).toBe(short);
+    expect(outline.boardId).toBe(boardId);
+    expect(await (await get(short)).json()).toEqual(outline);
+    expect(await (await get(path + "?view=agent")).text()).toBe(
+      await (await get(outline.agentGuideUrl)).text(),
+    );
   } finally {
     await runtime.dispose();
   }

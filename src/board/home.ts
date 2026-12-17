@@ -40,6 +40,7 @@ import {
 import { renderThumbnail } from "./preview.ts";
 import { openIdentity, type Identity } from "./identity.ts";
 import { profileControl } from "./profile.ts";
+import { homeAgentControl } from "./agent.ts";
 import { createLibrary, forgetCreation, uploadThumbnail } from "./library.ts";
 import { copyName, createRecents, recentPrefix } from "./recents.ts";
 
@@ -68,10 +69,10 @@ async function makeCopy(
   title: string,
   kind: "Remix" | "Copy",
 ) {
-  const path = await duplicateBoard(source, signal);
+  const { path, boardId } = await duplicateBoard(source, signal);
   signal.throwIfAborted();
   const name = copyName({ name: title }, recents.list(), kind);
-  const copy = recents.open(path, "edit");
+  const copy = recents.open(path, "edit", { boardId });
   recents.update(copy.id, { name });
   return copy.path;
 }
@@ -320,6 +321,7 @@ export function showBoardHome(
     galleryTags.map((tag) => [tag, tagButton(tag)]),
   );
   filters.hidden = recovering;
+  const setAgentAccount = homeAgentControl(home, signal);
   const setProfile = profileControl(tags.get("me")!, signal, () => {
     // Keep an active creator filter on this profile while releasing its old name.
     const active = activeTags();
@@ -657,6 +659,7 @@ export function showBoardHome(
     }
     rememberIdentity();
     setProfile(identity);
+    setAgentAccount(recovering ? undefined : identity?.id);
     if (identity?.profileId) {
       tags.get(identity.profileId)?.remove();
       tags.delete(identity.profileId);

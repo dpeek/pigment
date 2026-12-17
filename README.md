@@ -3,6 +3,8 @@
 Open [GPUI](https://gpui.app/) to browse the full-screen gallery.
 Choose **Create** to start an empty shared artboard, or bookmark
 [gpui.app/?new](https://gpui.app/?new) to start one directly.
+To work with an agent, choose **Copy agent prompt** beside **Create**, then
+paste it into your agent’s chat with a description of what to build.
 Use **Copy edit link** in the
 top-left toolbar to invite someone to edit in GPUI or through the HTTP API.
 Use **Copy share link** to share a read-only view of the live canvas. The button
@@ -207,18 +209,27 @@ back when you start another preview.
 
 ### Editing from an agent
 
-Clients can optionally POST to `/api/session` and retain the returned HttpOnly
-cookie across requests. The response contains the current `id`, `username`
-and public `profileId`. Use the public ID in gallery tag links.
-GPUI records the creator when creating, duplicating or remixing with a session.
-Only that session sees `creatorId` in the `?view=scene` response. The separate
-`creator` object contains the public profile ID and username. Boards without
-a recorded creator get a stable guest profile per board. These profiles never
-grant access to the board.
+The [agent guide](https://gpui.app/agent) supplies the workflow, schema, examples
+and verification steps. Add your design brief after the copied line.
 
-Use **Copy agent instructions** in the top-left toolbar, paste the prompt into
-your agent’s chat, and add what you’d like to build or change. The prompt links
-to this artboard’s editing guide.
+- **Home** copies `Follow https://gpui.app/agent?new=KEY`. This private prompt
+  lets its holder create one board for your current identity, even before
+  you save a passkey. It expires one hour after copying. Reading it creates
+  nothing. An empty POST to the same URL creates the board and returns its
+  edit link in `url`. Retrying within the hour returns the same board.
+- **Editor** copies `Follow https://gpui.app/agent?edit=KEY`. This grants
+  ongoing edit access to that board. Only send it to a trusted agent.
+- **View links** advertise `/agent?view=KEY` for read-only inspection.
+
+Edit and view links use separate keys at `/b/KEY`. Existing two-UUID links still
+work. Use the returned `boardId` for stable board identity and `url` for access.
+The ID alone cannot open a board. Creator tags use the current username.
+
+GPUI issues new-board prompts through a same-origin POST to `/api/agent` with
+the browser session and matching `X-GPUI-Account` header. The agent needs
+neither the session cookie nor the user ID. The scene includes `creatorId`
+only for the owner. Its public `creator` object contains the profile ID and
+username. Boards created without an account get a guest profile.
 
 The artboard advertises its agent guide through a `rel="help"` HTTP link and
 HTML metadata. The JSON response includes `agentGuideUrl`. You can also append

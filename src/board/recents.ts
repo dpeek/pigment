@@ -1,6 +1,7 @@
 import { basePath, legacyPath } from "../base-path.ts";
 import { isProfileId, type PreviewSize, type Profile } from "./community.ts";
 import type { Board } from "./client.ts";
+import { boardIdPattern, linkKeyPattern } from "./links.ts";
 
 export type RecentBoard = {
   id: string;
@@ -20,9 +21,16 @@ export type RecentBoard = {
 
 export const recentPrefix = "pigment.recent.v1.";
 const maxUnliked = 24;
-const uuid =
-  "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-const boardPath = new RegExp(`^${basePath}/b/(${uuid})/${uuid}$`);
+const boardPath = new RegExp(
+  `^${basePath}/b/(?:(${boardIdPattern})/)?${linkKeyPattern}$`,
+);
+const validId = new RegExp(`^${boardIdPattern}$`);
+function pathId(path: string, boardId?: string) {
+  const match = boardPath.exec(path);
+  if (!match || (boardId && match[1] && match[1] !== boardId)) return;
+  const id = match[1] ?? boardId;
+  return id && validId.test(id) ? id : undefined;
+}
 const validPreview = /^data:image\/(webp|png|jpeg);base64,[a-z0-9+/]+=*$/i;
 
 export function boardName(entry: Pick<RecentBoard, "name">) {
@@ -54,7 +62,7 @@ function decode(id: string, raw: string | null): RecentBoard | undefined {
         ? item.path.slice(legacyPath.length)
         : item.path;
     if (
-      boardPath.exec(path)?.[1] !== id ||
+      pathId(path, id) !== id ||
       (item.access !== "view" && item.access !== "edit") ||
       !Number.isSafeInteger(item.opened) ||
       item.opened < 0 ||
@@ -181,9 +189,9 @@ export function createRecents(storage = browserStorage()) {
     open(
       path: string,
       access: Board["access"],
-      attribution?: Pick<Board, "creatorId">,
+      attribution?: Pick<Board, "creatorId" | "boardId">,
     ) {
-      const id = boardPath.exec(path)?.[1];
+      const id = pathId(path, attribution?.boardId);
       if (!id) throw new Error("Invalid artboard path");
       const cached = read(id);
       const creatorId = attribution ? attribution.creatorId : cached?.creatorId;

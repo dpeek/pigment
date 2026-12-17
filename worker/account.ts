@@ -3,6 +3,7 @@ import { galleryId } from "../src/board/community.ts";
 import type { Creation, Library } from "../src/board/community.ts";
 import type { Artboard } from "./index.ts";
 import type { Gallery } from "./community.ts";
+import { boardLink } from "./board-link.ts";
 import {
   ImageStorageError,
   readThumbnail,
@@ -203,9 +204,10 @@ export async function libraryRequest(
     if (resource[2] === "open") {
       const token = await boards.getByName(id).ownerToken(user.id);
       if (!token) return missing();
+      await boardLink(ctx, token).bind(id, "edit");
       return new Response(null, {
         status: 303,
-        headers: { ...headers, Location: "/b/" + id + "/" + token },
+        headers: { ...headers, Location: "/b/" + token },
       });
     }
     const image = await store.thumbnail(id);

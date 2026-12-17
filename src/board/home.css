@@ -45,11 +45,86 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   aspect-ratio: 1;
   background: url("../assets/gpui.svg") center / contain no-repeat;
 }
+.create-actions {
+  position: relative;
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+#artboards .new-agent:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+}
+.new-agent svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#artboards .new-agent:hover {
+  background: var(--theme-hover);
+}
+.new-agent:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.agent-message:not(:empty),
+#agent-copy {
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px #0004;
+  line-height: 1.45;
+}
+.agent-message:not(:empty) {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 2;
+  padding: 9px 12px;
+  font-size: 13px;
+  width: max-content;
+  max-width: 80vw;
+}
+#agent-copy {
+  width: min(455px, 80vw);
+  padding: 20px;
+}
+#agent-copy input {
+  margin: 14px 0;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  background: var(--theme-field-background);
+  color: inherit;
+  border: 0;
+}
+#artboards #agent-copy button {
+  padding: 8px 16px;
+  background: var(--theme-accent);
+}
+@media (max-width: 720px) {
+  .new-agent span {
+    display: none;
+  }
+  #artboards .new-agent:not([hidden]) {
+    padding-inline: 7px;
+  }
+}
 #artboards .new-artboard {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-left: auto;
   min-height: var(--control-height);
   padding: 0 14px;
   background: var(--theme-accent);
@@ -503,6 +578,13 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   cursor: progress;
 }
 @media (max-width: 440px) {
+  #artboards header {
+    padding-inline: 10px;
+  }
+  #artboards header,
+  .create-actions {
+    gap: 5px;
+  }
   #artboards .gallery-tags {
     gap: 4px;
   }

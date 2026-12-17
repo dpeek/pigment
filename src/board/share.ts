@@ -1,3 +1,5 @@
+import { agentPath, agentPrompt } from "./links.ts";
+import { copyWhenReady } from "./agent.ts";
 import { previewQuery } from "./image-assets.ts";
 import { basePath } from "../base-path.ts";
 import { toolbarFrameScale } from "../app-layout.ts";
@@ -31,9 +33,9 @@ const copyItems = [
   {
     action: "agent",
     id: "copy-agent-instructions",
-    label: "Copy agent instructions",
+    label: "Copy agent prompt",
     icon: "bot",
-    message: "Agent instructions copied",
+    message: "Agent prompt copied",
   },
 ] as const;
 const duplicate = {
@@ -254,15 +256,8 @@ export function createBoardShareToolbar(
         revision === undefined ? link : link + previewQuery(revision),
       );
     }
-    const guide = new URL("?view=agent", editUrl);
-    return Promise.resolve(
-      [
-        "Hi! Please help me with this GPUI artboard. Read the guide below to see how to inspect and edit it.",
-        guide.href,
-        "## What I’d like to build or change",
-        "",
-      ].join("\n\n"),
-    );
+    const key = location.pathname.split("/").at(-1)!;
+    return Promise.resolve(agentPrompt(agentPath("edit", key)));
   }
 
   async function copy(kind: CopyAction) {
@@ -276,19 +271,7 @@ export function createBoardShareToolbar(
     feedback.value = "";
     const text = copyText(kind);
     try {
-      // Safari requires the clipboard request itself to start during the click gesture.
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        const blob = text.then(
-          (value) => new Blob([value], { type: "text/plain" }),
-        );
-        // Clipboard permission can be denied before the browser starts reading the item.
-        void blob.catch(() => {});
-        await navigator.clipboard.write([
-          new ClipboardItem({ "text/plain": blob }),
-        ]);
-      } else {
-        await navigator.clipboard.writeText(await text);
-      }
+      await copyWhenReady(text);
       if (!signal.aborted) confirmCopy(kind);
     } catch {
       try {
@@ -296,7 +279,7 @@ export function createBoardShareToolbar(
         if (signal.aborted) return;
         fallbackAction = kind;
         fallback.hidden = false;
-        manual.rows = kind === "agent" ? 6 : 1;
+        manual.rows = kind === "agent" ? 2 : 1;
         manual.wrap = kind === "agent" ? "soft" : "off";
         manual.value = value;
         manual.hidden = false;

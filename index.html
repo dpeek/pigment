@@ -56,7 +56,7 @@
             Copy edit link
           </button>
           <button type="button" id="copy-agent-instructions" hidden disabled>
-            Copy agent instructions
+            Copy agent prompt
           </button>
           <button type="button" id="forget-artboard" hidden disabled>
             Forget artboard
@@ -102,8 +102,34 @@
           role="group"
           aria-label="Filter gallery"
         ></div>
-        <a class="new-artboard" href="%BASE_URL%?new">Create</a>
+        <div class="create-actions">
+          <button
+            type="button"
+            class="new-agent"
+            hidden
+            aria-label="Copy agent prompt"
+            title="Copy a private prompt for one new artboard on your account. Use within 1 hour."
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <rect x="4" y="8" width="16" height="12" rx="2" />
+              <path d="M12 8V4H8M2 14h2m16 0h2M9 13v2m6-2v2" />
+            </svg>
+            <span>Copy agent prompt</span>
+          </button>
+          <a class="new-artboard" href="%BASE_URL%?new">Create</a>
+          <output class="agent-message" role="status"></output>
+        </div>
       </header>
+      <dialog id="agent-copy" aria-labelledby="agent-copy-label">
+        <form method="dialog">
+          <label id="agent-copy-label" for="agent-text"
+            >Copy this private prompt and add your design brief. Use it within 1
+            hour to create one artboard on your account.</label
+          >
+          <input id="agent-text" readonly autofocus />
+          <button>Close</button>
+        </form>
+      </dialog>
       <div class="board-list"></div>
       <footer class="board-note" role="status"></footer>
       <dialog id="identity" aria-labelledby="identity-name">

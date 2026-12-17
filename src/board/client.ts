@@ -18,6 +18,7 @@ import { readBoardStore, type BoardSnapshot } from "./store.ts";
 import type { Scene } from "../scene.ts";
 
 type BoardResources = BoardSnapshot & {
+  boardId?: string;
   assetsUrl: string;
   creatorId?: string;
   creator?: Profile;
@@ -104,6 +105,14 @@ export async function openBoard(): Promise<Board | GalleryView | undefined> {
     await boardRequest(location.pathname + "?view=scene")
   ).json();
   const { access, syncUrl, operationsUrl, viewLinkUrl, assetsUrl } = board;
+  if (board.boardUrl && board.boardUrl !== location.pathname) {
+    const path = new URL(sameOriginUrl(board.boardUrl)).pathname;
+    history.replaceState(
+      history.state,
+      "",
+      path + location.search + location.hash,
+    );
+  }
   if (
     typeof assetsUrl !== "string" ||
     !assetsUrl ||
@@ -112,6 +121,7 @@ export async function openBoard(): Promise<Board | GalleryView | undefined> {
     throw new Error("The artboard returned an invalid image endpoint.");
   }
   const attribution = {
+    ...(typeof board.boardId === "string" && { boardId: board.boardId }),
     ...(typeof board.creatorId === "string" && { creatorId: board.creatorId }),
     ...(board.creator && { creator: board.creator as Profile }),
   };
@@ -155,7 +165,8 @@ export async function duplicateBoard(path: string, signal?: AbortSignal) {
     method: "POST",
     signal,
   });
-  return new URL(sameOriginUrl((await response.json()).url)).pathname;
+  const { url, boardId } = await response.json();
+  return { path: new URL(sameOriginUrl(url)).pathname, boardId };
 }
 
 export async function requestViewLink(
@@ -272,9 +283,9 @@ export function connectBoard(
   if (board.access !== "edit")
     throw new Error("An edit link is required to change this artboard.");
   let confirmed: BoardSnapshot = board;
-  const boardId = location.pathname
-    .slice(`${basePath}/b/`.length)
-    .split("/")[0];
+  const boardId =
+    board.boardId ??
+    location.pathname.slice(`${basePath}/b/`.length).split("/")[0];
   const storageKey = pendingKey(boardId);
   let pending: Batch[] = [];
   try {

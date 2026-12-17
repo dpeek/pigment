@@ -11,6 +11,7 @@ export default defineConfig({
     exports: {
       Account: exports.durableObject({ storage: "sqlite" }),
       Artboard: exports.durableObject({ storage: "sqlite" }),
+      BoardLink: exports.durableObject({ storage: "sqlite" }),
       BrowserSession: exports.durableObject({ storage: "sqlite" }),
       Gallery: exports.durableObject({ storage: "sqlite" }),
     },
@@ -29,7 +30,13 @@ export default defineConfig({
     previewUrls: false,
     assets: {
       notFoundHandling: "single-page-application",
-      runWorkerFirst: [`${legacyPath}*`, "/b/*", "/gallery/*", "/api/*"],
+      runWorkerFirst: [
+        `${legacyPath}*`,
+        "/agent",
+        "/b/*",
+        "/gallery/*",
+        "/api/*",
+      ],
     },
   },
 });

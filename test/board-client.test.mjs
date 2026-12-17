@@ -162,13 +162,16 @@ test("duplicating from Home uses the selected link and only opens a same-origin 
   installGlobal(t, "location", new URL("/?home", origin));
   const source = "/b/board/view-token";
   const copy = "/b/copy/edit-token";
-  let result = Response.json({ url: copy }, { status: 201 });
+  let result = Response.json({ url: copy, boardId: "copy" }, { status: 201 });
   installGlobal(t, "fetch", async (endpoint, options) => {
     assert.equal(endpoint, origin + source + "/duplicate");
     assert.equal(options.method, "POST");
     return result;
   });
-  assert.equal(await duplicateBoard(source), copy);
+  assert.deepEqual(await duplicateBoard(source), {
+    path: copy,
+    boardId: "copy",
+  });
   result = Response.json({ url: "https://elsewhere.test" + copy });
   await assert.rejects(duplicateBoard(source), /different site/);
   result = Response.json({}, { status: 503 });

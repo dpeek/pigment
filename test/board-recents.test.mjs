@@ -215,3 +215,19 @@ test("new previews and artboard metadata survive a fresh visit with a view link"
   const opened = createRecents(storage).open(path(board.id), "view");
   assert.deepEqual(opened, { ...board, ...details, opened: opened.opened });
 });
+
+test("short links and old bookmarks share one recent entry under the stable board ID", () => {
+  const storage = localStore();
+  const recents = createRecents(storage);
+  const previous = recents.open(path(), "edit");
+  const edit = "/b/" + "e".repeat(22);
+  const view = "/b/" + "v".repeat(22);
+  recents.update(previous.id, { liked: true });
+  recents.open(edit, "edit", { boardId: previous.id });
+  recents.open(view, "view", { boardId: previous.id });
+  const [item] = createRecents(storage).list();
+  assert.equal(item.path, edit);
+  assert.equal(item.liked, true);
+  assert.equal(storage.length, 1);
+  assert.throws(() => recents.open(edit, "edit"));
+});
