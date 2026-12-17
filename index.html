@@ -116,11 +116,27 @@
         <h2 id="identity-name"></h2>
         <div class="identity-counts"></div>
         <p class="identity-info"></p>
-        <p role="status"></p>
+        <form id="identity-username" hidden>
+          <p id="identity-credit">
+            Your new name will appear on existing work. Others can claim your
+            old name.
+          </p>
+          <input
+            aria-label="Username"
+            aria-describedby="identity-credit identity-status"
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </form>
+        <p id="identity-status" role="status"></p>
         <div class="identity-actions">
           <button class="identity-save" hidden>Save identity</button>
           <button class="identity-restore" hidden>Restore identity</button>
+          <button class="identity-edit" hidden>Change username</button>
           <button class="identity-signout" hidden>Sign out</button>
+          <button form="identity-username" type="submit" hidden>Save</button>
+          <button class="identity-cancel" hidden>Cancel</button>
         </div>
       </dialog>
     </main>

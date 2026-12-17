@@ -19,6 +19,21 @@ export type Submission = { title: string; description: string };
 export type PreviewSize = { width: number; height: number };
 export type Profile = { id: string; username: string };
 export const systemProfile: Profile = { id: "gpui", username: "gpui" };
+export const usernameHint =
+  "Use 3–24 characters (a–z, 0–9, and single hyphens between words). Names are saved in lowercase.";
+
+export function normalizeUsername(input: unknown) {
+  if (typeof input !== "string") return;
+  const name = input.trim();
+  if (
+    name.length < 3 ||
+    name.length > 24 ||
+    !/^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/.test(name)
+  )
+    return;
+  return name.toLowerCase();
+}
+
 export function isCreatorTag(tag: string) {
   return (
     tag === systemProfile.id ||

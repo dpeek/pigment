@@ -624,14 +624,14 @@ test("without a moderator key, review and submissions stay closed while browsing
   }
 });
 
-async function submitStudy(origin, title) {
+async function submitStudy(origin, title, boardUrl) {
   const post = (path, body) =>
     fetch(origin + path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-  const { url } = await (await post("/api/boards")).json();
+  const url = boardUrl ?? (await (await post("/api/boards")).json()).url;
   const edit = await post(url + "/operations", {
     requestId: crypto.randomUUID(),
     operations: [
@@ -1910,7 +1910,7 @@ test("only public submissions are accepted and a tag request never publishes the
 test("an existing gallery migrates to gpui once and a renamed profile keeps its tag and credits", async () => {
   const config = await workerConfig();
   const directory = await mkdtemp(join(tmpdir(), "gpui-profiles-"));
-  // Seed the previous schema and later simulate a name change without a public rename endpoint.
+  // Seed the previous schema and simulate a name change between worker restarts.
   const fixture = {
     ...config,
     manifest: {
@@ -2027,6 +2027,10 @@ test("a passkey restores the same creator and curator on another browser, rotati
       send("/api/identity/" + action, browser, body);
     const a = await open(),
       b = await open();
+    const rename = (browser, username) =>
+      account(browser, "username", { username });
+    expect((await rename({}, "new-name")).status).toBe(401);
+    expect((await rename(a, "new-name")).status).toBe(403);
     expect((await account({}, "save")).status).toBe(401);
     expect(
       (
@@ -2057,6 +2061,8 @@ test("a passkey restores the same creator and curator on another browser, rotati
       Authorization: "Bearer test-only-moderator",
     });
     expect((await owner.json()).owned).toBe(true);
+    const artwork = await submitStudy(origin, "Before rename", url);
+    await publishStudy(origin, artwork);
     const options = await (await account(a, "save")).json();
     expect(options.user.name).toBe(a.username);
     expect(options.rp.id).toBe(hostname);
@@ -2134,6 +2140,49 @@ test("a passkey restores the same creator and curator on another browser, rotati
     expect((await account(original, "save")).status).toBe(409);
     expect((await (await account(original, "status")).json()).saved).toBe(true);
 
+    expect(
+      (await rename({ ...original, profileId: b.profileId }, "new-name"))
+        .status,
+    ).toBe(409);
+    for (const invalid of [
+      null,
+      42,
+      "",
+      "ab",
+      "a".repeat(25),
+      "-lead",
+      "end-",
+      "a--b",
+      "has space",
+      "@name",
+    ]) {
+      expect((await rename(original, invalid)).status).toBe(400);
+    }
+    for (const taken of [
+      "GPUI",
+      "public",
+      "LIKED",
+      "others",
+      b.username.toUpperCase(),
+    ]) {
+      expect((await rename(original, taken)).status).toBe(409);
+    }
+    expect((await open(original)).username).toBe(a.username);
+    const creator = { id: a.profileId, username: "studio-42" };
+    expect(await (await rename(original, " Studio-42 ")).json()).toEqual(
+      creator,
+    );
+    expect((await rename(original, creator.username)).status).toBe(200);
+    expect((await open(original)).username).toBe(creator.username);
+    const page = await (
+      await fetch(origin + "/api/gallery?tags=" + a.profileId)
+    ).json();
+    expect(page.items).toMatchObject([{ id: artwork, creator }]);
+    expect(
+      (await (await fetch(origin + "/gallery/" + artwork + "/metadata")).json())
+        .creator,
+    ).toEqual(creator);
+
     const assertion = async (counter, flags = 5, browser = b) => {
       const { challenge, rpId, userVerification } = await (
         await account(browser, "restore")
@@ -2173,7 +2222,7 @@ test("a passkey restores the same creator and curator on another browser, rotati
     });
     expect(restored).toMatchObject({
       id: a.id,
-      username: a.username,
+      username: creator.username,
       profileId: a.profileId,
     });
     expect(restored.cookie).not.toBe(original.cookie);
@@ -2189,12 +2238,10 @@ test("a passkey restores the same creator and curator on another browser, rotati
       ).owned,
     ).toBe(true);
     expect(
-      (
-        await (
-          await send(url + "?view=scene", restored, undefined, "GET")
-        ).json()
-      ).creatorId,
-    ).toBe(a.id);
+      await (
+        await send(url + "?view=scene", restored, undefined, "GET")
+      ).json(),
+    ).toMatchObject({ creatorId: a.id, creator });
     const logout = await account(restored, "sign-out");
     expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
     expect((await account(restored, "status")).status).toBe(401);

@@ -53,20 +53,21 @@ body[data-screen="review"] > :not(#gallery-review, #error) {
   font-size: 13px;
   font-weight: 550;
 }
-:is(#submission, #gallery-review) :is(input, textarea) {
+:is(#submission, #gallery-review, #identity) :is(input, textarea) {
   display: block;
   color: inherit;
   background: var(--theme-field-background);
   width: 100%;
   padding: 9px 10px;
   border-radius: 8px;
-  border: 1px solid var(--edge);
+  border: 1px solid var(--edge, var(--line));
+  box-sizing: border-box;
   font: inherit;
   font-weight: 400;
   margin-top: 5px;
   resize: vertical;
 }
-:is(#submission, #gallery-review) :focus-visible {
+:is(#submission, #gallery-review, #identity) :focus-visible {
   outline: 2px solid var(--theme-accent);
   outline-offset: 2px;
 }

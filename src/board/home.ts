@@ -287,7 +287,7 @@ export function showBoardHome(
     galleryTags.map((tag) => [tag, tagButton(tag)]),
   );
   filters.hidden = recovering;
-  const setProfile = profileControl(tags.get("me")!, signal);
+  const setProfile = profileControl(tags.get("me")!, signal, render);
   const badge = element("span", "pending-count");
   badge.hidden = true;
   tags.get(publicTag)!.append(badge);
@@ -371,7 +371,11 @@ export function showBoardHome(
     card.append(link);
     if (item.creator) {
       const profile = profiles.get(item.creator.id) ?? item.creator;
-      const creator = element("a", "board-meta", profile.username);
+      const username =
+        identity?.profileId === profile.id
+          ? identity.username
+          : profile.username;
+      const creator = element("a", "board-meta", username);
       creator.href = profilePath(profile);
       card.append(creator);
     }
@@ -468,6 +472,9 @@ export function showBoardHome(
   }
 
   function render(nextPage = false) {
+    const mine = tags.get("me")!;
+    mine.textContent = identity?.username ?? "me";
+    mine.title = identity ? "Created by " + identity.username : "Created by me";
     const active = recovering
       ? []
       : readGalleryTags(new URL(location.href), identity?.profileId);
@@ -592,13 +599,10 @@ export function showBoardHome(
       void library.sync();
     }
     setProfile(identity);
-    const mine = tags.get("me")!;
-    mine.textContent = identity?.username ?? "me";
     if (identity?.profileId) {
       tags.get(identity.profileId)?.remove();
       tags.delete(identity.profileId);
     }
-    mine.title = identity ? "Created by " + identity.username : "Created by me";
     render();
     if (!recovering) void refreshCreators();
     await checkTag();

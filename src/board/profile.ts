@@ -3,12 +3,17 @@ import {
   startAuthentication,
   WebAuthnAbortService,
 } from "@simplewebauthn/browser";
+import { normalizeUsername, usernameHint } from "./community.ts";
 import { withSessionLock, type Identity } from "./identity.ts";
 import { passkeyError, registerPasskey } from "./passkey.ts";
 
 class ProfileError extends Error {}
 
-export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
+export function profileControl(
+  tag: HTMLButtonElement,
+  signal: AbortSignal,
+  onRename: () => void,
+) {
   const group = document.createElement("div");
   group.className = "identity-tag";
   const trigger = document.createElement("button");
@@ -31,6 +36,24 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
   const save = panel.querySelector<HTMLButtonElement>(".identity-save")!;
   const restore = panel.querySelector<HTMLButtonElement>(".identity-restore")!;
   const signOut = panel.querySelector<HTMLButtonElement>(".identity-signout")!;
+  const edit = panel.querySelector<HTMLButtonElement>(".identity-edit")!;
+  const form = panel.querySelector("form")!;
+  const input = form.querySelector("input")!;
+  const submit = panel.querySelector<HTMLButtonElement>('[type="submit"]')!;
+  const discard = panel.querySelector<HTMLButtonElement>(".identity-cancel")!;
+  function setBusy(busy: boolean, lockClose = false) {
+    close.disabled = lockClose;
+    for (const control of [
+      save,
+      restore,
+      edit,
+      signOut,
+      submit,
+      discard,
+      input,
+    ])
+      control.disabled = busy;
+  }
   const channel =
     typeof BroadcastChannel === "function"
       ? new BroadcastChannel("gpui-identity")
@@ -45,7 +68,8 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
   }
   close.onclick = () => panel.close();
   panel.oncancel = (event) => {
-    if (close.disabled) event.preventDefault();
+    if (close.disabled || !form.hidden) event.preventDefault();
+    if (!close.disabled && !form.hidden) discard.click();
   };
   panel.onclose = cancel;
   signal.addEventListener(
@@ -65,8 +89,10 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
     state.textContent = "Your identity";
     counts.textContent = info.textContent = "";
     status.textContent = "Loading…";
-    save.hidden = restore.hidden = signOut.hidden = true;
-    close.disabled = false;
+    save.hidden = restore.hidden = edit.hidden = signOut.hidden = true;
+    form.hidden = submit.hidden = discard.hidden = true;
+    counts.hidden = info.hidden = false;
+    setBusy(false);
     panel.showModal();
 
     async function request(action: string, body?: unknown) {
@@ -94,10 +120,10 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
       info.textContent =
         (saved
           ? "Use your passkey to restore this identity on another device."
-          : "Keep your username and credit for published work across devices with a passkey.") +
+          : "Save your identity with a passkey to choose a username and keep credit for your work across devices.") +
         " Your creations and likes follow you. Shared private links stay in this browser.";
       save.hidden = restore.hidden = saved || !supported;
-      signOut.hidden = !saved;
+      edit.hidden = signOut.hidden = !saved;
       status.textContent = supported
         ? ""
         : "Passkeys are unavailable here. Try a supported browser on a secure connection.";
@@ -114,6 +140,61 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
         );
       }
     }
+
+    function editing(active: boolean) {
+      name.textContent = active ? "Change username" : user.username;
+      counts.hidden = info.hidden = edit.hidden = signOut.hidden = active;
+      form.hidden = submit.hidden = discard.hidden = !active;
+      input.removeAttribute("aria-invalid");
+      status.textContent = active ? usernameHint : "";
+      if (active) {
+        input.value = user.username;
+        input.focus();
+        input.select();
+      } else edit.focus();
+    }
+    edit.onclick = () => editing(true);
+    discard.onclick = () => editing(false);
+    input.oninput = () => {
+      if (status.textContent === usernameHint) return;
+      input.removeAttribute("aria-invalid");
+      status.textContent = usernameHint;
+    };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const username = normalizeUsername(input.value);
+      if (!username) {
+        input.setAttribute("aria-invalid", "true");
+        status.textContent = "Invalid username. " + usernameHint;
+        input.focus();
+        return;
+      }
+      if (username === user.username) return editing(false);
+      setBusy(true, true);
+      status.textContent = "Saving…";
+      try {
+        const profile = await withSessionLock(() =>
+          request("username", { username }),
+        );
+        if (signal.aborted) return;
+        user.username = profile.username;
+        setBusy(false);
+        editing(false);
+        onRename();
+        channel?.postMessage("changed");
+      } catch (error) {
+        if (signal.aborted) return;
+        status.textContent =
+          error instanceof ProfileError
+            ? error.message
+            : "Couldn’t save. Check your connection and try again.";
+        if (error instanceof ProfileError)
+          input.setAttribute("aria-invalid", "true");
+        setBusy(false);
+        input.focus();
+      }
+    };
 
     async function run(action: "save" | "restore" | "sign-out") {
       if (
@@ -134,7 +215,7 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
         )
       )
         return;
-      save.disabled = restore.disabled = signOut.disabled = true;
+      setBusy(true);
       try {
         if (action === "sign-out") {
           close.disabled = true;
@@ -186,10 +267,7 @@ export function profileControl(tag: HTMLButtonElement, signal: AbortSignal) {
             ? error.message
             : "Couldn’t finish. Check your connection and try again.";
       } finally {
-        if (!signal.aborted) {
-          close.disabled = false;
-          save.disabled = restore.disabled = signOut.disabled = false;
-        }
+        if (!signal.aborted) setBusy(false);
       }
     }
     try {

@@ -62,6 +62,12 @@ Open the arrow beside your username to see how many artboards are in your
 library and how many snapshots you've published. Select **Save identity**
 to create a passkey. Creation and sharing still work without one.
 
+After saving, choose **Change username** in the same dialog. Use 3–24 English
+letters or digits, with optional single hyphens between words. Names are unique
+and saved in lowercase. GPUI reserves `gpui` and the gallery filter names.
+Your new name appears on existing work, and your old name becomes available
+to others. Links to your creator tag stay the same.
+
 Choose **Restore identity** on another browser with access to that passkey.
 Your editable creations, previews, likes, username, public credit and any tag
 ownership follow you. You can start creating before you set up a passkey.

@@ -467,6 +467,10 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
 #identity p:empty {
   display: none;
 }
+#identity #identity-username input {
+  margin-top: 12px;
+  font-size: 16px;
+}
 #identity [role="status"] {
   color: var(--theme-text-muted);
 }
@@ -486,7 +490,9 @@ body[data-screen="home"] > :not(#artboards, #error, #gallery-review) {
   padding: 10px 12px;
   margin-top: 20px;
 }
-#identity .identity-actions .identity-save {
+#identity
+  .identity-actions
+  :is(.identity-save, .identity-edit, [type="submit"]) {
   background: var(--theme-accent);
 }
 #identity .identity-actions button:hover {

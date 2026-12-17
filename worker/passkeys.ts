@@ -7,7 +7,13 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { appHost } from "../src/base-path.ts";
-import type { Profile } from "../src/board/community.ts";
+import {
+  normalizeUsername,
+  publicTag,
+  systemProfile,
+  usernameHint,
+  type Profile,
+} from "../src/board/community.ts";
 import { json, readJson } from "./json.ts";
 import { browserSession, replaceSession, rotateSession } from "./session.ts";
 import { account } from "./account.ts";
@@ -69,6 +75,33 @@ export async function identityRequest(
   }
   if (action === "sign-out" && saved)
     return replaceSession(ctx, request, session);
+  if (action === "username") {
+    if (!saved)
+      return json({ error: "Save your identity to choose a username." }, 403);
+    const body = await readJson(request, 1024).catch(() => null);
+    const username = normalizeUsername(
+      body && typeof body === "object" && "username" in body && body.username,
+    );
+    if (!username) return json({ error: usernameHint }, 400);
+    const reserved = [
+      systemProfile.username,
+      publicTag,
+      "liked",
+      "me",
+      "others",
+    ];
+    // The unique index arbitrates simultaneous claims, including generated names.
+    if (
+      reserved.includes(username) ||
+      !sql.exec(
+        "UPDATE OR IGNORE profiles SET username=? WHERE account=?",
+        username,
+        current.id,
+      ).rowsWritten
+    )
+      return json({ error: "That username is unavailable. Try another." }, 409);
+    return json({ id: profile.id, username });
+  }
   if (action === "save" || action === "restore") {
     if (action === "save" && saved)
       return json({ error: "This identity already has a passkey." }, 409);
