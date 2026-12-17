@@ -1,0 +1,37 @@
+<svg width="200" height="200" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="200" height="200" rx="10" fill="url(#green)"/>
+  <rect x="2" y="2" width="196" height="196" rx="8" stroke="white" stroke-opacity="0.2" stroke-width="4"/>
+  <path d="M136.029 36C138.464 36 140.183 36.5729 141.186 37.7188C142.26 38.793 142.797 40.6549 142.797 43.3047C142.797 45.9544 142.26 47.8522 141.186 48.998C140.183 50.0723 138.464 50.6094 136.029 50.6094H108.529V148.9H138.178C140.613 148.9 142.331 149.473 143.334 150.619C144.408 151.693 144.945 153.555 144.945 156.205C144.945 158.855 144.408 160.753 143.334 161.898C142.331 162.973 140.613 163.51 138.178 163.51H62.7676C60.3327 163.51 58.5781 162.973 57.5039 161.898C56.5013 160.753 56 158.855 56 156.205C56 153.555 56.5013 151.693 57.5039 150.619C58.5781 149.473 60.3327 148.9 62.7676 148.9H92.416V50.6094H64.916C62.4811 50.6094 60.7266 50.0723 59.6523 48.998C58.6497 47.8522 58.1484 45.9544 58.1484 43.3047C58.1484 40.6549 58.6497 38.793 59.6523 37.7188C60.7266 36.5729 62.4811 36 64.916 36H136.029Z" fill="black"/>
+  <g style="mix-blend-mode:plus-lighter" opacity="0.51">
+    <rect opacity="0.3" y="7" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="15" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="23" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="31" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="39" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="47" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="55" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="63" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="71" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="79" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="87" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="95" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="103" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="111" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="119" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="127" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="135" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="143" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="151" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="159" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="167" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="175" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="183" width="200" height="4" fill="#8B8B8B"/>
+    <rect opacity="0.3" y="191" width="200" height="4" fill="#8B8B8B"/>
+  </g>
+  <defs>
+    <radialGradient id="green" cx="0" cy="0" r="1" gradientTransform="matrix(-192.222 265.789 -265.789 -119.806 177.778 -29.8246)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00FF00"/>
+      <stop offset="1" stop-color="#009900"/>
+    </radialGradient>
+  </defs>
+</svg>

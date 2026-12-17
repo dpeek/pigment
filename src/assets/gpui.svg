@@ -1,29 +1,45 @@
-<svg width="440" height="440" viewBox="0 0 440 440" color="white" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-  <style>
-    @media (prefers-color-scheme: light) {
-      svg { color: black; }
-    }
-  </style>
-  <rect x="240" y="400" width="200" height="40" fill="url(#bottom)"/>
-  <g filter="url(#glow)">
-    <rect x="315" y="307" width="50" height="66" rx="10" fill="#00FF00"/>
-    <path d="M315 312h50m-50 8h50m-50 8h50m-50 8h50m-50 8h50m-50 8h50m-50 8h50m-50 8h50" stroke="black" stroke-width="4" stroke-opacity="0.06"/>
+<svg width="440" height="440" viewBox="0 0 440 440" fill="white" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#tile)">
+    <rect x="240" y="240" width="200" height="200" rx="10" fill="url(#green)"/>
+    <path d="M376.029 276C378.464 276 380.183 276.573 381.186 277.719C382.26 278.793 382.797 280.655 382.797 283.305C382.797 285.954 382.26 287.852 381.186 288.998C380.183 290.072 378.464 290.609 376.029 290.609H348.529V388.9H378.178C380.613 388.9 382.331 389.473 383.334 390.619C384.408 391.693 384.945 393.555 384.945 396.205C384.945 398.855 384.408 400.753 383.334 401.898C382.331 402.973 380.613 403.51 378.178 403.51H302.768C300.333 403.51 298.578 402.973 297.504 401.898C296.501 400.753 296 398.855 296 396.205C296 393.555 296.501 391.693 297.504 390.619C298.578 389.473 300.333 388.9 302.768 388.9H332.416V290.609H304.916C302.481 290.609 300.727 290.072 299.652 288.998C298.65 287.852 298.148 285.954 298.148 283.305C298.148 280.655 298.65 278.793 299.652 277.719C300.727 276.573 302.481 276 304.916 276H376.029Z" fill="black"/>
+    <g style="mix-blend-mode:plus-lighter" opacity="0.51">
+      <rect opacity="0.3" x="224" y="247" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="255" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="263" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="271" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="279" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="287" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="295" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="303" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="311" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="319" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="327" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="335" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="343" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="351" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="359" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="367" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="375" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="383" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="391" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="399" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="407" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="415" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="423" width="229" height="4" fill="#8B8B8B"/>
+      <rect opacity="0.3" x="224" y="431" width="229" height="4" fill="#8B8B8B"/>
+    </g>
   </g>
-  <rect x="240" y="240" width="200" height="40" fill="url(#top)"/>
+  <rect x="242" y="242" width="196" height="196" rx="8" fill="none" stroke="white" stroke-opacity="0.2" stroke-width="4"/>
   <path d="M200 380C200 413.137 173.137 440 140 440H60C26.8629 440 1.28869e-06 413.137 0 380V240H40V380C40 391.046 48.9543 400 60 400H140C151.046 400 160 391.046 160 380V240H200V380Z"/>
-  <path d="M380 0C413.137 3.38359e-06 440 26.8629 440 60V90C440 123.137 413.137 150 380 150H280V200H240V0H380ZM280 110H380C391.046 110 400 101.046 400 90V60C400 48.9543 391.046 40 380 40H280V110Z" fill-rule="evenodd"/>
+  <path d="M380 0C413.137 3.38359e-06 440 26.8629 440 60V90C440 123.137 413.137 150 380 150H280V200H240V0H380ZM280 110H380C391.046 110 400 101.046 400 90V60C400 48.9543 391.046 40 380 40H280V110Z" fill-rule="evenodd" clip-rule="evenodd"/>
   <path d="M200 40H60C48.9543 40 40 48.9543 40 60V140C40 151.046 48.9543 160 60 160H160V110H200V200H60C26.8629 200 -1.44847e-06 173.137 0 140V60C1.44847e-06 26.8629 26.8629 5.61355e-06 60 0H200V40Z"/>
   <defs>
-    <filter id="glow" x="299" y="291" width="82" height="98" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#00FF00"/>
-    </filter>
-    <radialGradient id="bottom" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(340 375.6) rotate(90) scale(37.6 78.9916)">
-      <stop stop-color="#80FF00"/>
-      <stop offset="1" stop-color="currentColor"/>
+    <radialGradient id="green" cx="0" cy="0" r="1" gradientTransform="matrix(-192.222 265.789 -265.789 -119.806 417.778 210.175)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00FF00"/>
+      <stop offset="1" stop-color="#009900"/>
     </radialGradient>
-    <radialGradient id="top" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(340 304.4) rotate(-90) scale(37.6 78.9916)">
-      <stop stop-color="#80FF00"/>
-      <stop offset="1" stop-color="currentColor"/>
-    </radialGradient>
+    <clipPath id="tile">
+      <rect x="240" y="240" width="200" height="200" rx="10"/>
+    </clipPath>
   </defs>
 </svg>
